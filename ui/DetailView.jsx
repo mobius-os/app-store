@@ -4,7 +4,7 @@ import { appLifecycleFor, busyLabelForAction, catalogCategory, catalogPublisher,
 import { CapabilityContract, capabilityRows } from './CapabilityContract.jsx'
 import { CategoryIcon } from './CategoryBrowse.jsx'
 import { IconBox, installedIconUrl } from './IconBox.jsx'
-import { CommunityFeedback } from './CommunityFeedback.jsx'
+import { CommunityFeedback, StarIcon } from './CommunityFeedback.jsx'
 import { CatalogStoreImage, StoreImage, catalogAssetUrl, storeAssetUrls } from './StoreImage.jsx'
 import { SectionHead } from './StoreSections.jsx'
 import { progressStageFor } from './CatalogCard.jsx'
@@ -223,7 +223,7 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
     : lifecycle.actionKind === 'retry' ? 'Retry'
     : hasUpdate ? 'Update'
     : storeInstalled ? 'Open'
-    : lifecycle.actionKind === 'install' ? 'Get'
+    : lifecycle.actionKind === 'install' ? (recovery ? 'Reinstall' : 'Get')
     : lifecycle.actionLabel
   const runPrimary = () => {
     if (primaryActionDisabled) return
@@ -244,6 +244,10 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
   const publishedAt = detailFeedback?.published_at || item.published_at || ''
   const sourceUrl = item.community?.repository_url || m.homepage || ''
   const [viewer, setViewer] = useState(-1)
+  // Long descriptions fold on phones (CSS decides the width); each app page starts folded.
+  const [aboutOpen, setAboutOpen] = useState(false)
+  useEffect(() => { setAboutOpen(false) }, [item?.id])
+  const longAbout = String(listingDescription || '').length > 320
   const closeViewer = useCallback(() => setViewer(-1), [])
   const shots = listingScreenshots.map((shot, index) => {
     const path = typeof shot === 'string' ? shot : shot.src
@@ -281,12 +285,6 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
               ) : null}
             </div>
             <p className="st-dh-sub">{listingTagline}</p>
-            {!storeInstalled && recovery && (
-              <div className="st-detail-note is-recovery" role="status">
-                <strong>{recovery.title}</strong>
-                <span>{recovery.detail}</span>
-              </div>
-            )}
             <div className="st-dh-acts">
               {/* One main action (Get, Update or Open); Uninstall is a quiet
                   link at the end rather than its peer. */}
@@ -309,6 +307,9 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
                 <button type="button" className="st-dbtn is-link" onClick={() => onUninstall(storeInstalled)} disabled={busy}>Uninstall</button>
               ) : null}
             </div>
+            {!storeInstalled && recovery && (
+              <p className="st-detail-note is-recovery" role="status">{recovery.detail}</p>
+            )}
             {isFreshInstall ? (
               <div className="st-detail-note is-install-access">
                 <strong role="status">{checkingInstall ? 'Checking this app’s access before installing.'
@@ -338,7 +339,9 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
             <div>
               <small>{`${detailFeedback.rating_count} ${detailFeedback.rating_count === 1 ? 'rating' : 'ratings'}`}</small>
               <b>{Number(detailFeedback.rating_average).toFixed(1)}</b>
-              <span>{'★'.repeat(Math.round(detailFeedback.rating_average))}</span>
+              <span className="st-stars" aria-hidden="true">
+                {[1, 2, 3, 4, 5].map((n) => <StarIcon key={n} filled={n <= Math.round(detailFeedback.rating_average)} />)}
+              </span>
             </div>
           ) : null}
           {detailCategory && !showCategoryInHeader ? (
@@ -404,7 +407,13 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
 
         <section className="st-sec" aria-labelledby="st-detail-about">
           <SectionHead id="st-detail-about" title="About" />
-          <div className="st-detail-desc-wrap"><p className="st-detail-desc">{listingDescription}</p></div>
+          <div className="st-detail-desc-wrap">
+            <p id="st-detail-desc" className={`st-detail-desc${longAbout && !aboutOpen ? ' is-folded' : ''}`}>{listingDescription}</p>
+            {longAbout ? (
+              <button type="button" className="st-see st-detail-more" aria-controls="st-detail-desc"
+                aria-expanded={aboutOpen} onClick={() => setAboutOpen((open) => !open)}>{aboutOpen ? 'Less' : 'More'}</button>
+            ) : null}
+          </div>
         </section>
 
         {communityFeedback ? (

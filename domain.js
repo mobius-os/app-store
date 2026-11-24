@@ -968,21 +968,30 @@ export function topRatedApps(items) {
       || nameOf(a).localeCompare(nameOf(b)))
 }
 
-// Discovery lists never go empty and never reach far back. A list keeps what
-// is current (rated 4 stars or more, published or updated in the last 30
-// days, at most 24) and, when that is too few to fill a shelf, tops up with
-// the next best rather than hiding or reaching for everything.
+// Fresh discovery lists never go empty and never reach far back. A list keeps
+// what is current (published or updated in the last 30 days, at most 24) and,
+// when that is too few to fill a shelf, tops up with the next best rather than
+// hiding or reaching for everything.
 export const FRESH_WINDOW_DAYS = 30
 export const FRESH_LIST_MAX = 24
-export const LIST_MINIMUM = { fresh: 6, rated: 4 }
+export const LIST_MINIMUM = { fresh: 6 }
 const DAY_MS = 24 * 60 * 60 * 1000
 function topUp(sorted, keep, minimum, maximum = sorted.length) {
   const kept = sorted.filter(keep)
   return (kept.length >= minimum ? kept : sorted.slice(0, minimum)).slice(0, maximum)
 }
 
+// Highest rated is a claim, so it is never topped up: an app needs a few
+// ratings of 4 stars or more, and the list only appears once enough apps
+// qualify to make it a ranking rather than one or two early votes.
+export const HIGHEST_RATED_MIN = { ratings: 3, stars: 4, apps: 3 }
 export function highestRated(items) {
-  return topUp(topRatedApps(items), (item) => (feedbackOf(item)?.rating_average || 0) >= 4, LIST_MINIMUM.rated)
+  const qualified = topRatedApps(items).filter((item) => {
+    const feedback = feedbackOf(item)
+    return feedback.rating_count >= HIGHEST_RATED_MIN.ratings
+      && (feedback.rating_average || 0) >= HIGHEST_RATED_MIN.stars
+  })
+  return qualified.length >= HIGHEST_RATED_MIN.apps ? qualified : []
 }
 export function newArrivals(items, now = Date.now()) {
   return topUp(newestPublications(items), (item) => now - publishedTime(item) <= FRESH_WINDOW_DAYS * DAY_MS,
@@ -1859,6 +1868,20 @@ export function creatorStorefront(items, name) {
   }
 }
 
+// Why an app is in Library's Needs you list, in one short line, so each row
+// says what it needs rather than leaning on one shared explanation.
+export function needsYouReason(lifecycle) {
+  if (!lifecycle) return ''
+  if (lifecycle.key === 'conflict') return 'You changed this app, so its update needs a quick merge.'
+  if (lifecycle.key === 'rejected') return lifecycle.statusDetail || 'Möbius would not apply this app’s update.'
+  if (lifecycle.key === 'unavailable') return 'Möbius couldn’t reach this app’s source. Try again.'
+  if (lifecycle.key === 'unverified') return 'Möbius couldn’t check this app for updates.'
+  if (lifecycle.setupNeedsAttention) {
+    return lifecycle.hasUpdate ? 'Finish its setup. An update is also ready.' : 'Finish its setup before using it.'
+  }
+  return ''
+}
+
 export function libraryCollections(items, lifecycleById) {
   const buckets = [
     {id: 'attention', title: 'Needs attention', items: []},
@@ -2135,8 +2158,8 @@ function noteDate(value, now = new Date()) {
   return when.toLocaleDateString(undefined, options)
 }
 
-// The note beside Install for an app the owner uninstalled and can still recover: a headline and one line
-// saying when it was uninstalled, why its data is still there, and until when reinstalling brings it back.
+// The one line under Reinstall for an app the owner uninstalled and can still recover: when it was
+// uninstalled, and until when reinstalling brings its data back.
 export function recoveryNote(uninstalledApp, now = new Date()) {
   if (!uninstalledApp) return null
   // Past its deadline the data is gone, so the promise must go with it.
@@ -2145,9 +2168,20 @@ export function recoveryNote(uninstalledApp, now = new Date()) {
   const until = noteDate(uninstalledApp.expires_at, now)
   if (!removed || !until) return null
   return {
-    title: 'Previously installed',
-    detail: `You uninstalled this app on ${removed}. Möbius keeps the data of uninstalled apps for 7 days, so reinstalling this app by ${until} brings everything back.`,
+    detail: `You uninstalled it on ${removed}. Reinstall by ${until} to bring its data back.`,
   }
+}
+
+// When an app last released, as a row reads it: "Updated today", "Updated 3 days ago", then a date.
+export function updatedAgo(value, now = Date.now()) {
+  const time = Date.parse(value || '')
+  if (!Number.isFinite(time)) return ''
+  const calendarDay = (date) => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / DAY_MS
+  const days = calendarDay(new Date(now)) - calendarDay(new Date(time))
+  if (days <= 0) return 'Updated today'
+  if (days === 1) return 'Updated yesterday'
+  if (days < 30) return `Updated ${days} days ago`
+  return `Updated ${shortDate(value)}`
 }
 
 // A short, local date for a release: "30 Oct" this year, "30 Oct 2025" otherwise.

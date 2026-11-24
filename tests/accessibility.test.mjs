@@ -116,7 +116,7 @@ test('search uses the existing empty state for pending and unavailable results',
 
 test('browse cards reserve accepted screenshots for the app description', () => {
   assert.doesNotMatch(catalogCard, /StoreImage|st-card-preview|listingScreenshot/)
-  assert.match(detailView, /st-detail-gallery[\s\S]*<p className="st-detail-desc">\{listingDescription\}<\/p>/)
+  assert.match(detailView, /st-detail-gallery[\s\S]*className=\{`st-detail-desc[^`]*`\}>\{listingDescription\}<\/p>/)
   assert.match(detailView, /listingScreenshots\.map/)
   assert.match(detailView, /function ScreenshotViewer/)
 })

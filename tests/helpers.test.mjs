@@ -508,8 +508,8 @@ test('ratings and optional reviews use one account gate and scoped errors', asyn
   assert.match(detailSource, /canRate=\{verifiedCommunityInstall\}/)
   assert.match(feedbackSource, /disabled=\{busy \|\| !canRate\}/)
   assert.match(feedbackSource, /Add a written review \(optional\)/)
-  assert.match(feedbackSource, /feedback\.user_review \? 'Update' : 'Post'/)
-  assert.match(feedbackSource, /Updating with an empty box removes your public written review/)
+  assert.match(feedbackSource, /feedback\.user_review \? 'Update review' : 'Post review'/)
+  assert.match(feedbackSource, /Saving with an empty box removes your public written review/)
   assert.doesNotMatch(feedbackSource, /Connect GitHub/)
 })
 
@@ -2381,11 +2381,11 @@ test('discovery shelves rank only real ratings and releases', async () => {
 })
 
 test('a category page ranks rated apps by the same vote-weighted score as Highest rated', async () => {
-  const { highestRated, sortCategoryApps } = await bundle()
+  const { topRatedApps, sortCategoryApps } = await bundle()
   const app = (id, rating_count, rating_average) => ({ id, manifest: { name: id }, community: { rating_count, rating_average } })
   // One five-star vote is weaker evidence than twenty votes averaging 4.6.
   const items = [app('one-vote', 1, 5), app('many-votes', 20, 4.6)]
-  assert.deepEqual(highestRated(items).map(item => item.id), ['many-votes', 'one-vote'])
+  assert.deepEqual(topRatedApps(items).map(item => item.id), ['many-votes', 'one-vote'])
   assert.deepEqual(sortCategoryApps(items, 'top').map(item => item.id), ['many-votes', 'one-vote'])
 })
 
@@ -3230,11 +3230,13 @@ test('discovery lists keep what is current and top up instead of going empty', a
   // Updates count only real releases after the first publication.
   const updated = [app('fresh', { published_at: daysAgo(50), released_at: daysAgo(2) }), published('once', 1)]
   assert.deepEqual(recentUpdates(updated, now).map(item => item.id), ['fresh'])
-  // Ratings: one 5-star vote does not beat many 4.8s, and 4 stars+ come first.
+  // Ratings: one 5-star vote does not beat many 4.8s; only apps with a few
+  // ratings of 4 stars or more qualify, and lower-rated apps never top it up.
   const rated = (id, count, average) => app(id, { rating_count: count, rating_average: average })
-  const ratedApps = [rated('single', 1, 5), rated('crowd', 20, 4.8), rated('meh', 5, 3), rated('good', 6, 4.2), rated('ok', 2, 4)]
-  assert.deepEqual(highestRated(ratedApps).map(item => item.id), ['crowd', 'good', 'single', 'ok'])
-  assert.deepEqual(highestRated([rated('meh', 5, 3), rated('low', 3, 2)]).map(item => item.id), ['meh', 'low'], 'never empty while anything is rated')
+  const ratedApps = [rated('single', 1, 5), rated('crowd', 20, 4.8), rated('meh', 5, 3), rated('good', 6, 4.2), rated('fine', 3, 4), rated('ok', 2, 4)]
+  assert.deepEqual(highestRated(ratedApps).map(item => item.id), ['crowd', 'good', 'fine'])
+  assert.deepEqual(highestRated([rated('crowd', 20, 4.8), rated('good', 6, 4.2), rated('single', 1, 5), rated('meh', 5, 3)]).map(item => item.id), [],
+    'too few qualifying apps hide the list instead of ranking one or two early votes')
 })
 
 
@@ -3247,4 +3249,23 @@ test('the stylesheet closes every block it opens, so no rule swallows the ones a
     assert.ok(depth >= 0, 'a block closes before it opens')
   }
   assert.equal(depth, 0)
+})
+
+test('each Needs you row says why it is there', async () => {
+  const { needsYouReason } = await bundle()
+  assert.match(needsYouReason({ key: 'conflict' }), /You changed this app/)
+  assert.match(needsYouReason({ key: 'installed', setupNeedsAttention: true, hasUpdate: true }), /Finish its setup\. An update is also ready\./)
+  assert.match(needsYouReason({ key: 'installed', setupNeedsAttention: true }), /Finish its setup before using it\./)
+  assert.equal(needsYouReason({ key: 'rejected', statusDetail: 'Moved.' }), 'Moved.')
+  assert.equal(needsYouReason({ key: 'installed' }), '')
+})
+
+test('a recently updated row says when, in days and then as a date', async () => {
+  const { updatedAgo } = await bundle()
+  const now = new Date(2026, 10, 24, 15).getTime()
+  assert.equal(updatedAgo(new Date(2026, 10, 24, 1).toISOString(), now), 'Updated today')
+  assert.equal(updatedAgo(new Date(2026, 10, 23, 23).toISOString(), now), 'Updated yesterday')
+  assert.equal(updatedAgo(new Date(2026, 10, 20, 12).toISOString(), now), 'Updated 4 days ago')
+  assert.match(updatedAgo(new Date(2026, 8, 1).toISOString(), now), /^Updated \S+/)
+  assert.equal(updatedAgo('', now), '')
 })

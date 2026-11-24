@@ -250,10 +250,11 @@ test('Library Resolve all opens agent chooser before starting any resolver', asy
   try {
     root = await mountApp(dom, async (path, options) => {
       if (options.method === 'POST') posts.push({ path, body: JSON.parse(options.body || '{}') })
-      if (path === '/api/apps/') return json([voiceRow])
+      // Fix all is for several changed apps; a single one keeps its own row Fix.
+      if (path === '/api/apps/') return json([voiceRow, memoryRow])
       if (path === '/api/apps/update-batches') return json({ batches: [] })
-      if (/^\/api\/apps\/11\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'needs_resolution' })
-      if (path === '/api/apps/11/conflict-resolver-chat') return json({ chat_id: 'resolver-chat' })
+      if (/^\/api\/apps\/1[12]\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'needs_resolution' })
+      if (/^\/api\/apps\/1[12]\/conflict-resolver-chat$/.test(path)) return json({ chat_id: `resolver-${path}` })
       return null
     })
     const doc = dom.window.document
@@ -267,9 +268,11 @@ test('Library Resolve all opens agent chooser before starting any resolver', asy
     assert.ok(doc.querySelector('.st-agent-choice'), 'the click event must not become the agent choice')
     assert.deepEqual(posts, [], 'no resolver starts before agent confirmation')
     await act(async () => { doc.querySelector('.st-agent-choice-actions button.st-btn-primary').click(); await wait(5) })
-    assert.deepEqual(posts, [{ path: '/api/apps/11/conflict-resolver-chat', body: {
-      resolution_policy: 'preserve_local', agent: { provider: 'codex', model: 'test' },
-    } }])
+    const body = { resolution_policy: 'preserve_local', agent: { provider: 'codex', model: 'test' } }
+    assert.deepEqual([...posts].sort((a, b) => a.path.localeCompare(b.path)), [
+      { path: '/api/apps/11/conflict-resolver-chat', body },
+      { path: '/api/apps/12/conflict-resolver-chat', body },
+    ])
   } finally {
     if (root) await act(async () => root.unmount())
     restore()

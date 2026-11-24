@@ -42,8 +42,11 @@ export function CommunityFeedback({ feedback, account, canRate = false, onSubmit
   return (
     <section className="st-community-feedback" aria-labelledby="st-community-feedback-title">
       <div className="st-community-feedback-head">
-        <h3 id="st-community-feedback-title">Ratings &amp; reviews</h3>
-        <p>Rate with your mobius.you account after installing this app. Written reviews are optional.</p>
+        <h2 id="st-community-feedback-title">Ratings &amp; reviews</h2>
+        {/* Say what this owner can do now: edit, rate, or install first. */}
+        <p>{!canRate ? 'Rate with your mobius.you account after installing this app. Written reviews are optional.'
+          : feedback.user_review ? 'You rated this app. You can change your stars or written review at any time.'
+            : 'Rate it with your mobius.you account. Written reviews are optional.'}</p>
       </div>
       {/* The app's score leads the section; your own rating comes after it. */}
       {feedback.rating_count > 0 ? (
@@ -112,7 +115,7 @@ export function CommunityFeedback({ feedback, account, canRate = false, onSubmit
           />
           {removingWrittenReview ? (
             <p id="st-review-removal-hint" className="st-review-eligibility">
-              Updating with an empty box removes your public written review. Your stars stay.
+              Saving with an empty box removes your public written review. Your stars stay.
             </p>
           ) : null}
           <button
@@ -121,7 +124,7 @@ export function CommunityFeedback({ feedback, account, canRate = false, onSubmit
             disabled={busy || !rating}
             aria-describedby={removingWrittenReview ? 'st-review-removal-hint' : undefined}
           >
-            {busy ? 'Saving…' : removingWrittenReview ? 'Remove text & update' : feedback.user_review ? 'Update' : 'Post'}
+            {busy ? 'Saving…' : removingWrittenReview ? 'Remove written review' : feedback.user_review ? 'Update review' : 'Post review'}
           </button>
         </> : null}
       </form>

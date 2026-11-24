@@ -169,6 +169,8 @@ export {
   recentUpdates,
   newArrivals,
   highestRated,
+  needsYouReason,
+  updatedAgo,
   sortCategoryApps,
   topRatedApps,
   communityRanking,
@@ -472,6 +474,8 @@ export default function App({ appId, token }) {
   const [communityError, setCommunityError] = useState('')
   const [communitySearch, setCommunitySearch] = useState(null)
   const [communityLoading, setCommunityLoading] = useState(false)
+  // The first browse window answered (or failed): discovery shelves can show.
+  const [communitySettled, setCommunitySettled] = useState(false)
   const [communityHasMore, setCommunityHasMore] = useState(false)
   const [communityOffset, setCommunityOffset] = useState(0)
   const [communityIdentity, setCommunityIdentity] = useState(null)
@@ -1011,6 +1015,7 @@ export default function App({ appId, token }) {
       if (communityRequestRef.current === requestId) {
         communityBusyRef.current = false
         setCommunityLoading(false)
+        if (!term && !append && !controller.signal.aborted) setCommunitySettled(true)
       }
     }
   }, [token, query, communityOffset])
@@ -3134,7 +3139,7 @@ export default function App({ appId, token }) {
                         aria-selected={selected}
                         aria-controls="st-tabpanel"
                         tabIndex={selected ? 0 : -1}
-                        className={`st-tab${selected ? ' is-active' : ''}`}
+                        className={`st-tab${selected ? ' is-active' : ''}${id === 'library' ? ' has-count-slot' : ''}`}
                         onClick={() => { selectTab(id); if (id === 'library') setCategory('all') }}>
                   {label}
                   {id === 'library' && libraryCounts.update > 0 && (
@@ -3224,9 +3229,12 @@ export default function App({ appId, token }) {
                   {tab === 'library' && libraryTab === 'needs' && libraryCounts.needs > 0 ? (
                     <div className="st-libbar">
                       <p>{conflictItems.length > 0
-                        ? 'You changed these apps yourself, so updating them takes one extra step. Tap Fix and Möbius keeps your changes.'
+                        ? 'Each app says what it needs. For apps you changed yourself, Fix keeps your changes.'
                         : 'These apps need a little setup or a decision before they are ready.'}</p>
-                      <ResolveAllButton count={conflictItems.length} onResolveAll={() => handleResolveAllConflicts()}
+                      {/* One app has its own Fix on its row; a bulk Fix is for several. */}
+                      <ResolveAllButton count={conflictItems.length > 1 ? conflictItems.length : 0}
+                        partial={conflictItems.length < libraryCounts.needs}
+                        onResolveAll={() => handleResolveAllConflicts()}
                         disabled={busy || resolvingAll || checkingAllUpdates || !!installedLoadError}
                         state={resolvingAll ? 'resolving' : 'idle'} />
                     </div>
@@ -3334,6 +3342,7 @@ export default function App({ appId, token }) {
                     view={tab === 'library' ? 'library' : query.trim() ? 'search' : tab === 'browse' ? 'discover' : tab}
                     shelfCategory={shelfCategories[tab] || 'all'}
                     communityRankings={communityRankings}
+                    browsePending={discoveryTab && !query.trim() && !communitySettled}
                     onShelfCategory={(id) => (id === 'all' ? leaveCategory(tab) : showCategory(tab, id))}
                     categoryBackLabel={overlay?.kind === 'category' ? overlay.label : null}
                     categorySort={categorySort}
