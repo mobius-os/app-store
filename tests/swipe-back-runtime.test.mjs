@@ -42,6 +42,7 @@ async function mountPage(body) {
   dom.window.Element.prototype.getClientRects = function () {
     return this.closest('[style*="display: none"]') ? [] : [{}]
   }
+  const blockingTouch = trackBlockingTouchListeners(dom.window.document)
   const React = await import('react')
   const { createRoot } = await import('react-dom/client')
   const { SwipeBack } = await swipeModule()
@@ -54,7 +55,25 @@ async function mountPage(body) {
       else globalThis[key] = old[key]
     }
   }
-  return { dom, restore }
+  return { dom, restore, blockingTouch }
+}
+
+// Which non-passive touch listeners are on the document right now. A blocking
+// touchmove there makes the browser hold every scroll for the main thread.
+function trackBlockingTouchListeners(doc) {
+  const live = new Map()
+  const key = (type, listener, options) => [type, listener, !!(options?.capture ?? options)]
+  const add = doc.addEventListener.bind(doc)
+  const remove = doc.removeEventListener.bind(doc)
+  doc.addEventListener = (type, listener, options) => {
+    if (type.startsWith('touch') && options?.passive === false) live.set(key(type, listener, options).join(), type)
+    return add(type, listener, options)
+  }
+  doc.removeEventListener = (type, listener, options) => {
+    live.delete(key(type, listener, options).join())
+    return remove(type, listener, options)
+  }
+  return () => [...live.values()].sort()
 }
 
 function swipe(dom, points, { endMs = 300 } = {}) {
@@ -118,6 +137,9 @@ test('no Back on screen, a disabled Back, or an open dialog leaves the edge alon
     '<button class="st-back-btn" disabled>Back</button>',
     '<button class="st-backlink" style="display: none">Back</button>',
     '<button class="st-backlink">Back</button><div role="dialog" aria-modal="true">Update review</div>',
+    // The update agent chooser is a native <dialog> opened with showModal(),
+    // which has its own host Back entry on top of the app page's.
+    '<button class="st-backlink">Back</button><dialog open>Choose an update agent</dialog>',
   ]) {
     const { dom, restore } = await mountPage(body)
     try {
@@ -128,6 +150,44 @@ test('no Back on screen, a disabled Back, or an open dialog leaves the edge alon
       assert.ok(moves.every((event) => !event.defaultPrevented), `scrolling stays native: ${body}`)
     } finally { await restore() }
   }
+})
+
+test('scrolling is never held for the main thread outside an edge swipe', async () => {
+  const { dom, restore, blockingTouch } = await mountPage('<button class="st-backlink">Back</button>')
+  try {
+    assert.deepEqual(blockingTouch(), [], 'no blocking touch listener while idle')
+    const page = dom.window.document.getElementById('page')
+    const touchAt = (type, x) => {
+      const touch = { identifier: 1, target: page, clientX: x, clientY: 300 }
+      const event = new dom.window.Event(type, { bubbles: true, cancelable: true })
+      Object.assign(event, { touches: type === 'touchstart' ? [touch] : [], changedTouches: [touch] })
+      page.dispatchEvent(event)
+    }
+    touchAt('touchstart', 200)
+    assert.deepEqual(blockingTouch(), [], 'a touch mid-screen scrolls natively')
+    touchAt('touchend', 200)
+    touchAt('touchstart', 6)
+    assert.deepEqual(blockingTouch(), ['touchend', 'touchmove'], 'an edge touch may become a swipe')
+    touchAt('touchend', 6)
+    assert.deepEqual(blockingTouch(), [], 'released once the touch ends')
+    touchAt('touchstart', 6)
+    touchAt('touchcancel', 6)
+    assert.deepEqual(blockingTouch(), [], 'released when the touch is cancelled')
+    swipe(dom, [[6, 300], [8, 340], [10, 420]])
+    assert.deepEqual(blockingTouch(), [], 'released when an edge touch turns into a vertical scroll')
+  } finally { await restore() }
+})
+
+test('an edge touch on a page without Back scrolls natively', async () => {
+  const { dom, restore, blockingTouch } = await mountPage('<p>Discover</p>')
+  try {
+    const page = dom.window.document.getElementById('page')
+    const touch = { identifier: 1, target: page, clientX: 6, clientY: 300 }
+    const event = new dom.window.Event('touchstart', { bubbles: true, cancelable: true })
+    Object.assign(event, { touches: [touch], changedTouches: [touch] })
+    page.dispatchEvent(event)
+    assert.deepEqual(blockingTouch(), [])
+  } finally { await restore() }
 })
 
 test.after(() => rm(buildDir, { recursive: true, force: true }))

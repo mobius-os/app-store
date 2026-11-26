@@ -25,10 +25,15 @@ function shown(el) {
   return el.getClientRects().length > 0
 }
 
+// A dialog above the page owns its own way out (and its own host Back entry),
+// so the page's Back underneath must not be pressed. Native <dialog>s opened
+// with showModal() carry neither attribute of the hand-rolled sheets.
+const OPEN_DIALOGS = '[role="dialog"][aria-modal="true"], dialog[open]'
+
 // The page's own Back control, or null when the page has none (or a dialog
-// sits above it, which owns its own way out).
+// sits above it).
 export function findBackControl(doc) {
-  if (doc.querySelector('[role="dialog"][aria-modal="true"]')) return null
+  if (doc.querySelector(OPEN_DIALOGS)) return null
   for (const el of doc.querySelectorAll(BACK_CONTROLS)) if (shown(el)) return el
   return null
 }
@@ -83,23 +88,46 @@ export function SwipeBack() {
       el.style.transform = 'translateX(0) scale(0.8)'
     }
 
+    // Only a touch that starts in the edge zone, on a page with a Back, gets
+    // the blocking touchmove/touchend listeners, and only until it ends: a
+    // non-passive listener on the whole document would make every scroll in
+    // the Store wait for the main thread.
+    const blocking = { passive: false, capture: true }
+    const passive = { passive: true, capture: true }
+    let tracking = false
+    const track = () => {
+      if (tracking) return
+      tracking = true
+      doc.addEventListener('touchmove', onMove, blocking)
+      doc.addEventListener('touchend', onEnd, blocking)
+      doc.addEventListener('touchcancel', onCancel, passive)
+    }
+    const untrack = () => {
+      if (!tracking) return
+      tracking = false
+      doc.removeEventListener('touchmove', onMove, blocking)
+      doc.removeEventListener('touchend', onEnd, blocking)
+      doc.removeEventListener('touchcancel', onCancel, passive)
+    }
+
     const onStart = (event) => {
       swipe = null
-      if (event.touches.length !== 1) { hide(); return }
+      if (event.touches.length !== 1) { untrack(); hide(); return }
       const touch = event.touches[0]
-      if (touch.clientX > EDGE_PX || !findBackControl(doc)) return
+      if (touch.clientX > EDGE_PX || !findBackControl(doc)) { untrack(); return }
       swipe = { x: touch.clientX, y: touch.clientY, t: event.timeStamp, sideways: false }
+      track()
     }
     const onMove = (event) => {
       if (!swipe) return
-      if (event.touches.length !== 1) { swipe = null; hide(); return }
+      if (event.touches.length !== 1) { swipe = null; untrack(); hide(); return }
       const touch = event.touches[0]
       const dx = touch.clientX - swipe.x
       const dy = touch.clientY - swipe.y
       if (!swipe.sideways) {
         if (Math.abs(dx) < DECIDE_PX && Math.abs(dy) < DECIDE_PX) return
         // Anything but a clear rightward drag is the page's own scroll.
-        if (dx <= 0 || dx < Math.abs(dy) * SIDEWAYS_DOMINANCE) { swipe = null; return }
+        if (dx <= 0 || dx < Math.abs(dy) * SIDEWAYS_DOMINANCE) { swipe = null; untrack(); return }
         swipe.sideways = true
       }
       if (event.cancelable) event.preventDefault()
@@ -108,6 +136,7 @@ export function SwipeBack() {
     const onEnd = (event) => {
       const current = swipe
       swipe = null
+      untrack()
       if (!current?.sideways) return
       hide()
       const touch = event.changedTouches[0]
@@ -117,19 +146,12 @@ export function SwipeBack() {
       // Read the control again: the page may have changed under the finger.
       findBackControl(doc)?.click()
     }
-    const onCancel = () => { swipe = null; hide() }
+    const onCancel = () => { swipe = null; untrack(); hide() }
 
-    const passive = { passive: true, capture: true }
-    const active = { passive: false, capture: true }
     doc.addEventListener('touchstart', onStart, passive)
-    doc.addEventListener('touchmove', onMove, active)
-    doc.addEventListener('touchend', onEnd, active)
-    doc.addEventListener('touchcancel', onCancel, passive)
     return () => {
       doc.removeEventListener('touchstart', onStart, passive)
-      doc.removeEventListener('touchmove', onMove, active)
-      doc.removeEventListener('touchend', onEnd, active)
-      doc.removeEventListener('touchcancel', onCancel, passive)
+      untrack()
     }
   }, [])
 
