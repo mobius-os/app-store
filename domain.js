@@ -817,19 +817,30 @@ export function appLifecycleFor(item, {
 export function humanCron(expr) {
   if (!expr || typeof expr !== 'string') return ''
   const parts = expr.trim().split(/\s+/)
-  if (parts.length !== 5) return expr
+  // Raw cron syntax means nothing to most people, so a pattern this cannot
+  // put into words reads as a plain "on a schedule" rather than the code.
+  const FALLBACK = 'Runs on a schedule'
+  if (parts.length !== 5) return FALLBACK
   const [min, hr, dom, mon, dow] = parts
+  const num = (s) => /^\d+$/.test(s)
+  const step = (s) => (/^\*\/(\d+)$/.exec(s) || [])[1]
+  const plural = (n, unit) => (Number(n) === 1 ? `every ${unit}` : `every ${Number(n)} ${unit}s`)
+  const anyDay = dom === '*' && mon === '*'
   const hh = String(hr).padStart(2, '0')
   const mm = String(min).padStart(2, '0')
-  if (dom === '*' && mon === '*' && dow === '*' && !min.includes('*') && !hr.includes('*')) {
-    return `Runs daily at ${hh}:${mm} UTC`
+  if (anyDay && dow === '*') {
+    if (min === '*' && hr === '*') return 'Runs every minute'
+    if (step(min) && hr === '*') return `Runs ${plural(step(min), 'minute')}`
+    if (num(min) && hr === '*') return 'Runs every hour'
+    if (num(min) && step(hr)) return `Runs ${plural(step(hr), 'hour')}`
+    if (num(min) && num(hr)) return `Runs daily at ${hh}:${mm} UTC`
   }
-  if (dom === '*' && mon === '*' && /^\d+$/.test(dow) && !min.includes('*') && !hr.includes('*')) {
+  if (anyDay && num(dow) && num(min) && num(hr)) {
     const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
     const d = days[parseInt(dow, 10)] || dow
     return `Runs every ${d} at ${hh}:${mm} UTC`
   }
-  return `Cron: ${expr}`
+  return FALLBACK
 }
 
 // Decimal units, like the sizes app stores and file managers show.

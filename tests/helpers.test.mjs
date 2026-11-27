@@ -2800,6 +2800,14 @@ test('scheduleSummary handles cron and on-demand jobs', async () => {
   const { scheduleSummary } = await bundle()
 
   assert.equal(scheduleSummary({ default: '0 6 * * *' }), 'Runs daily at 06:00 UTC')
+  assert.equal(scheduleSummary({ default: '30 9 * * 1' }), 'Runs every Mon at 09:30 UTC')
+  assert.equal(scheduleSummary({ default: '* * * * *' }), 'Runs every minute')
+  assert.equal(scheduleSummary({ default: '*/5 * * * *' }), 'Runs every 5 minutes')
+  assert.equal(scheduleSummary({ default: '0 * * * *' }), 'Runs every hour')
+  assert.equal(scheduleSummary({ default: '15 */6 * * *' }), 'Runs every 6 hours')
+  // Anything not put into words stays plain language, never raw cron.
+  assert.equal(scheduleSummary({ default: '0 9 1 * *' }), 'Runs on a schedule')
+  assert.equal(scheduleSummary({ default: '@daily' }), 'Runs on a schedule')
   assert.equal(scheduleSummary({ job: 'build.sh' }), 'Runs on demand from inside the app')
   assert.equal(scheduleSummary(null), '')
 })
