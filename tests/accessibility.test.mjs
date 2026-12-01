@@ -71,9 +71,10 @@ test('small accent text uses the text-safe accent, not the decorative one', () =
   // The decorative --accent is about 3.3:1 on the light page; the shell's
   // --accent-text is contrast-adjusted for text in every theme.
   assert.match(theme, /--st-accent-text: var\(--accent-text, var\(--accent\)\);/)
-  for (const selector of ['.st-link-btn', '.st-pagehead-eyebrow', '.st-search-cancel', '.st-mine-status.is-accent', '.st-card-installed.is-update']) {
+  for (const selector of ['.st-link-btn', '.st-pagehead-eyebrow', '.st-search-cancel', '.st-mine-status.is-accent', '.st-card-installed.is-update',
+    '.st-check-agent', '.st-bottombar-tab.is-active', '.st-mobius-back']) {
     const escaped = selector.replace(/[.-]/g, '\\$&')
-    assert.match(theme, new RegExp(`\\n${escaped} \\{[^}]*?color: var\\(--st-accent-text\\);`), `${selector} base rule`)
+    assert.match(theme, new RegExp(`\\n\\s*${escaped} \\{[^}]*?color: var\\(--st-accent-text\\);`), `${selector} base rule`)
   }
 })
 
