@@ -2211,7 +2211,7 @@ export const CSS = `
 /* The category gives way first, so the rating stays readable. */
 .st-ranked .st-card.is-row .st-card-byline .st-card-publisher { flex: 0 20 auto; }
 .st-ranked .st-card.is-row .st-card-byline .st-card-cat { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
-/* In a row the Open button already says the app is installed. */
+/* The icon seal marks installed browse rows without repeating the state in the byline. */
 .st-card.is-row .st-card-installed:not(.is-update) { display: none; }
 .st-card.is-row .st-card-status-row { grid-row: 1 / span 2; }
 .st-card.is-row .st-card-state-row { grid-column: 2; grid-row: 3; }

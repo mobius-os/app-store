@@ -349,14 +349,13 @@ export function CatalogCard({ item, installed, updateChecks = {}, onPick, onRetr
 }
 
 // The one installed marker: a small check seal on the app icon's corner.
-// Rows carry no label, so it is the same at every width.
 export function InstalledSeal() {
   return (
-    <div className="st-installed-dot" aria-hidden="true">
-      <div className="st-installed-dot-inner">
+    <span className="st-installed-dot" role="img" aria-label="Installed">
+      <span className="st-installed-dot-inner">
         <Check width={10} height={10} aria-hidden="true" />
-      </div>
-    </div>
+      </span>
+    </span>
   )
 }
 

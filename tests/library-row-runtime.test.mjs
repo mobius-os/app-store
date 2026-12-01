@@ -192,6 +192,12 @@ test('a featured card and a browse row agree on what a tap does, whether a butto
       : React.createElement(FeatureCard, { item, kicker: 'Pick', appId: 1, token: 't', onPick, actionProps: props })))
     const open = doc.querySelector(surface === 'row' ? '.st-card-open' : '.st-fcard-open')
     const label = open.getAttribute('aria-label')
+    const seal = doc.querySelector('.st-installed-dot')
+    if (seal) {
+      assert.equal(seal.getAttribute('role'), 'img')
+      assert.equal(seal.getAttribute('aria-label'), 'Installed')
+      assert.equal(seal.closest('[aria-hidden="true"]'), null, 'the installed seal is exposed to assistive technology')
+    }
     await act(async () => open.click())
     return {
       tap: label.replace('Pocket — ', ''), calls,
