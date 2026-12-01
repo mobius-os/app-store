@@ -23,9 +23,11 @@ export const CSS = `
   /* One gold for every star in the Store (rating gold, kept as a literal:
      there is no theme token for it). */
   --st-star: #f2c14e;
-  /* Filled purple controls carry --accent-fg text on the theme's own fill role
-     (older Möbius without --accent-fill falls back to the accent). */
-  --st-accent-fill: var(--accent-fill, var(--accent));
+  /* Older hosts lack the fill and warning roles. Keep the deeper button
+     fill and a visible amber treatment until those hosts supply them. */
+  --st-accent-fill: var(--accent-fill, color-mix(in srgb, var(--accent) 86%, black));
+  --st-warning: var(--warning, #d8922f);
+  --st-warning-text: var(--warning-text, var(--warning, color-mix(in srgb, var(--st-warning) 45%, var(--text))));
   /* Match the shell's text accent; the decorative accent is too pale on light pills. */
   --st-accent-text: var(--accent-text, var(--accent));
 }
@@ -650,9 +652,9 @@ export const CSS = `
   white-space: nowrap;
 }
 .st-card-state-line.is-update { color: var(--text); }
-.st-card-state-line.is-conflict { color: var(--warning-text, var(--warning)); }
+.st-card-state-line.is-conflict { color: var(--st-warning-text); }
 .st-card-state-line.is-unavailable { color: var(--muted); }
-.st-card-state-line.is-rejected { color: var(--warning-text, var(--warning)); }
+.st-card-state-line.is-rejected { color: var(--st-warning-text); }
 .st-card-state-detail {
   flex-basis: 100%; max-width: 100%; color: var(--muted);
   font-size: 12px; line-height: 1.4; overflow-wrap: anywhere;
@@ -1639,7 +1641,7 @@ export const CSS = `
 .st-spotlight-slide-copy .st-icon-wrap { width: 60px; height: 60px; border-radius: 16px; box-shadow: 0 12px 30px #0009; }
 .st-spotlight-slide-text { min-width: 0; }
 .st-spotlight-kicker {
-  display: block; margin-bottom: 7px; color: var(--accent);
+  display: block; margin-bottom: 7px; color: color-mix(in srgb, var(--accent) 72%, #fff);
   font-size: 12px; font-weight: 700; letter-spacing: .13em; text-transform: uppercase;
 }
 .st-spotlight-slide-copy h3 { margin: 0 0 7px; font-size: clamp(34px, 5vw, 56px); line-height: .94; letter-spacing: -.05em; }
@@ -1903,7 +1905,7 @@ export const CSS = `
 .st-mine-status.is-accent { color: var(--accent); }
 .st-mine-rating { display: inline-flex; align-items: center; gap: 3px; }
 .st-mine-rating svg { width: 13px; height: 13px; color: var(--st-star); }
-.st-mine-status.is-warning { color: var(--warning-text, var(--warning)); }
+.st-mine-status.is-warning { color: var(--st-warning-text); }
 .st-mine-view { display: inline-grid; place-items: center; min-width: 84px; height: 34px; padding: 0 16px; border-radius: 999px; background: var(--surface-2); color: var(--text); font: 600 13px var(--font); }
 .st-mine-page { display: flex; flex-direction: column; gap: 6px; }
 .st-mine-page > .st-back-btn { align-self: flex-start; }
@@ -1934,7 +1936,7 @@ export const CSS = `
 .st-check-mark { flex: 0 0 auto; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--border); }
 .st-check.is-ready .st-check-mark { border: 0; background: color-mix(in srgb, var(--green) 18%, transparent); color: var(--green-text, var(--green)); }
 .st-check.is-must_fix .st-check-mark { border: 0; background: color-mix(in srgb, var(--danger) 18%, transparent); color: var(--danger-text, var(--danger)); }
-.st-check.is-error .st-check-mark { border: 0; background: color-mix(in srgb, var(--warning) 18%, transparent); color: var(--warning-text, var(--warning)); }
+.st-check.is-error .st-check-mark { border: 0; background: color-mix(in srgb, var(--st-warning) 18%, transparent); color: var(--st-warning-text); }
 .st-check.is-running .st-check-mark { border-color: var(--accent); border-top-color: transparent; animation: st-check-spin .9s linear infinite; }
 @keyframes st-check-spin { to { transform: rotate(360deg); } }
 .st-check-issues { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
@@ -1945,11 +1947,11 @@ export const CSS = `
 .st-check-issues details[open] summary { margin-bottom: 4px; }
 .st-check-issues span { display: block; color: var(--muted); margin-top: 2px; }
 .st-check-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.st-publish-anyway { display: flex; flex-direction: column; gap: 8px; padding: 14px; border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--border)); border-radius: 16px; }
+.st-publish-anyway { display: flex; flex-direction: column; gap: 8px; padding: 14px; border: 1px solid color-mix(in srgb, var(--st-warning) 45%, var(--border)); border-radius: 16px; }
 .st-publish-anyway strong { font-size: 14px; }
 .st-publish-anyway strong:focus { outline: none; }
 .st-publish-anyway strong:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
-.st-publish-result .st-publish-result-warning { color: var(--warning-text, var(--warning)); }
+.st-publish-result .st-publish-result-warning { color: var(--st-warning-text); }
 .st-publish-anyway > span { color: var(--muted); font-size: 13px; line-height: 1.45; }
 @media (max-width: 640px) {
   .st-mine-view { min-width: 64px; padding: 0 13px; }
@@ -2287,7 +2289,7 @@ export const CSS = `
 .st-fcard-who { display: flex; align-items: flex-end; gap: 16px; }
 .st-fcard-tile { width: 56px; height: 56px; flex: none; display: grid; place-items: center; overflow: hidden; border-radius: 16px; background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.16); }
 .st-fcard-tile .st-icon-wrap { width: 100%; height: 100%; border-radius: 0; }
-.st-fcard-kicker { color: var(--accent); font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.st-fcard-kicker { color: #c4b5fd; font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
 .st-fcard-name { margin: 3px 0 0; font-size: 28px; line-height: 1.1; font-weight: 700; letter-spacing: -.025em; }
 .st-fcard-row { display: flex; align-items: center; gap: 16px; margin-top: 12px; }
 .st-fcard-tag { flex: 1; min-width: 0; margin: 0; font-size: 15px; opacity: .88; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -2422,7 +2424,7 @@ button.st-dh-dev:hover { text-decoration: underline; }
 .st-access .st-capability-list { gap: 0; }
 .st-access .st-permission-row { margin: 0; padding: 12px 0; border: 0; border-top: 1px solid var(--border); border-radius: 0; background: none; }
 .st-access .st-capability-list > .st-permission-row:first-child { border-top: 0; }
-.st-sec.is-attention .st-access { padding: 6px 20px 14px; border: 1px solid var(--warning); border-radius: 16px; }
+.st-sec.is-attention .st-access { padding: 6px 20px 14px; border: 1px solid var(--st-warning); border-radius: 16px; }
 .st-access-note { margin: 10px 0 0; color: var(--muted); font-size: 14px; }
 .st-access-note.is-lead { margin: 0 0 4px; }
 /* Permissions fold at the end of the app page; the button is the section head. */
@@ -2441,7 +2443,7 @@ button.st-dh-dev:hover { text-decoration: underline; }
 .st-access[hidden] { display: none; }
 @media (hover: hover) { .st-access-summary:hover .st-sh-title { color: var(--st-accent-text); } }
 .st-access-summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
-.st-access-sec.is-attention .st-access-summary .st-sh-sub { color: var(--warning-text, var(--warning)); }
+.st-access-sec.is-attention .st-access-summary .st-sh-sub { color: var(--st-warning-text); }
 @media (prefers-reduced-motion: reduce) { .st-access-chev { transition: none; } }
 .st-detail-v2 .st-community-feedback { margin-top: 40px; padding-top: 0; border-top: 0; }
 .st-detail-v2 .st-community-feedback h3 { font-size: 22px; }
@@ -2623,7 +2625,7 @@ button.st-dh-dev:hover { text-decoration: underline; }
 .st-creator-feature-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 70% 40%; z-index: -2; }
 .st-creator-feature::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(90deg, rgba(6,8,18,.94), rgba(6,8,18,.72) 43%, rgba(6,8,18,.1) 90%); }
 .st-creator-feature-copy { padding: 32px; max-width: 530px; }
-.st-creator-feature .st-creator-kicker { color: var(--accent); }
+.st-creator-feature .st-creator-kicker { color: #d5c6ff; }
 .st-creator-feature h2 { margin: 9px 0 10px; font-size: 34px; letter-spacing: -.04em; line-height: 1.12; }
 .st-creator-feature p { margin: 0; max-width: 34ch; color: #e3dfea; font-size: 15px; line-height: 1.55; }
 .st-creator-feature button { display: inline-flex; align-items: center; gap: 16px; min-height: 44px; margin-top: 21px; padding: 0 17px; border: 0; border-radius: 8px; background: #fff; color: #16131d; font: 600 13px var(--font); cursor: pointer; }
