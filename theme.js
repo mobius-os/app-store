@@ -614,7 +614,7 @@ export const CSS = `
   right: -3px; bottom: -3px;
   width: 18px; height: 18px; border-radius: 999px;
   background: var(--accent);
-  color: var(--accent-fg, #fff);
+  color: var(--accent-fg);
   box-shadow: 0 0 0 2px var(--st-seal-ring, var(--bg));
   display: flex; align-items: center; justify-content: center;
   pointer-events: none;
