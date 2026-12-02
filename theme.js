@@ -2577,7 +2577,9 @@ button.st-dh-dev:hover { text-decoration: underline; }
 /* In-place progress (install, update, Update all): the button fills up.
    See ui/ProgressFill.jsx. The layer covers the button; the button keeps the
    width it had on tap, and wide enough minimums mean the busy words fit. */
-.st-card-action, .st-pill, .st-dbtn, .st-update-all-trigger { position: relative; }
+/* Every host anchors its own fill. Without this, a host that isn't positioned
+   (the self-update sheet's .st-btn) lets the layer cover the whole scrim. */
+.st-card-action, .st-pill, .st-dbtn, .st-update-all-trigger, :has(> .st-fillp) { position: relative; }
 .st-card-action:has(.st-fillp), .st-pill:has(.st-fillp), .st-dbtn:has(.st-fillp), .st-update-all-trigger:has(.st-fillp) { opacity: 1 !important; cursor: default; }
 .st-fillp-hold { visibility: hidden; display: contents; }
 .st-fillp {
