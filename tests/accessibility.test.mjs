@@ -78,6 +78,13 @@ test('small accent text uses the text-safe accent, not the decorative one', () =
   }
 })
 
+test('Store colours come from the theme roles, not hand-typed fallbacks of them', () => {
+  // --accent-fg is a core role on every Möbius release, and warnings go through
+  // the Store's one --st-warning fallback, so no rule re-types those colours.
+  assert.doesNotMatch(theme, /var\(--accent-fg, #fff\)/)
+  assert.doesNotMatch(theme, /var\(--orange\b/)
+})
+
 test('Discover keeps its pausable auto-advancing spotlight carousel at the top', () => {
   assert.match(catalogList, /hostedSpotlights\.length \? hostedSpotlights : bundledSpotlights\(items\)/)
   assert.match(catalogList, /Array\.isArray\(spotlightFeed\?\.items\)/)
