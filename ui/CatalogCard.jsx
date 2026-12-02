@@ -396,7 +396,8 @@ function CardByline({ item, state = '', showRatingCount }) {
 
 // What an update brings, in place of the app's description on Library's
 // Updates tab: the version change, then the newest change from its history.
-// The history read is the one the app page uses and is cached per app.
+// It asks for the same change list as the app page's What's new, so both share
+// one cached GitHub read.
 function UpdateSummary({ item, lifecycle, check, token }) {
   const from = lifecycle.installedVersion
   const to = check?.upstreamVersion || ''
@@ -406,7 +407,7 @@ function UpdateSummary({ item, lifecycle, check, token }) {
     let live = true
     setChange('')
     if (!item.manifest_url || !since) return undefined
-    fetchRecentChanges({ manifestUrl: item.manifest_url, sinceCommit: since, token, limit: 1 })
+    fetchRecentChanges({ manifestUrl: item.manifest_url, sinceCommit: since, token })
       .then((result) => { if (live) setChange(result?.items?.[0]?.text || '') })
     return () => { live = false }
   }, [item.manifest_url, since, token])

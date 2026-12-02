@@ -161,9 +161,11 @@ export const CSS = `
   font-variant-numeric: tabular-nums;
 }
 /* On desktop the tabs are centred as a group: Library always keeps room for
-   its badge, so the tabs do not shift when the badge appears. */
+   its badge, so the tabs do not shift when the badge appears. Its underline
+   stays under the label, like every other tab's, with or without the badge. */
 @media (min-width: 900px) {
   .st-tab.has-count-slot { padding-right: 50px; }
+  .st-tab.has-count-slot::after { right: 48px; }
   .st-tab.has-count-slot .st-tab-count { position: absolute; top: 50%; left: calc(100% - 44px); transform: translateY(-50%); }
 }
 
@@ -2756,7 +2758,7 @@ button.st-dh-dev:hover { text-decoration: underline; }
 .st-libpane .st-card.is-list .st-card-state-row:empty { display: none; }
 .st-libpane .st-card-state-line { padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; background: color-mix(in srgb, currentColor 14%, transparent); }
 .st-libpane.is-needs .st-card-state-line.is-conflict, .st-libpane.is-update .st-card-state-line.is-update { display: none; }
-.st-libpane .st-card.is-list .st-card-reason { grid-column: 2; grid-row: 4; margin-top: 2px; color: var(--orange, #e8b45a); font-size: 13px; line-height: 1.35; }
+.st-libpane .st-card.is-list .st-card-reason { grid-column: 2; grid-row: 4; margin-top: 2px; color: var(--warning-text, var(--text)); font-size: 13px; line-height: 1.35; }
 .st-libpane .st-card.is-list .st-card-update-summary { color: var(--muted); }
 .st-card-update-version { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
 /* Review all is the one strong action on Updates; each row's Update is quieter. */

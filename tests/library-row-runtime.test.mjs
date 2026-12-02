@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createRequire } from 'node:module'
 import { readFileSync } from 'node:fs'
-import { mkdir, rm } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { JSDOM } from 'jsdom'
@@ -286,6 +286,58 @@ test('a More menu item runs with focus back on More, so its page can return ther
       await act(async () => action.click())
     }
     assert.deepEqual(openers, [{ key: 'more:pocket', scope: null }, { key: 'more:pocket', scope: null }])
+  } finally {
+    await act(async () => root.unmount()); dom.window.close(); Object.assign(globalThis, old)
+  }
+})
+
+test('an Updates row and the app page share one GitHub read for what changed', async () => {
+  // A Library row and the app page bundled together, so they share api.js's
+  // per-session cache as they do in the Store.
+  const require = createRequire(join(process.env.MOBIUS_FRONTEND_NODE_MODULES, 'package.json'))
+  const { rolldown } = await import(pathToFileURL(require.resolve('rolldown')).href)
+  await mkdir(buildDir, { recursive: true })
+  const entry = join(buildDir, 'shared-read-entry.mjs')
+  await writeFile(entry, `export { CatalogCard } from ${JSON.stringify(join(here, '..', 'ui', 'CatalogCard.jsx'))}\n`
+    + `export { fetchRecentChanges } from ${JSON.stringify(join(here, '..', 'api.js'))}\n`)
+  const build = await rolldown({ input: entry, platform: 'node', tsconfig: false,
+    external: ['react', 'react/jsx-runtime'],
+    resolve: { alias: { '@openai/apps-sdk-ui/components/Icon': join(here, 'runtime-icon-stub.mjs') } },
+    transform: { jsx: 'react-jsx' } })
+  const output = join(buildDir, 'shared-read.mjs')
+  await build.write({ file: output, format: 'es' }); await build.close()
+  const { CatalogCard, fetchRecentChanges } = await import(pathToFileURL(output).href)
+
+  const since = 'a'.repeat(40)
+  const manifestUrl = 'https://raw.githubusercontent.com/example/pocket/main/mobius.json'
+  const commits = ['Add tags', 'Fix sync', 'Speed up search']
+    .map((message, index) => ({ parents: [{}], commit: { message, committer: { date: `2026-11-0${index + 1}T10:00:00Z` } } }))
+  const reads = []
+  const dom = new JSDOM('<div id="root"></div>')
+  const keys = ['window', 'document', 'HTMLElement', 'IS_REACT_ACT_ENVIRONMENT', 'fetch']
+  const old = Object.fromEntries(keys.map(key => [key, globalThis[key]]))
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document,
+    HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true,
+    fetch: async (url) => {
+      reads.push(String(url))
+      return new Response(JSON.stringify({ commits }), { status: 200, headers: { 'content-type': 'application/json' } })
+    } })
+  const root = createRoot(dom.window.document.getElementById('root'))
+  try {
+    await act(async () => root.render(React.createElement(CatalogCard, {
+      item: { id: 'pocket', manifest_url: manifestUrl, manifest: { id: 'pocket', name: 'Pocket', package_id: 'pkg.pocket' } },
+      installed: [{ id: 7, slug: 'pocket', name: 'Pocket', package_id: 'pkg.pocket', version: '1.0.0', upstream_commit: since }],
+      updateChecks: { 7: { available: true, upstreamVersion: '1.1.0', installedSourceRevision: since } },
+      layout: 'list', pickOpensApp: true, listNote: 'update', token: 't',
+      onPick() {}, onOpenInstalled() {}, onUpdate() {},
+    })))
+    await act(async () => {})
+    assert.equal(dom.window.document.querySelector('.st-card-update-summary')?.textContent, 'v1.0.0 → v1.1.0 · Speed up search',
+      'the row shows the newest change')
+    // The app page's What's new asks for the same changes with its own defaults.
+    const page = await fetchRecentChanges({ manifestUrl, sinceCommit: since, token: 't' })
+    assert.deepEqual(page.items.map(change => change.text), ['Speed up search', 'Fix sync', 'Add tags'])
+    assert.equal(reads.length, 1, 'opening the app page reuses the row\'s read')
   } finally {
     await act(async () => root.unmount()); dom.window.close(); Object.assign(globalThis, old)
   }

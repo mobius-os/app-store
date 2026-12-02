@@ -3257,6 +3257,8 @@ test('each Needs you row says why it is there', async () => {
   assert.match(needsYouReason({ key: 'installed', setupNeedsAttention: true, hasUpdate: true }), /Finish its setup\. An update is also ready\./)
   assert.match(needsYouReason({ key: 'installed', setupNeedsAttention: true }), /Finish its setup before using it\./)
   assert.equal(needsYouReason({ key: 'rejected', statusDetail: 'Moved.' }), 'Moved.')
+  // Unavailable means Möbius's own installed-apps read failed, not the app's source.
+  assert.equal(needsYouReason({ key: 'unavailable' }), 'Möbius couldn’t load your installed apps. Try again.')
   assert.equal(needsYouReason({ key: 'installed' }), '')
 })
 

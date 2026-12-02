@@ -1874,7 +1874,7 @@ export function needsYouReason(lifecycle) {
   if (!lifecycle) return ''
   if (lifecycle.key === 'conflict') return 'You changed this app, so its update needs a quick merge.'
   if (lifecycle.key === 'rejected') return lifecycle.statusDetail || 'Möbius would not apply this app’s update.'
-  if (lifecycle.key === 'unavailable') return 'Möbius couldn’t reach this app’s source. Try again.'
+  if (lifecycle.key === 'unavailable') return 'Möbius couldn’t load your installed apps. Try again.'
   if (lifecycle.key === 'unverified') return 'Möbius couldn’t check this app for updates.'
   if (lifecycle.setupNeedsAttention) {
     return lifecycle.hasUpdate ? 'Finish its setup. An update is also ready.' : 'Finish its setup before using it.'
