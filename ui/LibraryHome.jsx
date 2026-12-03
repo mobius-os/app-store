@@ -449,7 +449,9 @@ export function LibraryAppPage({
               <strong>{route.category === 'needs' ? (reason || 'Needs your attention') : 'A new version is ready'}</strong>
               <span>{route.category === 'needs' ? 'Nothing changes until you look at it.'
                 : widens ? 'It asks for more access than your version. You’ll see exactly what changes before it installs.'
-                  : 'Same access as now. You’ll review the release before it installs.'}</span>
+                  : accessChange === 'changed' ? 'It changes what the app can access. You’ll see the difference before it installs.'
+                    : accessChange === 'unchanged' ? 'Same access as now. You’ll review the release before it installs.'
+                      : 'You’ll review the release and its access before it installs.'}</span>
             </div>
             <button type="button" className="st-lib-go" disabled={action?.disabled && action?.showMaintenance} onClick={runAction}>
               {actionLabel}<ChevronRight width={16} height={16} aria-hidden="true" />

@@ -247,23 +247,31 @@ export function CatalogList({
       )
     }
     if (tab === 'update') {
-      // Updates split by what they would change: more access first, then the
-      // ones that keep today's access. Each row keeps its own review.
-      const widens = (item) => {
+      // Updates split by what they would change to the app's access. Only a
+      // verified "unchanged" counts as same access; a change that does not
+      // widen, or a check that could not compare, gets its own honest group.
+      const ACCESS_GROUPS = [
+        ['widens', 'Asks for more access'],
+        ['changed', 'Changes access'],
+        ['unchanged', 'Same access as now'],
+        ['unknown', 'Access not checked'],
+      ]
+      const kindOf = (change) => (['widens', 'changed', 'unchanged'].includes(change) ? change : 'unknown')
+      const accessOf = (item) => {
         const installedId = lifecycleById.get(item.id)?.installedApp?.id
-        return installedId != null && updateChecks?.[installedId]?.accessChange === 'widens'
+        return kindOf(installedId != null ? updateChecks?.[installedId]?.accessChange : null)
       }
-      const groupsByAccess = [
-        ['Asks for more access', listed.filter(widens)],
-        ['Same access as now', listed.filter((item) => !widens(item))],
-      ].filter(([, rows], index) => rows.length || (index === 1 && selfHere))
+      const selfKind = selfHere ? kindOf(selfUpdate.accessChange) : null
+      const groupsByAccess = ACCESS_GROUPS
+        .map(([kind, title]) => [title, listed.filter((item) => accessOf(item) === kind), selfKind === kind])
+        .filter(([, rows, self]) => rows.length || self)
       return (
         <div className={`st-libpane is-${tab}`} aria-busy={searchLoading || undefined}>
-          {groupsByAccess.map(([title, rows], index) => (
+          {groupsByAccess.map(([title, rows, self]) => (
             <section key={title} className="st-lib-accessgroup" aria-label={title}>
-              <h3 className="st-lib-grouptitle">{title} <span>{rows.length + (selfHere && index === groupsByAccess.length - 1 ? 1 : 0)}</span></h3>
+              <h3 className="st-lib-grouptitle">{title} <span>{rows.length + (self ? 1 : 0)}</span></h3>
               <div className="st-lib-panel">
-                {selfHere && index === groupsByAccess.length - 1 ? <SelfUpdateRow self={selfUpdate} appId={appId} /> : null}
+                {self ? <SelfUpdateRow self={selfUpdate} appId={appId} /> : null}
                 {rows.map((item) => renderCard(item, 'list', false, tab))}
               </div>
             </section>
