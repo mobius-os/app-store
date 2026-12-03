@@ -1,6 +1,6 @@
 // Loading placeholder in the shape of the page that is coming: the Spotlight
 // and a shelf of rows for discovery, plain rows for Library, so nothing jumps
-// when the catalog arrives.
+// when the catalog arrives. Rows are button-free, like the real browse rows.
 function SkeletonRow() {
   return (
     <div className="st-skeleton-row" aria-hidden="true">
@@ -10,7 +10,6 @@ function SkeletonRow() {
         <div className="st-skeleton-block" style={{ width: '86%', height: '9px' }} />
         <div className="st-skeleton-block" style={{ width: '40%', height: '9px' }} />
       </div>
-      <div className="st-skeleton-block st-skeleton-pill" />
     </div>
   )
 }

@@ -42,7 +42,8 @@ function installed(version = '1.0.0') {
   }]
 }
 
-async function mount(fetchApps, { catalog = [], hidden = false, catalogGate = null, manifestStatus = 200 } = {}) {
+async function mount(fetchApps, { catalog = [], hidden = false, catalogGate = null, manifestStatus = 200,
+  selfCheck = () => json({}, 404), community = null, location = null } = {}) {
   const dom = new JSDOM('<div id="root"></div>', { url: 'https://store.test/' })
   const keys = ['window', 'document', 'HTMLElement', 'ResizeObserver', 'fetch', 'IS_REACT_ACT_ENVIRONMENT']
   const old = Object.fromEntries(keys.map(key => [key, globalThis[key]]))
@@ -53,8 +54,17 @@ async function mount(fetchApps, { catalog = [], hidden = false, catalogGate = nu
   const uninstalledReads = []
   const manifests = []
   const batchSnapshots = new Map()
-  dom.window.mobius = { signal(name, data) { signals.push({ name, data }) } }
-  dom.window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
+  dom.window.mobius = {
+    signal(name, data) { signals.push({ name, data }) },
+    nav: { location, setLocation() {}, open: () => ({ outcome: Promise.resolve({ status: 'owned' }), close() {} }) },
+  }
+  let width = 1360
+  let phoneLayoutListener
+  dom.window.matchMedia = () => ({
+    get matches() { return width <= 680 },
+    addEventListener(event, callback) { if (event === 'change') phoneLayoutListener = callback },
+    removeEventListener() {},
+  })
   dom.window.HTMLElement.prototype.scrollIntoView = () => {}
   dom.window.HTMLDialogElement.prototype.showModal = function () { this.open = true }
   dom.window.HTMLDialogElement.prototype.close = function () {
@@ -70,6 +80,7 @@ async function mount(fetchApps, { catalog = [], hidden = false, catalogGate = nu
       if (path === '/api/models') return json({ providers: { codex: [{ id: 'test-agent', label: 'Test agent', effort_levels: ['high'] }] } })
       if (path === '/api/owner/model-prefs') return json({ selected_agent: { provider: 'codex', model: 'test-agent', effort: 'high' } })
       if (path === '/api/auth/providers/status') return json({ codex: { configured: true } })
+      if (community && path.startsWith('/api/community/apps?')) return json(community)
       if (path === '/api/apps/uninstalled') { uninstalledReads.push(path); return json([]) }
       // The server batch owner, played by this fixture: it applies each
       // reviewed update through the same install fixture and reports the
@@ -93,6 +104,7 @@ async function mount(fetchApps, { catalog = [], hidden = false, catalogGate = nu
         const snapshot = batchSnapshots.get(path.split('/')[4])
         return json(snapshot || {}, snapshot ? 200 : 404)
       }
+      if (path.startsWith('/api/apps/999/update-check')) return selfCheck()
       if (path === '/api/apps/' || path === '/api/apps/install' || path === '/api/apps/conflict-resolver-batch' || (/^\/api\/apps\/\d+\/update-candidate-preview/.test(path) && !path.startsWith('/api/apps/999/'))
         || (/^\/api\/apps\/\d+\/update-check/.test(path) && !path.startsWith('/api/apps/999/'))) return fetchApps(path, options)
       if (path.startsWith('/api/proxy?')) {
@@ -115,6 +127,10 @@ async function mount(fetchApps, { catalog = [], hidden = false, catalogGate = nu
   Object.defineProperty(dom.window.document, 'visibilityState', { value: hidden ? 'hidden' : 'visible', configurable: true })
   return {
     dom, signals, manifests, uninstalledReads,
+    async resize(next) {
+      width = next
+      await act(async () => phoneLayoutListener?.())
+    },
     async foreground() {
       Object.defineProperty(dom.window.document, 'visibilityState', { value: 'visible', configurable: true })
       await act(async () => dom.window.dispatchEvent(new dom.window.Event('focus')))
@@ -136,10 +152,16 @@ async function mount(fetchApps, { catalog = [], hidden = false, catalogGate = nu
     },
     // A maintenance action (Update, Resolve…) is a button; a ready installed
     // row has none and the row tap itself opens the app.
+    // Installed is a poster grid: a poster carries the app's Library status
+    // (ready, update or needs), and its page holds the one action.
     voiceAction() {
       const card = [...dom.window.document.querySelectorAll('.st-card')]
         .find(node => node.querySelector('.st-card-open')?.textContent === 'Voice')
-      if (!card) return undefined
+      if (!card) {
+        const poster = [...dom.window.document.querySelectorAll('[data-lib-capsule]')]
+          .find(node => node.querySelector('.st-lib-capsule-name')?.textContent === 'Voice')
+        return poster ? `Voice — ${poster.dataset.status}` : undefined
+      }
       const action = card.querySelector('.st-card-action')
       return action ? action.getAttribute('aria-label') : card.querySelector('.st-card-open').getAttribute('aria-label')
     },
@@ -179,8 +201,10 @@ test('resolver completion refreshes an open Store, including repeated events dur
     return json({ update_available: !resolved, pending_update_state: resolved ? 'none' : 'needs_resolution' })
   })
   try {
-    await view.library()
-    assert.match(view.voiceAction(), /Fix/)
+    await view.library('needs')
+    // A conflict reads as a calm review, saying first that the edits are safe.
+    assert.match(view.voiceAction(), /Review/)
+    assert.match(view.dom.window.document.querySelector('#st-library-panel').textContent, /Your edits are safe\. An update is waiting\./)
     assert.equal(reads, 2)
     assert.equal(checks, 1)
     await view.message({ source: view.dom.window })
@@ -191,7 +215,8 @@ test('resolver completion refreshes an open Store, including repeated events dur
     await view.message()
     assert.equal(reads, 3)
     assert.equal(checks, 2, 'completion bypasses the foreground-check debounce')
-    assert.equal(view.voiceAction(), 'Voice — open app', 'fresh pending state removes the resolver action')
+    await view.library('installed')
+    assert.equal(view.voiceAction(), 'Voice — ready', 'fresh pending state removes the resolver action')
 
     await view.message()
     assert.ok(release, 'the fourth installed read is still in flight')
@@ -200,7 +225,10 @@ test('resolver completion refreshes an open Store, including repeated events dur
     await act(async () => release())
     assert.equal(reads, 5, 'a newer event never waits for the in-flight installed read')
     assert.equal(checks, 3)
-    assert.match(view.voiceAction(), /Fix/)
+    await view.library('needs')
+    // A conflict reads as a calm review, saying first that the edits are safe.
+    assert.match(view.voiceAction(), /Review/)
+    assert.match(view.dom.window.document.querySelector('#st-library-panel').textContent, /Your edits are safe\. An update is waiting\./)
   } finally {
     release?.()
     await view.close()
@@ -225,7 +253,7 @@ test('a completion during mount cannot be overwritten by the older mount snapsho
     assert.equal(reads, 2)
     await act(async () => releaseMount())
     await view.library()
-    assert.equal(view.voiceAction(), 'Voice — open app', 'mount must not erase the newly installed row')
+    assert.equal(view.voiceAction(), 'Voice — ready', 'mount must not erase the newly installed row')
     assert.equal(checks, 1, 'mount must not probe its stale installed-app snapshot')
   } finally {
     await view.close()
@@ -249,7 +277,7 @@ test('completion never waits for a pre-event update check and ignores its stale 
     await act(async () => releaseCheck())
     await view.library()
     assert.equal(checks, 2)
-    assert.equal(view.voiceAction(), 'Voice — open app', 'the old resolver state cannot overwrite completion')
+    assert.equal(view.voiceAction(), 'Voice — ready', 'the old resolver state cannot overwrite completion')
   } finally {
     await act(async () => releaseCheck?.())
     await view.close()
@@ -305,7 +333,7 @@ test('an event during startup still checks all apps using the live catalog URLs'
     const voice = checks.find(path => path.startsWith('/api/apps/11/'))
     assert.equal(new URL(voice, 'https://store.test').searchParams.get('manifest_url'), liveUrl)
     await view.library()
-    assert.equal(view.voiceAction(), 'Voice — open app')
+    assert.equal(view.voiceAction(), 'Voice — ready')
   } finally { await view.close() }
 })
 
@@ -403,10 +431,13 @@ test('an event during hung startup checks probes only its app and preserves unre
     assert.deepEqual(checks, [11, 12, 11], 'the event does not fan out across the hung startup round')
     await act(async () => releaseMaps())
     await view.library()
-    assert.equal(view.voiceAction(), 'Voice — open app', 'older startup state cannot overwrite the event result')
+    assert.equal(view.voiceAction(), 'Voice — ready', 'older startup state cannot overwrite the event result')
+    await view.library('needs')
     const mapsAction = [...view.dom.window.document.querySelectorAll('.st-card-action')]
       .find(button => button.getAttribute('aria-label')?.endsWith(' Maps'))?.getAttribute('aria-label')
-    assert.match(mapsAction, /Fix/, 'the unaffected startup answer is not discarded')
+    assert.match(mapsAction, /Review/, 'the unaffected startup answer is not discarded')
+    const mapsCard = [...view.dom.window.document.querySelectorAll('.st-card')].find(node => node.querySelector('.st-card-open')?.textContent === 'Maps')
+    assert.match(mapsCard?.textContent || '', /Your edits are safe\. An update is waiting\./, 'Maps keeps its conflict reason')
   } finally { await act(async () => releaseMaps?.()); await view.close() }
 })
 
@@ -432,7 +463,7 @@ test('a local update supersedes an older background check without waiting for it
     return json({ update_available: true, pending_update_state: 'none' })
   })
   try {
-    await view.library()
+    await view.library('update')
     await view.message()
     assert.ok(releaseCheck)
     const update = [...view.dom.window.document.querySelectorAll('.st-card-action')]
@@ -443,9 +474,10 @@ test('a local update supersedes an older background check without waiting for it
     assert.ok(confirm)
     await act(async () => confirm.click())
     assert.ok(updated)
-    assert.equal(view.voiceAction(), 'Voice — open app')
+    await view.library('installed')
+    assert.equal(view.voiceAction(), 'Voice — ready')
     await act(async () => releaseCheck())
-    assert.equal(view.voiceAction(), 'Voice — open app', 'the pre-install resolver answer cannot undo local success')
+    assert.equal(view.voiceAction(), 'Voice — ready', 'the pre-install resolver answer cannot undo local success')
   } finally { await act(async () => releaseCheck?.()); await view.close() }
 })
 
@@ -460,7 +492,7 @@ const updateResult = id => json({
   version: '2.0.0', mode: 'update', divergence: 'fast_forward',
 })
 async function confirmVoiceUpdate(view) {
-  await view.library()
+  await view.library('update')
   const update = view.dom.window.document.querySelector('button[aria-label="Update Voice"]')
   assert.ok(update)
   await act(async () => update.click())
@@ -492,7 +524,7 @@ for (const event of ['completion', 'focus', 'failed older read']) {
       assert.equal(view.signals.some(signal => signal.name === 'app_ready'), false)
       await act(async () => releases[1]())
       await view.library()
-      assert.equal(view.voiceAction(), 'Voice — open app')
+      assert.equal(view.voiceAction(), 'Voice — ready')
       assert.ok(view.manifests.some(url => url.includes('app-voice')), 'installed apps get a live manifest')
       assert.deepEqual(view.signals.filter(signal => signal.name === 'app_ready'), [{ name: 'app_ready', data: { installed_count: 1 } }])
     } finally { await act(async () => releases.forEach(release => release())); await view.close() }
@@ -508,7 +540,7 @@ test('ready is signalled once installed apps are painted, without waiting for th
   }, { catalogGate })
   try {
     await view.library()
-    assert.equal(view.voiceAction(), 'Voice — open app', 'the baked catalog painted with installed state')
+    assert.equal(view.voiceAction(), 'Voice — ready', 'the baked catalog painted with installed state')
     assert.equal(view.manifests.some(url => url.includes('app-voice') && url.endsWith('mobius.json')), false, 'the remote registry is still loading')
     assert.deepEqual(view.signals.filter(signal => signal.name === 'app_ready'), [{ name: 'app_ready', data: { installed_count: 1 } }])
     await act(async () => releaseCatalog())
@@ -516,6 +548,90 @@ test('ready is signalled once installed apps are painted, without waiting for th
     assert.ok(view.manifests.some(url => url.includes('app-voice') && url.endsWith('mobius.json')), 'hydration continued after ready')
     assert.equal(view.signals.filter(signal => signal.name === 'app_ready').length, 1, 'ready is signalled once')
   } finally { releaseCatalog(); await view.close() }
+})
+
+test('Library waits for installed, managed and self checks; both responsive badges share one count', async () => {
+  let releaseInstalled
+  let releaseManaged
+  let releaseSelf
+  const installedGate = new Promise(resolve => { releaseInstalled = () => resolve(json(installed())) })
+  const managedGate = new Promise(resolve => { releaseManaged = () => resolve(json({
+    update_available: true, upstream_version: '2.0.0', pending_update_state: 'none',
+  })) })
+  const selfGate = new Promise(resolve => { releaseSelf = () => resolve(json({
+    update_available: true, upstream_version: '2.0.0', pending_update_state: 'none',
+  })) })
+  const view = await mount(async path => (await (path === '/api/apps/' ? installedGate : managedGate)).clone(),
+    { selfCheck: async () => (await selfGate).clone() })
+  const doc = view.dom.window.document
+  const badges = () => [...doc.querySelectorAll('.st-tab-dot, .st-bottombar-dot')]
+  try {
+    await view.library('update')
+    assert.equal(doc.querySelectorAll('.st-libtab-count').length, 0)
+    assert.equal(badges().length, 0)
+    await act(async () => releaseInstalled())
+    assert.equal(badges().length, 0, 'installed state alone is not enough')
+    await act(async () => releaseSelf())
+    assert.equal(badges().length, 0, 'the first settled check does not publish an intermediate badge')
+    assert.equal(doc.querySelectorAll('.st-libtab-count').length, 0)
+    await act(async () => releaseManaged())
+    for (const width of [360, 768, 1024, 1360, 1536]) {
+      await view.resize(width)
+      // Updates wait inside Library: they never raise the Library tab's dot.
+      assert.equal(badges().length, 0, `${width}: updates alone raise no Library dot`)
+      assert.equal(doc.querySelector('[data-library-tab="update"] .st-libtab-count').textContent, '2')
+      assert.equal(doc.querySelector('[data-library-tab="installed"] .st-libtab-count').textContent, '1')
+      assert.deepEqual([...doc.querySelectorAll('.st-lib-panel [data-library-item]')].map(row => row.dataset.libraryItem),
+        ['store', 'voice'])
+    }
+    const strip = doc.querySelector('.st-libtabs')
+    Object.defineProperties(strip, { clientWidth: { value: 260 }, scrollWidth: { value: 340 } })
+    await act(async () => strip.dispatchEvent(new view.dom.window.Event('scroll')))
+    assert.equal(strip.parentElement.hasAttribute('data-overflow-after'), true)
+    assert.equal(strip.parentElement.hasAttribute('data-overflow-before'), false)
+    strip.scrollLeft = 80
+    await act(async () => strip.dispatchEvent(new view.dom.window.Event('scroll')))
+    assert.equal(strip.parentElement.hasAttribute('data-overflow-after'), false)
+    assert.equal(strip.parentElement.hasAttribute('data-overflow-before'), true)
+  } finally {
+    await act(async () => { releaseInstalled(); releaseManaged(); releaseSelf() })
+    await view.close()
+  }
+})
+
+test('an installed source has the same Library identity without a community discovery page', async () => {
+  const url = 'https://raw.githubusercontent.com/test/widget/main/mobius.json'
+  const source = { id: 78, slug: 'widget', name: 'Installed Widget', version: '1.0', manifest_url: url, source_manifest: { id: 'widget', url } }
+  const registry = { id: 'app_widget', name: 'Registry Widget', repository: 'test/widget', manifest: { id: 'widget', name: 'Registry Widget' },
+    created_at: '2026-12-01T10:00:00Z', rating_count: 7, rating_average: 5,
+    latest_revision: { manifest_url: url.replace('/main/', '/release/'), raw_base: url.replace('/main/mobius.json', '/release') } }
+  const checkUrls = []
+  const view = await mount(async path => {
+    if (path === '/api/apps/') return json([source])
+    checkUrls.push(path)
+    return json({ update_available: true, upstream_version: '2.0', pending_update_state: 'none' })
+  }, {
+    community: { items: [registry], has_more: false },
+    location: { tab: 'library', category: 'update', query: '' },
+  })
+  const doc = view.dom.window.document
+  const verify = () => {
+    const row = doc.querySelector('.st-lib-panel [data-library-item]')
+    assert.equal(row?.dataset.libraryItem, 'other-installed-78')
+    assert.match(row.textContent, /Installed Widget/)
+    assert.equal(doc.querySelector('[data-library-tab="update"] .st-libtab-count').textContent, '1')
+  }
+  try {
+    verify()
+    await act(async () => doc.querySelector('#st-tab-browse').click())
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
+    assert.match(doc.querySelector('.st-scroll').textContent, /Registry Widget/)
+    await view.library('update')
+    await view.message({ appId: 78 })
+    verify()
+    assert.deepEqual(checkUrls, Array(2).fill('/api/apps/78/update-check'),
+      'neither scoped community results nor fallback hydration redirect the update check to a mutable browsed listing')
+  } finally { await view.close() }
 })
 
 test('a failed live manifest read keeps the baked manifest the card painted with', async () => {
@@ -527,7 +643,7 @@ test('a failed live manifest read keeps the baked manifest the card painted with
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
     await view.library()
     assert.ok(view.manifests.some(url => url.includes('app-voice') && url.endsWith('mobius.json')), 'the live read was attempted')
-    assert.equal(view.voiceAction(), 'Voice — open app')
+    assert.equal(view.voiceAction(), 'Voice — ready')
     assert.doesNotMatch(view.dom.window.document.body.textContent, /Manifest fetch failed/)
   } finally { await view.close() }
 })
@@ -550,7 +666,8 @@ test('a successful Store update with an interleaved completion read has no false
     assert.ok(releaseRead)
     await view.message()
     await act(async () => releaseRead())
-    assert.equal(view.voiceAction(), 'Voice — open app')
+    await view.library('installed')
+    assert.equal(view.voiceAction(), 'Voice — ready')
     assert.match(view.dom.window.document.querySelector('.st-update-review')?.textContent || '', /1 updated/)
     assert.doesNotMatch(view.dom.window.document.querySelector('.st-update-review')?.textContent || '', /could not be refreshed/)
   } finally { await act(async () => releaseRead?.()); await view.close() }
@@ -603,7 +720,7 @@ test('due foreground checks reuse the in-flight full round while events replace 
     assert.deepEqual(calls, [11, 12, 11])
     await act(async () => releases.forEach(release => release()))
     await view.library()
-    assert.equal(view.voiceAction(), 'Voice — open app', 'reused rounds cannot overwrite the event answer')
+    assert.equal(view.voiceAction(), 'Voice — ready', 'reused rounds cannot overwrite the event answer')
     time += 50_001
     await view.foreground()
     assert.deepEqual(calls, [11, 12, 11, 11, 12], 'a fresh full round can start after completion')
@@ -683,7 +800,9 @@ test('a batch conflict waits for an explicit Resolve and settles when its resolv
     assert.equal(resolvers, 0, 'confirming updates never starts an agent')
     const modal = () => view.dom.window.document.querySelector('.st-update-review')
     assert.match(modal()?.textContent || '', /Local edits need review/)
-    assert.equal(view.voiceAction(), 'Fix Voice', 'the card shows the conflict the batch reported')
+    await view.library('needs')
+    assert.equal(view.voiceAction(), 'Review Voice', 'the card shows the conflict the batch reported')
+    assert.match(view.dom.window.document.querySelector('#st-library-panel').textContent, /Your edits are safe\. An update is waiting\./)
     const resolve = [...modal().querySelectorAll('.st-update-review-section button')].find(button => button.textContent === 'Fix in chat')
     await act(async () => resolve.click())
     assert.equal(resolvers, 0, 'opening the chooser never starts an agent')
@@ -698,7 +817,8 @@ test('a batch conflict waits for an explicit Resolve and settles when its resolv
     resolved = true
     await view.message()
     assert.match(modal().textContent, /1 updated · 0 need attention/)
-    assert.equal(view.voiceAction(), 'Voice — open app')
+    await view.library('installed')
+    assert.equal(view.voiceAction(), 'Voice — ready')
     assert.equal(resolvers, 1, 'completion never relaunches a resolver or an install')
   } finally { await view.close() }
 })

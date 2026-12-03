@@ -34,14 +34,22 @@ test.after(() => rm(buildDir, { recursive: true, force: true }))
 test('every Library row keeps Details in its More menu, only a ready app launches on tap, and only an app not installed yet keeps Get', async () => {
   const CatalogCard = await catalogCard()
   const dom = new JSDOM('<div id="root"></div>')
-  const keys = ['window', 'document', 'HTMLElement', 'IS_REACT_ACT_ENVIRONMENT']
+  const keys = ['window', 'document', 'HTMLElement', 'IS_REACT_ACT_ENVIRONMENT', 'fetch']
   const old = Object.fromEntries(keys.map(key => [key, globalThis[key]]))
   Object.assign(globalThis, { window: dom.window, document: dom.window.document,
     HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true })
   const root = createRoot(dom.window.document.getElementById('root'))
   const doc = dom.window.document
-  const item = { id: 'pocket', manifest: { id: 'pocket', name: 'Pocket', package_id: 'pkg.pocket' } }
-  const installed = [{ id: 7, slug: 'pocket', name: 'Pocket', package_id: 'pkg.pocket' }]
+  const item = { id: 'pocket', manifest_url: 'https://raw.githubusercontent.com/test/pocket/main/mobius.json',
+    manifest: { id: 'pocket', name: 'Pocket', package_id: 'pkg.pocket' } }
+  const installed = [{ id: 7, slug: 'pocket', name: 'Pocket', package_id: 'pkg.pocket', version: '1.0' }]
+  let historyReads = 0
+  globalThis.fetch = async () => {
+    historyReads += 1
+    return new Response(JSON.stringify({ total_commits: 1, commits: [{
+      commit: { committer: { date: '2026-10-12T10:00:00Z' }, message: 'fix: improve sync' },
+    }] }))
+  }
   let calls = []
   const props = {
     item, installed, layout: 'list', pickOpensApp: true,
@@ -116,6 +124,29 @@ test('every Library row keeps Details in its More menu, only a ready app launche
       'a row with an update opens details instead of launching the old version')
     assert.ok(await menu('Details'))
     await act(async () => doc.querySelector('.st-rowmenu-btn').click())
+
+    const check = { available: true, upstreamVersion: '1.0', installedSourceRevision: 'b'.repeat(40),
+      candidateSourceDigest: 'a'.repeat(64), checkedAt: '2026-12-03T10:00:00Z' }
+    await show({ listNote: 'installed', updateChecks: { 7: { ...check, accessChange: 'widens' } } })
+    const row = doc.querySelector('[data-library-item="pocket"]')
+    assert.equal(row.tabIndex, -1)
+    assert.equal(row.querySelector('.st-lib-status').textContent, 'Update available')
+    assert.equal(row.querySelector('.st-card-update-summary, .st-status-badge'), null)
+    assert.equal(historyReads, 0, 'Installed does not request release notes')
+    await show({ listNote: 'update', updateChecks: { 7: { ...check, accessChange: 'widens' } } })
+    const summary = doc.querySelector('.st-card-update-line')
+    assert.match(summary.textContent, /^Rebuilt · .+ · Improve sync$/)
+    assert.equal(summary.querySelector('time').dateTime, '2026-10-12T10:00:00Z', 'the date comes from source history, not checkedAt')
+    assert.equal(row.querySelectorAll('.st-status-badge').length, 1)
+    assert.equal(row.querySelector('.st-status-badge.is-warning').textContent, 'Requests broader access')
+    await show({ listNote: 'update', updateChecks: { 7: { ...check, installedSourceRevision: null, accessChange: 'unchanged' } } })
+    assert.equal(row.querySelector('.st-card-update-line').textContent, 'Rebuilt')
+    assert.equal(row.querySelector('time, .st-status-badge'), null, 'no guessed date or unchanged chip')
+    await show({ listNote: 'update', updateChecks: { 7: { ...check, upstreamVersion: '1.2', accessChange: 'changed' } } })
+    assert.match(row.querySelector('.st-card-update-line').textContent, /^v1\.0 → v1\.2 · Improve sync$/)
+    assert.equal(row.querySelector('.st-status-badge.is-neutral').textContent, 'Changes app access')
+    assert.equal(row.querySelector('.st-status-badge.is-warning'), null)
+    assert.equal(historyReads, 1, 'source notes for the same candidate are cached')
 
     await show({ item: { ...item, setup: { required: true } } })
     await tapRow()
@@ -211,10 +242,12 @@ test('a featured card and a browse row agree on what a tap does, whether a butto
     'ready while another app installs': [{ blocked: true }, { tap: 'open details', calls: [['details', 'pocket']], button: false, seal: true }],
     'busy with its own action': [{ busy: true, busyActionKind: 'checking_update' },
       { tap: 'open details', calls: [['details', 'pocket']], button: true, seal: true }],
+    // Updates and merges belong to Library: browse surfaces show a Library
+    // status link there instead of their own Update or Fix button.
     'with an update': [{ updateChecks: { 7: { available: true } } },
-      { tap: 'open details', calls: [['details', 'pocket']], button: true, seal: true }],
+      { tap: 'open details', calls: [['details', 'pocket']], button: false, seal: true }],
     'in conflict': [{ updateChecks: { 7: { available: true, pendingUpdateState: 'needs_resolution' } } },
-      { tap: 'open details', calls: [['details', 'pocket']], button: true, seal: true }],
+      { tap: 'open details', calls: [['details', 'pocket']], button: false, seal: true }],
     'not installed': [{ installed: [] }, { tap: 'open details', calls: [['details', 'pocket']], button: false, seal: false }],
   }
   try {

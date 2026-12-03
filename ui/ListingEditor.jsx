@@ -173,6 +173,7 @@ export function ListingEditor({
           </ImagePicker>
         </div>
       </div>
+      <p className="st-edit-hint">Use a square, app-specific icon with one clear mark. Check that it reads at the preview size; generic placeholders and fine detail are hard to recognize.</p>
 
       <label className="st-edit-field" htmlFor={`${ids}-tagline`}>
         <span className="st-edit-label">Tagline <Counter value={draft.tagline} max={TAGLINE_MAX} /></span>
@@ -328,8 +329,8 @@ function LicensePicker({ value, licensing, onChange }) {
 // Where the app appears in the Store: first App or Game, then one category.
 function CategoryPicker({ value, onChange }) {
   const current = STORE_CATEGORIES.find((category) => category.id === value)
-  const [kind, setKind] = useState(current?.kind || 'apps')
-  const shownKind = current?.kind || kind
+  const [browsingKind, setBrowsingKind] = useState(null)
+  const shownKind = browsingKind || current?.kind || 'apps'
   const choices = STORE_CATEGORIES.filter((category) => category.kind === shownKind)
   return (
     <fieldset className="st-edit-field st-edit-category">
@@ -338,7 +339,7 @@ function CategoryPicker({ value, onChange }) {
       <div className="st-edit-kind" role="group" aria-label="App or game">
         {[['apps', 'App'], ['games', 'Game']].map(([id, label]) => (
           <button key={id} type="button" className={shownKind === id ? 'is-active' : ''} aria-pressed={shownKind === id}
-            onClick={() => { setKind(id); if (current && current.kind !== id) onChange('') }}>
+            onClick={() => setBrowsingKind(id)}>
             {label}
           </button>
         ))}
@@ -347,14 +348,16 @@ function CategoryPicker({ value, onChange }) {
         {choices.map((category) => (
           <button key={category.id} type="button" role="radio" aria-checked={value === category.id}
             className={`st-cat-chip${value === category.id ? ' is-active' : ''}`} style={{ '--cat': category.color }}
-            onClick={() => onChange(value === category.id ? '' : category.id)}>
+            onClick={() => { if (value !== category.id) onChange(category.id); setBrowsingKind(null) }}>
             {category.title}
           </button>
         ))}
       </div>
       <p className="st-edit-hint">{current
         ? `Shows under ${current.kind === 'games' ? 'Games' : 'Apps'} › ${current.title}.`
-        : 'Without a category, your app waits under More apps.'}</p>
+        : 'Pick a category so people can find it. Without one, it may only appear under More apps.'}</p>
+      {current ? <button type="button" className="st-link-btn"
+                         onClick={() => { setBrowsingKind(shownKind); onChange('') }}>Clear category</button> : null}
     </fieldset>
   )
 }

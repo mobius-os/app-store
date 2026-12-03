@@ -2,6 +2,7 @@ import {
   FALLBACK_LICENSE_OPTIONS, LICENSE_SUMMARIES, PERM_EXPLAIN, STORE_CATEGORIES, TRUSTED_HOSTS,
 } from './constants.js'
 import { MANIFEST_SNAPSHOTS } from './manifest-snapshots.js'
+import { libraryHighlightId } from './store-library-route.js'
 
 // `app:<id>` names a listing: a bundled slug (`app:voice`) or a community
 // listing (`app:community:app_<hex>`). Shared Store links carry this intent.
@@ -28,6 +29,11 @@ export function catalogItemIdFromMessage(event, expectedOrigin, expectedSource) 
 export function storeDestinationFromIntent(intent) {
   if (typeof intent !== 'string') return null
   if (intent.trim().toLowerCase() === 'updates') return { kind: 'updates' }
+  const highlighted = /^highlight:(.+)$/i.exec(intent.trim())
+  if (highlighted) {
+    const itemId = libraryHighlightId(highlighted[1])
+    return itemId ? { kind: 'library-highlight', itemId } : null
+  }
   const itemId = catalogItemIdFromIntent(intent)
   return itemId ? { kind: 'app', itemId } : null
 }
@@ -514,6 +520,13 @@ function findInstalledPackage(installed, manifestUrl, manifestId, repository = '
 }
 
 export function findInstalled(installed, item) {
+  if (item.collection === 'other-installed' && item.source_manifest) {
+    // This row was generated from a specific installed source, not a catalog
+    // listing. Hydrating its display manifest cannot change which app it is.
+    const source = item.source_manifest
+    return installed.find(app => installedCatalogItemId(app.id) === item.id
+      && app.source_manifest?.id === source.id && app.source_manifest?.url === source.url) || null
+  }
   const itemPackageId = packageIdentity(item)
   if (itemPackageId) {
     const byPackageId = installed.find(
@@ -720,6 +733,7 @@ export function appLifecycleFor(item, {
       installedApp,
       installedVersion,
       hasUpdate,
+      pendingUpdateState,
       setupRequired,
       setupNeedsAttention,
     }
@@ -735,7 +749,7 @@ export function appLifecycleFor(item, {
     return {
       key: 'conflict',
       statusLabel: 'Waiting for you',
-      actionLabel: 'Fix',
+      actionLabel: 'Review',
       actionKind: 'resolve',
       cardVariant: 'conflict',
       installedApp,
@@ -872,6 +886,11 @@ export function itemCategories(item) {
 
 export function isSystemCatalogItem(item) {
   return itemCategories(item).some((category) => category.toLowerCase() === 'system')
+}
+
+// Typography for Store surfaces; never change titles in published source.
+export function storeDisplayName(name) {
+  return String(name || '').replace(/ - /g, ' – ')
 }
 
 export const CARD_DESCRIPTION_LIMIT = 52
@@ -1356,6 +1375,28 @@ export function mergeOfficialCommunityFeedback(curated = [], community = []) {
     }
   }
   return [...merged, ...remainingCommunity]
+}
+
+// The registry's public listing projection doesn't include package_id or
+// moved_to yet. These pinned Slack Bridge releases carry the same package UUID,
+// and the archived repo's accepted manifest explicitly names its successor.
+// Keep this a bounded discovery alias, never a rule about titles, bare manifest
+// ids, app install/update identity, or feedback ownership across repositories.
+const SLACK_BRIDGE_PACKAGE = 'urn:uuid:7dbe64bc-e48d-4155-84c8-e7a86a8276ef'
+const SLACK_BRIDGE_PREVIOUS = 'https://github.com/alenbrkic-cod/slack-bridge'
+const SLACK_BRIDGE_CANONICAL = 'https://github.com/mobius-agent/slack-bridge'
+
+function slackBridgeDiscoverySource(item) {
+  const pkg = packageIdentity(item)
+  if (item?.manifest?.id !== 'slack-bridge' || (pkg && pkg !== SLACK_BRIDGE_PACKAGE)) return ''
+  return String(item.community?.verified_repository_url || '').toLowerCase()
+}
+
+export function dedupeCatalogDiscovery(items = []) {
+  // A filtered or incomplete page may not include the successor. Retain the
+  // older listing then, rather than making the app disappear from discovery.
+  if (!items.some(item => slackBridgeDiscoverySource(item) === SLACK_BRIDGE_CANONICAL)) return items
+  return items.filter(item => slackBridgeDiscoverySource(item) !== SLACK_BRIDGE_PREVIOUS)
 }
 
 export function communityCatalogPage(payload, requestedLimit = 50) {
@@ -1877,17 +1918,40 @@ export function creatorStorefront(items, name) {
   }
 }
 
+// Why an app is in Library's Needs you list, in one short line, so each row
+// says what it needs rather than leaning on one shared explanation.
+export function needsYouReason(lifecycle) {
+  if (!lifecycle) return ''
+  if (lifecycle.key === 'conflict') return 'Your edits are safe. An update is waiting.'
+  if (lifecycle.key === 'rejected') return lifecycle.statusDetail || 'Möbius would not apply this app’s update.'
+  if (lifecycle.key === 'unavailable') return 'Refresh your installed apps before making changes.'
+  if (lifecycle.key === 'unverified') return 'Möbius couldn’t check this app for updates.'
+  if (lifecycle.setupNeedsAttention) {
+    return lifecycle.hasUpdate ? 'Almost ready: finish its setup. An update is ready too.' : 'Almost ready: finish its setup.'
+  }
+  return ''
+}
+
 export function libraryCollections(items, lifecycleById) {
   const buckets = [
     {id: 'attention', title: 'Needs attention', items: []},
     {id: 'updates', title: 'Updates available', items: []},
     {id: 'installed', title: 'Installed apps', items: []},
   ]
+  const seen = new Set()
   for (const item of items) {
     const state = lifecycleById.get(item.id)
     if (!state?.installedApp) continue
+    const identity = String(state.installedApp.id)
+    if (seen.has(identity)) continue
+    seen.add(identity)
     const attention = state.setupNeedsAttention || ['conflict', 'rejected', 'unverified', 'unavailable'].includes(state.key)
-    buckets[attention ? 0 : state.key === 'update' ? 1 : 2].items.push(item)
+    const update = state.key === 'update' || (state.hasUpdate && state.pendingUpdateState !== 'needs_resolution' && state.key !== 'conflict')
+    // Setup and waiting updates are independent. A known update stays listed
+    // even while its action is paused for an installed-state refresh.
+    if (attention) buckets[0].items.push(item)
+    if (update) buckets[1].items.push(item)
+    buckets[2].items.push(item)
   }
   for (const group of buckets) group.items.sort((a,b) => (a.manifest?.name || a.name || a.id).localeCompare(b.manifest?.name || b.name || b.id))
   return buckets.filter(group => group.items.length)
@@ -1915,6 +1979,20 @@ export function resolveSavedApps(savedIds, catalog, lookups = {}, { catalogHydra
     else if (lookups[id] === 'failed') failed = true
   }
   return { items, toRead, status: toRead.length || waiting ? 'loading' : failed ? 'failed' : 'ready' }
+}
+
+// Every count describes the same rows the Library tabs render. An app with
+// setup to finish and an available update belongs to both lists and counts in
+// each. The Library tab itself shows only a dot, raised by Needs you.
+export function libraryTabCounts(groups, { selfTab, savedCount = 0 } = {}) {
+  const attention = groups.find(group => group.id === 'attention')?.items || []
+  const updates = groups.find(group => group.id === 'updates')?.items || []
+  return {
+    needs: attention.length + (selfTab === 'needs' ? 1 : 0),
+    update: updates.length + (selfTab === 'update' ? 1 : 0),
+    installed: groups.find(group => group.id === 'installed')?.items.length || 0,
+    saved: savedCount,
+  }
 }
 
 // The bundled edition is used only when no hosted Spotlight entries resolve.

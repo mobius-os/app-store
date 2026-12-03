@@ -375,7 +375,8 @@ test('switching Store journeys resets the shared scroll surface', async () => {
   // Publishing opens Library through selectTab too, so it resets the same surface.
   assert.match(source, /const openYourApps = [\s\S]*?selectTab\('library'\)[\s\S]*?scrollTop = 0/)
   assert.match(source, /className="st-upload-btn" onClick=\{\(\) => openYourApps\('choose'\)\}/)
-  assert.match(source, /onClick=\{\(\) => \{ selectTab\(id\)/)
+  assert.match(source, /onClick=\{\(\) => selectStoreTab\(id\)\}/)
+  assert.match(source, /const selectStoreTab = [\s\S]*?closeDetail\(\)[\s\S]*?selectTab\(next\)/)
 })
 
 test('the Store uses shared listings rather than a raw link-install tab', async () => {
@@ -1148,9 +1149,8 @@ test('otherInstalledCatalogItems does not duplicate a curated app under id skew'
   assert.deepEqual(otherInstalledCatalogItems(installed, catalog), [])
 })
 
-test('otherInstalledCatalogItems does not duplicate a live community listing', async () => {
-  const { otherInstalledCatalogItems } = await bundle()
-  const source = await readFile(join(root, '..', 'index.jsx'), 'utf8')
+test('otherInstalledCatalogItems can fall back to a stable installed identity outside discovery', async () => {
+  const { findInstalled, otherInstalledCatalogItems } = await bundle()
   const installed = [{
     id: 119,
     slug: 'common',
@@ -1171,7 +1171,9 @@ test('otherInstalledCatalogItems does not duplicate a live community listing', a
   }]
 
   assert.deepEqual(otherInstalledCatalogItems(installed, communityCatalog), [])
-  assert.match(source, /otherInstalledCatalogItems\(installed, listedCatalog/)
+  const [fallback] = otherInstalledCatalogItems(installed, [])
+  assert.equal(fallback.id, 'other-installed-119')
+  assert.equal(findInstalled(installed, { ...fallback, manifest: { id: 'moved', package_id: 'changed' } }), installed[0])
 })
 
 test('installed catalog apps refresh their live manifest for update detection', async () => {
@@ -2695,26 +2697,29 @@ test('successful updates clear stale git update checks and inline errors', async
   assert.ok(source.includes('setCardErrors(prev => withoutKey(prev, item.id))'))
   assert.ok(source.includes('clearSettledUpdateArtifacts(itemIdsSettledByChecks'))
   const detailSource = await readFile(join(root, '..', 'ui', 'DetailView.jsx'), 'utf8')
-  assert.ok(detailSource.includes('!blockedUpdate && hasUpdate'))
+  assert.doesNotMatch(detailSource, /isUpdate: true|onReviewUpdate/, 'app details do not submit or review an update directly')
 })
 
-test('app details end with a folded access section, then source links and update-source facts', async () => {
+test('app details show access beside the main action and keep source information secondary', async () => {
   const source = await readFile(join(root, '..', 'ui', 'DetailView.jsx'), 'utf8')
   const similar = source.indexOf('id="st-detail-similar"')
   const access = source.indexOf('>What it can access</span>')
   const capability = source.indexOf('<CapabilityContract', access)
   const links = source.indexOf('className="st-info-links"')
   const disclosure = source.indexOf('className="st-technical-details"')
-  // Permissions follow the related-app shelves, folded unless access changed;
-  // the source links and the update-source disclosure close the page.
-  assert.ok(similar >= 0)
-  assert.ok(access > similar)
+  // Access is discoverable before related apps and folded unless it changed.
+  const cta = source.indexOf('className="st-dh-acts"')
+  assert.ok(cta >= 0)
+  assert.ok(access > cta && similar > access)
+  assert.match(source, /sensitiveCount.*sensitive/)
   assert.ok(capability > access)
   assert.ok(links > capability)
   assert.ok(disclosure > links)
   assert.match(source, /aria-expanded=\{accessOpen\}/)
   assert.match(source, /hidden=\{!accessOpen\}/)
-  assert.match(source, /setAccessOpen\(accessChanged\)\n  \}, \[item\?\.id, accessChanged\]\)/)
+  assert.match(source, /setAccessOpen\(accessChanged \|\| accessAutoOpen\)\n  \}, \[item\?\.id, accessChanged, accessAutoOpen\]\)/)
+  // Only a short, plain, pre-install list starts open.
+  assert.match(source, /accessAutoOpen = plainAccessCount && !storeInstalled && accessRows\.length <= 3 && !sensitiveCount/)
   assert.match(source, /Update source/)
   assert.match(source, /Installed source revision/)
   assert.match(source, /Last verified/)
@@ -3262,3 +3267,12 @@ test('the stylesheet closes every block it opens, so no rule swallows the ones a
   }
   assert.equal(depth, 0)
 })
+test('each Needs you row says why it is there', async () => {
+  const { needsYouReason } = await bundle()
+  assert.match(needsYouReason({ key: 'conflict' }), /^Your edits are safe\. An update is waiting\.$/)
+  assert.match(needsYouReason({ key: 'installed', setupNeedsAttention: true, hasUpdate: true }), /Almost ready: finish its setup\. An update is ready too\./)
+  assert.match(needsYouReason({ key: 'installed', setupNeedsAttention: true }), /Almost ready: finish its setup\./)
+  assert.equal(needsYouReason({ key: 'rejected', statusDetail: 'Moved.' }), 'Moved.')
+  assert.equal(needsYouReason({ key: 'installed' }), '')
+})
+

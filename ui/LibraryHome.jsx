@@ -1,0 +1,593 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  ArrowUpRight, Check, ChevronLeft, ChevronRight, ChevronUp, DotsVertical, Folder, Plus,
+  TriangleExclamationErrorWarning, X,
+} from '@openai/apps-sdk-ui/components/Icon'
+import { catalogCardDescription, catalogCategory, catalogPublisher as catalogPublisherName, needsYouReason, storeCategory, storeDisplayName } from '../domain.js'
+import { IconBox, installedIconUrl } from './IconBox.jsx'
+import { CatalogStoreImage, StoreImage } from './StoreImage.jsx'
+import { SectionHead } from './StoreSections.jsx'
+
+// Library home: the owner's own collection of apps, in the spirit of a game
+// library. It only arranges what Library already knows. Every maintenance
+// action (Fix, Review update, Update) still happens on the existing Needs you
+// and Updates rows or through the exact same row action, never a copy.
+
+const COLLECTIONS_KEY = 'library-collections.json'
+const MAX_COLLECTION_NAME = 40
+
+const appOf = (item, lifecycleById) => lifecycleById.get(item.id)?.installedApp || null
+const nameOf = item => storeDisplayName(item.manifest?.name || item.name || item.id)
+const iconItem = (item, app) => (app ? { ...item, installed_icon_url: installedIconUrl(app) } : item)
+
+// The platform stores naive UTC timestamps; anything with a zone is kept.
+export function parseStamp(value) {
+  if (!value) return NaN
+  const text = String(value)
+  return Date.parse(/(?:Z|[+-]\d\d:?\d\d)$/.test(text) ? text : `${text}Z`)
+}
+
+const dayIndex = time => {
+  const d = new Date(time)
+  return Math.floor(new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() / 864e5)
+}
+
+// "Today", "Yesterday", "3 days ago", then a short date.
+export function relativeDay(value, now = Date.now()) {
+  const time = parseStamp(value)
+  if (!Number.isFinite(time)) return ''
+  const days = dayIndex(now) - dayIndex(time)
+  if (days <= 0) return 'Today'
+  if (days === 1) return 'Yesterday'
+  if (days < 7) return `${days} days ago`
+  return new Date(time).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
+}
+
+const clockTime = value => {
+  const time = parseStamp(value)
+  return Number.isFinite(time) ? new Date(time).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : ''
+}
+
+const longDate = value => {
+  const time = parseStamp(value)
+  return Number.isFinite(time) ? new Date(time).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : ''
+}
+
+// Recently opened apps, newest first, grouped the way people talk about them.
+export function recentGroups(items, lifecycleById, now = Date.now()) {
+  const opened = items
+    .map(item => ({ item, at: parseStamp(appOf(item, lifecycleById)?.last_opened_at) }))
+    .filter(entry => Number.isFinite(entry.at))
+    .sort((a, b) => b.at - a.at)
+  const [lead, ...rest] = opened
+  const groups = []
+  for (const entry of rest.slice(0, 9)) {
+    const days = dayIndex(now) - dayIndex(entry.at)
+    const label = days <= 0 ? 'Today' : days === 1 ? 'Yesterday' : days < 7 ? 'This week' : 'Earlier'
+    const group = groups.find(g => g.label === label) || groups[groups.push({ label, items: [] }) - 1]
+    group.items.push(entry.item)
+  }
+  return { lead: lead?.item || null, groups }
+}
+
+// Suggested collections follow the Store's own categories; apps without one
+// share "More apps". Owner collections come first and are kept as written.
+export function suggestedCollections(items) {
+  const byCategory = new Map()
+  for (const item of items) {
+    const category = storeCategory(catalogCategory(item))
+    const key = category?.id || 'more'
+    if (!byCategory.has(key)) byCategory.set(key, { id: `cat:${key}`, name: category?.title || 'More apps', suggested: true, items: [] })
+    byCategory.get(key).items.push(item.id)
+  }
+  return [...byCategory.values()].sort((a, b) => (a.id === 'cat:more') - (b.id === 'cat:more') || b.items.length - a.items.length)
+}
+
+export function cleanCollections(value) {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((entry) => {
+    const name = String(entry?.name || '').trim().slice(0, MAX_COLLECTION_NAME)
+    const id = String(entry?.id || '')
+    if (!name || !/^own:[a-z0-9-]{1,40}$/.test(id)) return []
+    const items = Array.isArray(entry.items) ? [...new Set(entry.items.filter(v => typeof v === 'string'))] : []
+    return [{ id, name, items }]
+  })
+}
+
+// Owner collections live in the Store's own storage, beside Saved.
+export function useLibraryCollections(onError) {
+  const [own, setOwn] = useState([])
+  const ownRef = useRef(own)
+  useEffect(() => {
+    const store = window.mobius?.storage
+    if (!store?.get) return undefined
+    let live = true
+    store.get(COLLECTIONS_KEY).then(value => {
+      if (!live) return
+      const clean = cleanCollections(value)
+      ownRef.current = clean
+      setOwn(clean)
+    }).catch(() => {})
+    return () => { live = false }
+  }, [])
+  const write = useCallback((next) => {
+    ownRef.current = next
+    setOwn(next)
+    const saving = window.mobius?.storage?.set?.(COLLECTIONS_KEY, next)
+    saving?.catch?.(() => onError?.('Your collections could not be saved. They will reset when the Store reloads.'))
+  }, [onError])
+  const create = useCallback((name, itemId) => {
+    const clean = String(name || '').trim().slice(0, MAX_COLLECTION_NAME)
+    if (!clean) return null
+    const id = `own:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+    write([...ownRef.current, { id, name: clean, items: itemId ? [itemId] : [] }])
+    return id
+  }, [write])
+  const toggle = useCallback((collectionId, itemId) => {
+    write(ownRef.current.map(c => c.id !== collectionId ? c
+      : { ...c, items: c.items.includes(itemId) ? c.items.filter(id => id !== itemId) : [...c.items, itemId] }))
+  }, [write])
+  const remove = useCallback((collectionId) => write(ownRef.current.filter(c => c.id !== collectionId)), [write])
+  return { own, create, toggle, remove }
+}
+
+// A poster colour sampled once from each icon, so every app gets its own
+// soft fade. Falls back to the theme accent when an icon cannot be read.
+const _toneCache = new Map()
+function sampleTone(img) {
+  try {
+    const size = 24
+    const canvas = document.createElement('canvas')
+    canvas.width = size; canvas.height = size
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })
+    if (!ctx) return null
+    ctx.drawImage(img, 0, 0, size, size)
+    const { data } = ctx.getImageData(0, 0, size, size)
+    const counts = new Map()
+    for (let i = 0; i < data.length; i += 4) {
+      const [r, g, b, a] = [data[i], data[i + 1], data[i + 2], data[i + 3]]
+      if (a < 200) continue
+      const max = Math.max(r, g, b), min = Math.min(r, g, b)
+      const light = (max + min) / 510
+      const sat = max === min ? 0 : (max - min) / (255 - Math.abs(max + min - 255))
+      if (light < 0.15 || light > 0.85 || sat < 0.25) continue
+      const key = `${r >> 5},${g >> 5},${b >> 5}`
+      const entry = counts.get(key) || { n: 0, r: 0, g: 0, b: 0 }
+      entry.n += 1; entry.r += r; entry.g += g; entry.b += b
+      counts.set(key, entry)
+    }
+    let best = null
+    for (const entry of counts.values()) if (!best || entry.n > best.n) best = entry
+    return best ? `rgb(${Math.round(best.r / best.n)}, ${Math.round(best.g / best.n)}, ${Math.round(best.b / best.n)})` : null
+  } catch {
+    return null
+  }
+}
+
+function useIconTone(url) {
+  const [tone, setTone] = useState(() => (url ? _toneCache.get(url) || null : null))
+  useEffect(() => {
+    if (!url || _toneCache.has(url) || typeof Image !== 'function') { setTone(url ? _toneCache.get(url) || null : null); return undefined }
+    let live = true
+    const img = new Image()
+    // Icons are served with open CORS; ask for a readable copy for the canvas.
+    img.crossOrigin = 'anonymous'
+    img.onload = () => {
+      const value = sampleTone(img)
+      _toneCache.set(url, value)
+      if (live) setTone(value)
+    }
+    img.onerror = () => { _toneCache.set(url, null) }
+    // A distinct address: the same icon already painted by a plain <img> sits
+    // in the browser cache without CORS, and reusing it would taint the canvas.
+    img.src = `${url}${url.includes('?') ? '&' : '?'}tone=1`
+    return () => { live = false }
+  }, [url])
+  return tone
+}
+
+function Poster({ item, app, token, className = '', children }) {
+  const tone = useIconTone(installedIconUrl(app))
+  return (
+    <div className={`st-lib-poster ${className}`} style={tone ? { '--lib-tone': tone } : undefined}>
+      <div className="st-lib-poster-icon"><IconBox item={iconItem(item, app)} token={token} /></div>
+      {children}
+    </div>
+  )
+}
+
+function StatusFlag({ route }) {
+  if (!route) return null
+  return route.category === 'needs'
+    ? <span className="st-lib-flag"><TriangleExclamationErrorWarning width={12} height={12} aria-hidden="true" /> Needs you</span>
+    : <span className="st-lib-flag"><i className="st-lib-dot" aria-hidden="true" /> Update</span>
+}
+
+function Capsule({ item, lifecycleById, routeFor, token, sub, onSelect }) {
+  const app = appOf(item, lifecycleById)
+  const name = nameOf(item)
+  return (
+    <button type="button" className="st-lib-capsule" onClick={() => onSelect(item)} aria-label={`${name} — open in Library`}
+      data-lib-capsule={item.id} data-status={routeFor(item.id)?.category || 'ready'}>
+      <Poster item={item} app={app} token={token}><StatusFlag route={routeFor(item.id)} /></Poster>
+      <span className="st-lib-capsule-name">{name}</span>
+      <span className="st-lib-capsule-sub">{sub}</span>
+    </button>
+  )
+}
+
+function LeadCapsule({ item, lifecycleById, token, onSelect, onOpenInstalled }) {
+  const app = appOf(item, lifecycleById)
+  const name = nameOf(item)
+  return (
+    <div className="st-lib-lead">
+      <button type="button" className="st-lib-lead-hit" onClick={() => onSelect(item)} aria-label={`${name} — open in Library`} />
+      <Poster item={item} app={app} token={token} className="is-wide">
+        <div className="st-lib-lead-copy">
+          <span className="st-lib-eyebrow">{relativeDay(app?.last_opened_at)} · {clockTime(app?.last_opened_at)}</span>
+          <span className="st-lib-lead-name">{name}</span>
+          {app ? <button type="button" className="st-btn st-btn-primary st-lib-open" onClick={() => onOpenInstalled(app.id)}>Open</button> : null}
+        </div>
+      </Poster>
+    </div>
+  )
+}
+
+function NewCollectionForm({ onCreate, onCancel, autoFocus = true }) {
+  const [name, setName] = useState('')
+  const submit = (event) => {
+    event.preventDefault()
+    if (name.trim()) onCreate(name.trim())
+  }
+  return (
+    <form className="st-lib-newcol" onSubmit={submit}>
+      <input className="st-lib-input" value={name} maxLength={MAX_COLLECTION_NAME} autoFocus={autoFocus}
+        onChange={e => setName(e.target.value)} placeholder="Collection name" aria-label="Collection name"
+        onKeyDown={e => { if (e.key === 'Escape') onCancel() }} />
+      <button type="submit" className="st-btn st-btn-primary" disabled={!name.trim()}>Create</button>
+      <button type="button" className="st-see" onClick={onCancel}>Cancel</button>
+    </form>
+  )
+}
+
+function CollectionTiles({ collections, itemsById, lifecycleById, token, onOpenCollection }) {
+  return (
+    <div className="st-lib-tiles">
+      {collections.map(collection => {
+        const members = collection.items.map(id => itemsById.get(id)).filter(Boolean)
+        return (
+          <button key={collection.id} type="button" className="st-lib-tile" onClick={() => onOpenCollection(collection.id)}>
+            <span className="st-lib-fan" aria-hidden="true">
+              {members.slice(0, 4).map(item => <IconBox key={item.id} item={iconItem(item, appOf(item, lifecycleById))} token={token} />)}
+              {!members.length ? <Folder width={22} height={22} /> : null}
+            </span>
+            <span className="st-lib-tile-name">{collection.name}</span>
+            <span className="st-lib-tile-sub">{members.length === 1 ? '1 app' : `${members.length} apps`}</span>
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+export function LibraryHome({
+  items, lifecycleById, routeFor, token, needs, collections, onCreateCollection, onOpenCollection,
+  onSelect, onOpenInstalled, onOpenRoute, onPublish, publishRef, yours, allSet = null,
+}) {
+  const itemsById = useMemo(() => new Map(items.map(item => [item.id, item])), [items])
+  const { lead, groups } = useMemo(() => recentGroups(items, lifecycleById), [items, lifecycleById])
+  const [adding, setAdding] = useState(false)
+  return (
+    <div className="st-lib-home">
+      {allSet ? <LibraryAllSet count={allSet.count} checkedAt={allSet.checkedAt} /> : null}
+      {needs.length ? (
+        <section className="st-lib-sec" aria-labelledby="st-lib-needs">
+          <div className="st-lib-sech"><h2 id="st-lib-needs">Needs you</h2></div>
+          <div className="st-lib-needs">
+            {needs.map(entry => (
+              <button key={entry.id} type="button" className="st-lib-need" onClick={(event) => onOpenRoute(entry.route, event.currentTarget)}
+                aria-label={`${entry.name} — ${entry.reason}; open in Needs you`}>
+                <span className="st-lib-need-icon">{entry.icon}</span>
+                <span className="st-lib-need-copy"><span className="st-lib-need-name">{entry.name}</span><span className="st-lib-need-reason">{entry.reason}</span></span>
+                <span className="st-lib-go">{entry.action}<ChevronRight width={16} height={16} aria-hidden="true" /></span>
+              </button>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      {lead ? (
+        <section className="st-lib-sec" aria-labelledby="st-lib-recent">
+          <div className="st-lib-sech"><h2 id="st-lib-recent">Jump back in</h2></div>
+          <div className="st-lib-shelf">
+            <LeadCapsule item={lead} lifecycleById={lifecycleById} token={token} onSelect={onSelect} onOpenInstalled={onOpenInstalled} />
+            {groups.map(group => (
+              <div key={group.label} className="st-lib-when">
+                <span className="st-lib-when-label">{group.label}</span>
+                <div className="st-lib-when-row">
+                  {group.items.map(item => {
+                    const at = appOf(item, lifecycleById)?.last_opened_at
+                    return <Capsule key={item.id} item={item} lifecycleById={lifecycleById} routeFor={routeFor} token={token} onSelect={onSelect}
+                      sub={group.label === 'Today' || group.label === 'Yesterday' ? clockTime(at) : relativeDay(at)} />
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      <section className="st-lib-sec" aria-labelledby="st-lib-cols">
+        <div className="st-lib-sech"><h2 id="st-lib-cols">Collections</h2>
+          {adding ? null : <button type="button" className="st-see" onClick={() => setAdding(true)}>New collection</button>}</div>
+        {adding ? <div className="st-lib-formrow"><NewCollectionForm onCreate={(name) => { onCreateCollection(name); setAdding(false) }} onCancel={() => setAdding(false)} /></div> : null}
+        <CollectionTiles collections={collections} itemsById={itemsById} lifecycleById={lifecycleById} token={token}
+          onOpenCollection={onOpenCollection} />
+      </section>
+
+      <section className="st-lib-sec st-lib-yours" aria-labelledby="st-lib-yours">
+        <div className="st-lib-sech"><h2 id="st-lib-yours">Your apps</h2>
+          <button ref={publishRef} type="button" className="st-see" onClick={onPublish} data-focus-return="publish">Publish an app</button></div>
+        {yours}
+      </section>
+    </div>
+  )
+}
+
+// Every installed app as a poster, newest first or A–Z.
+export function LibraryInstalledGrid({ items, lifecycleById, routeFor, token, onSelect }) {
+  const [sort, setSort] = useState('recent')
+  const sorted = useMemo(() => [...items].sort(sort === 'az'
+    ? (a, b) => nameOf(a).localeCompare(nameOf(b))
+    : (a, b) => (parseStamp(appOf(b, lifecycleById)?.last_opened_at) || 0) - (parseStamp(appOf(a, lifecycleById)?.last_opened_at) || 0)),
+  [items, lifecycleById, sort])
+  return (
+    <div className="st-lib-installed">
+      <div className="st-lib-sort" role="group" aria-label="Sort">
+        Sort:
+        <button type="button" aria-pressed={sort === 'recent'} onClick={() => setSort('recent')}>Recent</button>
+        <span aria-hidden="true">·</span>
+        <button type="button" aria-pressed={sort === 'az'} onClick={() => setSort('az')}>A–Z</button>
+      </div>
+      <div className="st-lib-grid">
+        {sorted.map(item => <Capsule key={item.id} item={item} lifecycleById={lifecycleById} routeFor={routeFor} token={token} onSelect={onSelect}
+          sub={sort === 'az' ? (storeCategory(catalogCategory(item))?.title || 'App') : (relativeDay(appOf(item, lifecycleById)?.last_opened_at) || 'Not opened yet')} />)}
+      </div>
+    </div>
+  )
+}
+
+export function LibraryCollectionPage({ collection, items, lifecycleById, routeFor, token, onSelect, onBack, onRemove }) {
+  const itemsById = useMemo(() => new Map(items.map(item => [item.id, item])), [items])
+  const members = collection.items.map(id => itemsById.get(id)).filter(Boolean)
+  return (
+    <div className="st-lib-collection">
+      <button type="button" className="st-backlink" onClick={onBack}><ChevronLeft width={18} height={18} aria-hidden="true" /> Library</button>
+      <div className="st-lib-colhead">
+        <h2>{collection.name}</h2>
+        {!collection.suggested ? <button type="button" className="st-see st-lib-quiet" onClick={() => onRemove(collection.id)}>Delete collection</button> : null}
+      </div>
+      <p className="st-lib-note">{collection.suggested ? 'Suggested from the Store’s categories.' : 'Add or remove apps from each app’s Library page.'}</p>
+      {members.length ? (
+        <div className="st-lib-grid">
+          {members.map(item => <Capsule key={item.id} item={item} lifecycleById={lifecycleById} routeFor={routeFor} token={token}
+            onSelect={onSelect} sub={relativeDay(appOf(item, lifecycleById)?.last_opened_at) || 'Not opened yet'} />)}
+        </div>
+      ) : <p className="st-lib-note">No apps here yet. Open any app in Library and choose Add to collection.</p>}
+    </div>
+  )
+}
+
+export function LibraryAppPage({
+  item, lifecycleById, routeFor, token, storeAppId, action, ownCollections, suggested, onBack, onOpenInstalled, onOpenRoute,
+  onDetails, onUninstall, onToggleCollection, onCreateCollection, accessChange,
+}) {
+  const app = appOf(item, lifecycleById)
+  const lifecycle = lifecycleById.get(item.id)
+  const name = nameOf(item)
+  const route = routeFor(item.id)
+  const [menu, setMenu] = useState(false)
+  const [adding, setAdding] = useState(false)
+  const reason = needsYouReason(lifecycle)
+  const widens = accessChange === 'widens'
+  const opened = app?.last_opened_at
+  const openedText = opened ? `${relativeDay(opened)}${relativeDay(opened).length < 10 ? `, ${clockTime(opened)}` : ''}` : 'Not yet'
+  const category = storeCategory(catalogCategory(item))?.title || 'App'
+  const catalogListing = item.listing && typeof item.listing === 'object' ? item.listing : null
+  const listing = catalogListing || (item.manifest?.store && typeof item.manifest.store === 'object' ? item.manifest.store : null)
+  const firstShot = Array.isArray(listing?.screenshots) ? listing.screenshots[0] : null
+  const shotPath = typeof firstShot === 'string' ? firstShot : firstShot?.src
+  const timeline = [
+    route?.category === 'needs' ? { hot: true, text: reason || 'Needs your attention', when: 'Now' } : null,
+    route?.category === 'update' ? { hot: true, text: widens ? 'An update is ready and asks for more access' : 'An update is ready', when: 'Now' } : null,
+    opened ? { text: `You opened ${name}`, when: openedText } : null,
+    app?.updated_at && app.updated_at !== app.created_at ? { text: `Updated to ${app.version}`, when: longDate(app.updated_at) } : null,
+    app?.created_at ? { text: 'Installed', when: longDate(app.created_at) } : null,
+  ].filter(Boolean)
+  const memberOf = new Set([...ownCollections, ...suggested].filter(c => c.items.includes(item.id)).map(c => c.id))
+  const runAction = (event) => (action?.showMaintenance && !action.disabled ? action.run() : onOpenRoute(route, event.currentTarget))
+  const actionLabel = route?.category === 'needs' ? (action?.showMaintenance ? action.reviewLabel : 'Open in Needs you') : 'Review update'
+  return (
+    <div className="st-lib-app">
+      <button type="button" className="st-backlink" onClick={onBack}><ChevronLeft width={18} height={18} aria-hidden="true" /> Library</button>
+      <div className="st-dh">
+        <div className="st-dh-icon-slot"><IconBox item={iconItem(item, app)} size="hero" token={token} /></div>
+        <div className="st-dh-text">
+          <h2 className="st-dh-name">{name}</h2>
+          <div className="st-dh-meta">
+            <span className="st-dh-dev">{catalogPublisherName(item)}</span>
+            <span className="st-dh-separator" aria-hidden="true">·</span>
+            <span className="st-dh-category">{category}</span>
+          </div>
+          <p className="st-dh-sub">{catalogCardDescription(item, 120)}</p>
+          <div className="st-dh-acts">
+            <button type="button" className="st-dbtn is-primary" disabled={!app} onClick={() => app && onOpenInstalled(app.id)}>Open</button>
+            <div className="st-lib-menuwrap">
+              <button type="button" className="st-icon-btn" aria-label={`More for ${name}`} aria-expanded={menu} onClick={() => setMenu(v => !v)}>
+                <DotsVertical width={18} height={18} aria-hidden="true" />
+              </button>
+              {menu ? (
+                <div className="st-lib-menu" role="menu">
+                  <button type="button" role="menuitem" onClick={() => { setMenu(false); onDetails(item) }}><ArrowUpRight width={16} height={16} aria-hidden="true" /> Store page</button>
+                  {app && onUninstall ? <button type="button" role="menuitem" className="is-danger" onClick={() => { setMenu(false); onUninstall(app) }}><X width={16} height={16} aria-hidden="true" /> Uninstall</button> : null}
+                </div>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      </div>
+      <div className="st-strip st-lib-strip">
+        <div><span>Last opened</span><strong>{openedText}</strong></div>
+        <div><span>Version</span><strong>{app?.version || item.manifest?.version || '—'}</strong></div>
+        <div><span>Installed</span><strong>{longDate(app?.created_at) || '—'}</strong></div>
+      </div>
+      {route ? (
+        <section className="st-sec" aria-labelledby="st-lib-app-state">
+          <SectionHead id="st-lib-app-state" title={route.category === 'needs' ? 'Needs you' : 'Update ready'} />
+          <div className="st-lib-notice">
+            <TriangleExclamationErrorWarning width={18} height={18} aria-hidden="true" />
+            <div className="st-lib-notice-copy">
+              <strong>{route.category === 'needs' ? (reason || 'Needs your attention') : 'A new version is ready'}</strong>
+              <span>{route.category === 'needs' ? 'Nothing changes until you look at it.'
+                : widens ? 'It asks for more access than your version. You’ll see exactly what changes before it installs.'
+                  : accessChange === 'changed' ? 'It changes what the app can access. You’ll see the difference before it installs.'
+                    : accessChange === 'unchanged' ? 'Same access as now. You’ll review the release before it installs.'
+                      : 'You’ll review the release and its access before it installs.'}</span>
+            </div>
+            <button type="button" className="st-lib-go" disabled={action?.disabled && action?.showMaintenance} onClick={runAction}>
+              {actionLabel}<ChevronRight width={16} height={16} aria-hidden="true" />
+            </button>
+          </div>
+        </section>
+      ) : null}
+      {shotPath ? (
+        <section className="st-sec" aria-labelledby="st-lib-app-preview">
+          <SectionHead id="st-lib-app-preview" title="Preview" />
+          <div className="st-lib-shot">
+            {catalogListing
+              ? <CatalogStoreImage storeAppId={storeAppId} path={shotPath} alt={`${name} screenshot`} />
+              : <StoreImage item={item} path={shotPath} token={token} alt={`${name} screenshot`} />}
+          </div>
+        </section>
+      ) : null}
+      <section className="st-sec" aria-labelledby="st-lib-app-cols">
+        <SectionHead id="st-lib-app-cols" title="Collections" />
+        <div className="st-lib-chips">
+          {suggested.filter(c => memberOf.has(c.id)).map(c => <span key={c.id} className="st-lib-chip">{c.name}</span>)}
+          {ownCollections.map(c => (
+            <button key={c.id} type="button" className={`st-lib-chip is-toggle${memberOf.has(c.id) ? ' is-on' : ''}`}
+              aria-pressed={memberOf.has(c.id)} onClick={() => onToggleCollection(c.id, item.id)}>
+              {memberOf.has(c.id) ? <Check width={12} height={12} aria-hidden="true" /> : <Plus width={12} height={12} aria-hidden="true" />} {c.name}
+            </button>
+          ))}
+        </div>
+        {adding ? <div className="st-lib-formrow"><NewCollectionForm onCreate={(n) => { onCreateCollection(n, item.id); setAdding(false) }} onCancel={() => setAdding(false)} /></div>
+          : <button type="button" className="st-see st-lib-addcol" onClick={() => setAdding(true)}>Add to a new collection</button>}
+      </section>
+      <section className="st-sec" aria-labelledby="st-lib-app-activity">
+        <SectionHead id="st-lib-app-activity" title="Recent activity" />
+        <ol className="st-lib-timeline">
+          {timeline.map((entry, i) => <li key={i} className={entry.hot ? 'is-hot' : ''}><span>{entry.text}</span><time>{entry.when}</time></li>)}
+        </ol>
+      </section>
+      <section className="st-sec" aria-labelledby="st-lib-app-about">
+        <SectionHead id="st-lib-app-about" title="About" />
+        <p className="st-lib-about">{item.manifest?.description || item.description || catalogCardDescription(item, 300)}</p>
+        <button type="button" className="st-see" onClick={() => onDetails(item)}>See the full Store page</button>
+      </section>
+    </div>
+  )
+}
+
+// Library home's update summary leads with the easy part: updates that keep
+// the same access can go in one tap (still through the update review). The
+// rest wait in Updates, as a calm link rather than a warning.
+export function LibraryUpdatesBar({ items, sameItems = [], lifecycleById, token, count, widening, onOpen, onUpdateSame, updateSameDisabled }) {
+  if (!count) return null
+  const same = sameItems.length
+  const rest = items.filter(item => !sameItems.includes(item))
+  const others = count - same
+  const stack = list => (
+    <span className="st-lib-dl-stack" aria-hidden="true">
+      {list.slice(0, 3).map(item => <IconBox key={item.id} item={iconItem(item, appOf(item, lifecycleById))} token={token} />)}
+    </span>
+  )
+  const othersTitle = widening === others
+    ? `${others} ${others === 1 ? 'asks' : 'ask'} for more access`
+    : `${others} ${others === 1 ? 'update' : 'updates'} to check`
+  return (
+    <div className="st-lib-dl">
+      <div className="st-lib-dl-panel">
+        {same ? (
+          <div className="st-lib-dl-row">
+            {stack(sameItems)}
+            <span className="st-lib-dl-copy">
+              <strong>{same === 1 ? '1 update' : `${same} updates`}</strong>
+              <span>Same access as now</span>
+            </span>
+            <button type="button" className="st-lib-dl-update" data-focus-return="library-updates-same"
+              disabled={updateSameDisabled} onClick={onUpdateSame}
+              aria-label={`Review and update ${same === 1 ? 'the app' : `${same} apps`} that keep the same access`}>
+              Update {same}
+            </button>
+          </div>
+        ) : null}
+        {others > 0 ? (
+          <button type="button" className="st-lib-dl-bar" data-focus-return="library-updates" onClick={onOpen}
+            aria-label={`${othersTitle} — open Updates`}>
+            {stack(rest)}
+            <span className="st-lib-dl-copy">
+              <strong>{othersTitle}</strong>
+              <span>Check each when you have a minute</span>
+            </span>
+            <ChevronUp width={18} height={18} aria-hidden="true" className="st-lib-dl-chev" />
+          </button>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
+// When an update finishes, it ticks off here instead of silently leaving the
+// list. Only updates that finished while the Store was open are listed.
+export function LibraryJustUpdated({ items, lifecycleById, token }) {
+  if (!items.length) return null
+  return (
+    <section className="st-lib-accessgroup st-lib-justupdated" aria-label="Just updated">
+      <h3 className="st-lib-grouptitle">Just updated <span>{items.length}</span></h3>
+      <ul className="st-lib-done-list">
+        {items.map(item => (
+          <li key={item.id} className="st-lib-done">
+            <span className="st-lib-done-icon"><IconBox item={iconItem(item, appOf(item, lifecycleById))} token={token} /></span>
+            <span className="st-lib-done-name">{storeDisplayName(item.manifest?.name || item.name)}</span>
+            <span className="st-lib-done-state"><Check width={16} height={16} aria-hidden="true" />Updated</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+function sinceText(value, now = Date.now()) {
+  const at = value ? new Date(value).getTime() : NaN
+  if (!Number.isFinite(at)) return ''
+  const minutes = Math.round((now - at) / 60000)
+  if (minutes < 1) return 'checked just now'
+  if (minutes < 60) return `checked ${minutes} min ago`
+  const date = new Date(at)
+  const time = date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  return new Date(now).toDateString() === date.toDateString() ? `checked today at ${time}` : `checked ${date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`
+}
+
+// Nothing needs the owner and nothing is waiting: say so, calmly, with the
+// real count and the real time of the last check.
+export function LibraryAllSet({ count, checkedAt }) {
+  const since = sinceText(checkedAt)
+  return (
+    <section className="st-lib-allset" aria-label="Library status">
+      <span className="st-lib-allset-mark" aria-hidden="true"><Check width={22} height={22} /></span>
+      <strong>You’re all set</strong>
+      <span>{count === 1 ? '1 app up to date' : `${count} apps up to date`}{since ? ` · ${since}` : ''}</span>
+    </section>
+  )
+}
