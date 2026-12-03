@@ -59,6 +59,8 @@ export function CatalogList({
   onRateApp,
   onUninstall,
   pickOpensApp = false,
+  libraryRouteFor = () => null,
+  onOpenLibraryRoute,
   onRetryInstalled,
   busy,
   busyItemId,
@@ -86,6 +88,7 @@ export function CatalogList({
   // discover | apps | games | search | library
   view = 'discover',
   spotlightFeed = null,
+  spotlightBackItem = null,
   activeCollection = null,
   onOpenCollection,
   onCloseCollection,
@@ -130,7 +133,8 @@ export function CatalogList({
     const name = activeCollection.slice(4)
     return <CreatorStorefront key={name} name={name} items={allItems} appId={appId} token={token}
       filter={creatorFilter.name === name ? creatorFilter.value : 'all'} onFilter={value => onCreatorFilter?.(name, value)}
-      onPick={onPick} hasMore={hasMore} loadingMore={loadingMore} onLoadMore={onLoadMore} />
+      onPick={onPick} libraryRouteFor={libraryRouteFor} onOpenLibraryRoute={onOpenLibraryRoute}
+      updateStages={updateStages} lifecycleById={lifecycleById} hasMore={hasMore} loadingMore={loadingMore} onLoadMore={onLoadMore} />
   }
 
   if (items.length === 0 && !activeCollection && view !== 'search' && !libraryTab) {
@@ -141,14 +145,18 @@ export function CatalogList({
       </div>
     )
   }
-  const renderCard = (item, cardLayout = layout, showRatingCount = false) => (
+  const renderCard = (item, cardLayout = layout, showRatingCount = false, listNote = '') => (
     <CatalogCard
       key={item.id}
       item={item}
       showRatingCount={showRatingCount}
+      listNote={listNote}
+      lifecycleState={cardLayout === 'list' ? lifecycleById.get(item.id) : undefined}
       installed={installed}
       updateChecks={updateChecks}
       onPick={onPick}
+      libraryRoute={cardLayout !== 'list' || listNote === 'installed' ? libraryRouteFor(item.id) : null}
+      onOpenLibraryRoute={onOpenLibraryRoute}
       onRetry={onRetry}
       onUpdate={onUpdate}
       onOpenInstalled={onOpenInstalled}
@@ -191,7 +199,7 @@ export function CatalogList({
   const grid3 = (list) => <div className="st-grid3">{list.map(row)}</div>
   const feature = (item, kicker) => item ? (
     <FeatureCard key={item.id} item={item} kicker={kicker} appId={appId} token={token} onPick={onPick}
-      actionProps={actionPropsFor(item)} />
+      libraryRoute={libraryRouteFor(item.id)} onOpenLibraryRoute={onOpenLibraryRoute} actionProps={actionPropsFor(item)} />
   ) : null
   const loadMore = hasMore && onLoadMore ? (
     <div className="st-catalog-more">
@@ -207,27 +215,26 @@ export function CatalogList({
     const groupItems = (id) => groups.find((group) => group.id === id)?.items || []
     const tab = libraryTab || 'installed'
     const selfHere = selfUpdate?.pending
-      && ((tab === 'needs' && selfUpdate.kind === 'conflict') || (tab === 'update' && selfUpdate.kind === 'update'))
     const listed = tab === 'needs' ? groupItems('attention')
       : tab === 'update' ? groupItems('updates')
         : tab === 'saved' ? []
           : [...items].sort((a, b) => (a.manifest?.name || a.name || a.id).localeCompare(b.manifest?.name || b.name || b.id))
     const EMPTY = {
-      needs: ['Nothing needs you', 'Apps that need setup or a decision about an update show up here.'],
-      update: ['Everything is up to date', 'New versions of your apps show up here.'],
+      needs: ['Nothing needs you', 'No apps are waiting for setup, a retry, or an update fix.'],
+      update: ['No updates to review', 'If an update needs fixing first, it’s listed under Needs you.'],
       // Saved community apps appear once their listings have loaded.
       saved: savedStatus === 'loading'
         ? ['Finding your saved apps', 'They show here as soon as the Store’s listings load.']
         : savedStatus === 'failed'
           ? ['Saved apps could not load', 'Check your connection, then open Saved again.']
           : ['Nothing saved yet', 'Use the bookmark on any app page to keep it here for later.'],
-      installed: [emptyTitle, emptyText],
+      installed: searchQuery?.trim() ? [emptyTitle, emptyText] : ['No apps installed', 'Browse the Store to find an app.'],
     }
     if (tab === 'saved' && savedItems.length) {
       // Saved rows are Library rows like every other tab: one action and More.
       return (
         <div className={`st-libpane is-${tab}`} aria-busy={searchLoading || undefined}>
-          <div className="st-lib-panel">{savedItems.map((item) => renderCard(item, 'list'))}</div>
+          <div className="st-lib-panel">{savedItems.map((item) => renderCard(item, 'list', false, 'saved'))}</div>
         </div>
       )
     }
@@ -243,7 +250,7 @@ export function CatalogList({
       <div className={`st-libpane is-${tab}`} aria-busy={searchLoading || undefined}>
         <div className="st-lib-panel">
           {selfHere ? <SelfUpdateRow self={selfUpdate} appId={appId} /> : null}
-          {listed.map((item) => renderCard(item, 'list'))}
+          {listed.map((item) => renderCard(item, 'list', false, tab))}
         </div>
       </div>
     )
@@ -286,8 +293,7 @@ export function CatalogList({
         </span>
         <div className="st-qhead">
           <h1 className="st-pagehead-title" tabIndex={-1}>Results for “{q}”</h1>
-          {(items.length > 0 || (!searchingShared && !sharedUnavailable))
-            ? <span>{items.length} {items.length === 1 ? 'app' : 'apps'}</span> : null}
+          {items.length > 0 ? <span>{items.length} {items.length === 1 ? 'result' : 'results'}</span> : null}
           {items.length > 0 && sharedUnavailable ? <span>Shared listings unavailable. {retry}</span> : null}
         </div>
         {matchingCategories.length ? chips(matchingCategories) : null}
@@ -410,13 +416,15 @@ export function CatalogList({
     topRated.concat(picks).forEach((item) => shown.add(item.id))
     const updated = editorialItems.updated.filter((item) => !shown.has(item.id)).slice(0, 12)
     updated.forEach((item) => shown.add(item.id))
-    const arrivals = editorialItems.arrivals.filter((item) => !shown.has(item.id)).slice(0, 12)
-    const allCategories = categoryGroups()
+    const eligibleArrivals = editorialItems.arrivals.filter((item) => !shown.has(item.id))
+    const arrivals = eligibleArrivals.slice(0, eligibleArrivals.length >= 6 ? 6 : 3)
+    const appCategories = categoryGroups('apps')
       .sort((a, b) => b.items.length - a.items.length || STORE_CATEGORIES.indexOf(a.category) - STORE_CATEGORIES.indexOf(b.category))
     return (
       <div className="st-catalog-sections is-v2" aria-busy={searchLoading || undefined}>
         {sectionBusy}
-        <Spotlight appId={appId} token={token} spotlights={spotlights} onPick={onPick} />
+        <Spotlight appId={appId} token={token} spotlights={spotlights} onPick={onPick} initialItemId={spotlightBackItem}
+          libraryRouteFor={libraryRouteFor} onOpenLibraryRoute={onOpenLibraryRoute} lifecycleById={lifecycleById} updateStages={updateStages} />
         {topRated.length || picks.length ? (
           <div className="st-panels">
             {topRated.length ? (
@@ -436,8 +444,8 @@ export function CatalogList({
         <RowShelf id="arrivals" title="New arrivals" sub="Just published to the Store." items={arrivals}
           renderRow={row} onSeeAll={() => onOpenCollection('arrivals')} />
         <section className="st-sec" aria-labelledby="st-sh-cats">
-          <SectionHead id="st-sh-cats" title="Top categories" />
-          <CategoryList groups={allCategories} onSelect={onBrowseCategory} limit={9}
+          <SectionHead id="st-sh-cats" title="Top app categories" />
+          <CategoryList groups={appCategories} onSelect={onBrowseCategory} limit={9}
             expanded={showAllCategories} onToggle={() => setShowAllCategories((value) => !value)} />
         </section>
         {loadMore}
@@ -465,30 +473,37 @@ export function CatalogList({
       </div>
     )
   }
-  const featured = pool.filter(hasFeatureArt)
+  const featured = pool.filter(hasFeatureArt).slice(0, 2)
+  const featuredIds = new Set(featured.map(item => item.id))
+  const shelvesByCategory = tabCategories.map(group => ({
+    ...group, items: group.items.filter(item => !featuredIds.has(item.id)),
+  }))
+  const smallerShelves = shelvesByCategory.filter(group => group.items.length === 1).flatMap(group => group.items)
+  const moreApps = [...smallerShelves, ...editorialItems.uncategorized.filter(item => !featuredIds.has(item.id) && catalogKind(item) === view)]
   return (
     <div className="st-catalog-sections is-v2" aria-busy={searchLoading || undefined}>
       {sectionBusy}
-      {featured.length >= 2 ? (
-        <div className="st-today">{feature(featured[0], view === 'games' ? 'Play now' : 'Featured')}{feature(featured[1], 'Featured')}</div>
+      {featured.length ? (
+        <div className="st-today">{featured.map(item => feature(item, view === 'games' ? 'Featured game' : 'Featured'))}</div>
       ) : null}
       <section className="st-sec" aria-labelledby={`st-sh-${view}-cats`}>
         <SectionHead id={`st-sh-${view}-cats`} title="Top categories" />
-        <CategoryList groups={tabCategories} onSelect={onShelfCategory} />
+        <CategoryList groups={tabCategories} onSelect={onShelfCategory}
+          limit={6} compactOnly expanded={showAllCategories} onToggle={() => setShowAllCategories(value => !value)} />
       </section>
       {rankedShelf('trending', 'Trending')}
       {rankedShelf('most-downloaded', 'Most downloaded')}
-      {tabCategories.map(({ category, items: categoryItems }) => (
+      {shelvesByCategory.filter(group => group.items.length >= 2).map(({ category, items: categoryItems }) => (
         <section className="st-sec" key={category.id} aria-labelledby={`st-sh-${category.id}`}>
           <SectionHead id={`st-sh-${category.id}`} title={category.title}
             onSeeAll={categoryItems.length > 6 ? () => onShelfCategory(category.id) : undefined} />
           {grid3(categoryItems.slice(0, 6))}
         </section>
       ))}
-      {view === 'apps' && editorialItems.uncategorized.length ? (
+      {moreApps.length ? (
         <section className="st-sec" aria-labelledby="st-sh-uncategorized">
-          <SectionHead id="st-sh-uncategorized" title="More apps" />
-          {grid3(editorialItems.uncategorized)}
+          <SectionHead id="st-sh-uncategorized" title={view === 'games' ? 'More games' : 'More apps'} />
+          {grid3(moreApps)}
         </section>
       ) : null}
       {loadMore}

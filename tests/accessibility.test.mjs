@@ -43,11 +43,13 @@ test('Discover, Apps, Games and Library form one keyboard-navigable tab set', ()
   // Publishing is Library's Your apps tab, so there is no separate page.
   assert.doesNotMatch(app, /tab === 'publish'/)
   assert.match(app, /className="st-upload-btn" onClick=\{\(\) => openYourApps\('choose'\)\}/)
-  // The panel is a tabpanel only while tabs are shown: a creator page hides them.
-  assert.match(app, /role=\{creatorOpen \? undefined : 'tabpanel'\}/)
+  // A desktop section owns the panel only while a section is selected.
+  assert.match(app, /const storePanel = !creatorOpen && !searchResults && !phone/)
+  assert.match(app, /role=\{storePanel \? 'tabpanel' : undefined\}/)
+  assert.match(app, /const selected = !searchResults && tab === id/)
   // Wider screens label the panel by its header tab; phones (no header tabs)
   // name it directly, and the bottom bar adds Search.
-  assert.match(app, /aria-labelledby=\{phone \|\| creatorOpen \? undefined : `st-tab-\$\{tab\}`\}/)
+  assert.match(app, /aria-labelledby=\{storePanel \? `st-tab-\$\{tab\}` : undefined\}/)
   assert.match(app, /aria-label=\{phone && !creatorOpen \? PHONE_TABS\.find/)
   assert.match(app, /const PHONE_TABS = \[\.\.\.STORE_TABS, \{ id: 'search', label: 'Search' \}\]/)
 })
@@ -93,7 +95,7 @@ test('Discover keeps its pausable auto-advancing spotlight carousel at the top',
   assert.match(spotlight, /aria-current=\{index === activeIndex/)
   // The visible six-second progress segment is the clock: its end advances,
   // and pausing pauses the same animation, so the two can never disagree.
-  assert.match(spotlight, /onAnimationEnd=\{\(\) => go\(activeIndex \+ 1\)\}/)
+  assert.match(spotlight, /onAnimationEnd=\{\(\) => \{ if \(!autoPaused\) go\(activeIndex \+ 1\) \}\}/)
   assert.match(spotlight, /st-spotlight-fill\$\{autoPaused \? ' is-paused' : ''\}/)
   assert.match(theme, /animation: st-spot-fill 6s linear forwards/)
   assert.match(theme, /\.st-spotlight-fill\.is-paused \{ animation-play-state: paused/)
@@ -139,8 +141,8 @@ test('browse cards reserve accepted screenshots for the app description', () => 
   assert.match(detailView, /function ScreenshotViewer/)
 })
 
-test('catalog cards use one labelled icon action without repeating routine lifecycle text', () => {
-  assert.match(catalogCard, /ArrowRotateCw, ArrowUpRight, Chat, Check, DotsVertical, Download/)
+test('catalog card actions are labelled and discovery statuses describe the Library destination', () => {
+  assert.match(catalogCard, /aria-label=\{libraryRoute \? libraryStatusAria/)
   assert.match(catalogCard, /aria-label=\{`\$\{actionLabel\} \$\{m\.name\}`\}/)
   assert.match(catalogCard, /title=\{actionLabel\}/)
   assert.match(catalogCard, /\['unavailable', 'conflict', 'rejected', 'unverified'\]\.includes\(lifecycle\.key\)/)
@@ -149,9 +151,9 @@ test('catalog cards use one labelled icon action without repeating routine lifec
 
 test('Browse keeps update controls in Library instead of spending discovery space', () => {
   // Update all lives only above the Library Updates tab: not in the header and
-  // never inside Discover's content. The Library tab's count says updates wait.
+  // never inside Discover's content.
   assert.equal(app.match(/<UpdateAllButton /g)?.length, 1)
-  assert.match(app, /libraryTab === 'update' && updateAllCount > 0 \? \(\s*<div className="st-libbar">/)
+  assert.match(app, /showLibraryTabs && libraryTab === 'update' \? \(\s*<div className="st-libbar">[\s\S]*?updateAllCount > 0 \? <UpdateAllButton/)
   assert.doesNotMatch(app, /st-tab-updateall/)
   assert.match(app, /<div className="st-tablist" role="tablist" aria-label="Store sections"/)
 })
@@ -165,11 +167,11 @@ test('Library exposes one Update all action and keyboard-reachable tabs', () => 
   assert.match(libraryTabs, /event\.key !== 'ArrowLeft' && event\.key !== 'ArrowRight'/)
 })
 
-test('the Library navigation, Updates rows, and bulk review use the same update group', () => {
+test('Updates rows and bulk review use the same group; Library navigation uses unique attention', () => {
   assert.match(app, /listedUpdates = libraryGroups\.find\(group => group\.id === 'updates'\)/)
   assert.match(app, /updateItems = listedUpdates\.filter/)
-  assert.match(app, /update: listedUpdates\.length \+ \(selfListedInUpdates \? 1 : 0\)/)
-  assert.equal(app.match(/id === 'library' && libraryCounts\.update > 0/g)?.length, 2)
+  assert.match(app, /libraryCounts = libraryTabCounts\(libraryGroups,/)
+  assert.equal(app.match(/id === 'library' && libraryCountsReady && libraryCounts\.action > 0/g)?.length, 2)
   assert.match(catalogList, /groups = libraryGroups \|\| libraryCollections/)
   assert.match(catalogList, /tab === 'update' \? groupItems\('updates'\)/)
 })

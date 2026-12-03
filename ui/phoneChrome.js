@@ -4,18 +4,24 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 // its own tab) and a title row on each page instead of the desktop header.
 export const PHONE_QUERY = '(max-width: 680px)'
 
-export function usePhoneLayout() {
-  const [phone, setPhone] = useState(() => typeof window !== 'undefined' && !!window.matchMedia?.(PHONE_QUERY).matches)
+const TABLET_MENU_QUERY = '(max-width: 768px)'
+
+function useWidth(query) {
+  const match = () => typeof window !== 'undefined' && !!window.matchMedia?.(query)?.matches
+  const [matches, setMatches] = useState(match)
   useEffect(() => {
-    const media = window.matchMedia?.(PHONE_QUERY)
+    const media = window.matchMedia?.(query)
     if (!media) return undefined
-    const sync = () => setPhone(media.matches)
+    const sync = () => setMatches(media.matches)
     sync()
     media.addEventListener?.('change', sync)
     return () => media.removeEventListener?.('change', sync)
-  }, [])
-  return phone
+  }, [query])
+  return matches
 }
+
+export const usePhoneLayout = () => useWidth(PHONE_QUERY)
+export const useCompactMenuLayout = () => useWidth(TABLET_MENU_QUERY)
 
 // The compact layout follows the Store's own frame width, so a narrow desktop
 // pane gets it too. Hiding Möbius's bars is different: Möbius answers by giving
@@ -34,20 +40,23 @@ export function isPhoneScreen(screenValue = typeof window !== 'undefined' ? wind
 // comes on screen (Möbius drops it whenever the owner leaves). Tapping the
 // Möbius button brings the bars back and the Store leaves them be until the
 // owner's next visit. Wider screens always keep the Möbius bars.
-export function useMobiusBars(compactLayout) {
-  const phone = compactLayout && isPhoneScreen()
-  const [barsHidden, setBarsHidden] = useState(false)
+export function useMobiusBars(phone, compactMenuLayout = phone) {
+  const menuSupported = window.mobius?.runtimeFeatures?.immersiveMenu === true
+  const requestCompact = menuSupported ? compactMenuLayout : phone && isPhoneScreen()
+  const [bars, setBars] = useState({ hidden: false, mode: null })
   const keptRef = useRef(false)
   useEffect(() => {
     const mobius = window.mobius
     const immersive = mobius?.immersive
     if (!immersive?.set) return undefined
-    const stopBars = immersive.subscribe?.(setBarsHidden) || (() => {})
-    if (!phone) {
+    const stopBars = immersive.subscribe?.((hidden, mode) => setBars({ hidden, mode })) || (() => {})
+    if (!requestCompact) {
       if (immersive.hidden) immersive.set(false)
       return stopBars
     }
-    const request = () => { if (!keptRef.current && !immersive.hidden) immersive.set(true) }
+    const request = () => {
+      if (!keptRef.current && !immersive.hidden) immersive.set(true, menuSupported ? { mode: 'menu' } : undefined)
+    }
     const stopVisibility = typeof mobius.onVisibilityChange === 'function'
       ? mobius.onVisibilityChange((visible) => {
           if (visible) request()
@@ -55,10 +64,10 @@ export function useMobiusBars(compactLayout) {
         })
       : (request(), () => {})
     return () => { stopVisibility(); stopBars() }
-  }, [phone])
+  }, [requestCompact, menuSupported])
   const showMobius = useCallback(() => {
     keptRef.current = true
     window.mobius?.immersive?.set(false)
   }, [])
-  return { barsHidden, showMobius }
+  return { barsHidden: bars.hidden, menuVisible: bars.hidden && bars.mode === 'menu', showMobius }
 }

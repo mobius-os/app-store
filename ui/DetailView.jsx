@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronLeft, ChevronRight, Code, Flag, SavedFilledXs, SavedXs, Share, X } from '@openai/apps-sdk-ui/components/Icon'
-import { appLifecycleFor, busyLabelForAction, catalogCategory, catalogPublisher, checkedInstallDigest, communityFeedbackOf, formatDownloadSize, storeCategory, hasAccessRows, isTrustedHost, MISSING_ACCESS_ROWS, recoveryNote, scheduleSummary, showsSnapshotManifest, sourceAvailabilityStatus, shortDate } from '../domain.js'
+import { appLifecycleFor, busyLabelForAction, catalogCategory, catalogKind, catalogPublisher, checkedInstallDigest, communityFeedbackOf, formatDownloadSize, storeCategory, hasAccessRows, isTrustedHost, MISSING_ACCESS_ROWS, recoveryNote, scheduleSummary, showsSnapshotManifest, sourceAvailabilityStatus, shortDate, storeDisplayName } from '../domain.js'
 import { CapabilityContract, capabilityRows } from './CapabilityContract.jsx'
 import { CategoryIcon } from './CategoryBrowse.jsx'
 import { IconBox, installedIconUrl } from './IconBox.jsx'
 import { CommunityFeedback } from './CommunityFeedback.jsx'
 import { CatalogStoreImage, StoreImage, catalogAssetUrl, storeAssetUrls } from './StoreImage.jsx'
 import { SectionHead } from './StoreSections.jsx'
-import { progressStageFor } from './CatalogCard.jsx'
+import { InstalledSeal, progressStageFor } from './CatalogCard.jsx'
+import { LibraryStatus, libraryStatusAria } from './LibraryStatus.jsx'
+import { StatusBadge } from './StatusBadge.jsx'
 import { ProgressFill } from './ProgressFill.jsx'
 import { fetchRecentChanges } from '../api.js'
 import { useSheetFocus } from './sheetFocus.js'
@@ -36,7 +38,7 @@ function checkedAtText(value) {
   })
 }
 
-export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabilityReview, uninstalledApp, installed, updateChecks = {}, onBack, onInstall, installError, canRetryInstall, onUninstall, onOpenInstalled, onSetup, onRetryInstalled, busy, busyActionKind, onReviewUpdate, onCommunityFeedback, onCommunityWithdraw, onOpenMobiusAccount, canCommunityWithdraw = false, communityBusy = false, communityError = '', mobiusAccount = 'loading', token, installedUnavailable = false, setupCompletions = {}, systemSetupReady = false, focusSection = '', related = null, renderRow = null, onOpenDeveloper = null, onOpenCategory = null, saved = false, onToggleSaved = null, onShare = null, updateStage = null }) {
+export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabilityReview, uninstalledApp, installed, updateChecks = {}, onBack, showBack = true, onInstall, installError, canRetryInstall, onUninstall, onOpenInstalled, onSetup, onRetryInstalled, busy, busyActionKind, libraryRoute, onOpenLibraryRoute, onCommunityFeedback, onCommunityWithdraw, onOpenMobiusAccount, canCommunityWithdraw = false, communityBusy = false, communityError = '', mobiusAccount = 'loading', token, installedUnavailable = false, setupCompletions = {}, systemSetupReady = false, actionsLoading = false, focusSection = '', related = null, renderRow = null, onOpenDeveloper = null, onOpenCategory = null, saved = false, onToggleSaved = null, onShare = null, updateStage = null }) {
   const [confirmWithdraw, setConfirmWithdraw] = useState(false)
   // The recovery note must not outlive its deadline: re-read the clock whenever the deadline changes (the
   // list can arrive after the page opened) and again when it passes.
@@ -64,12 +66,6 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
   const storeInstalled = lifecycle.installedApp
   const installedVer = lifecycle.installedVersion
   const hasUpdate = lifecycle.hasUpdate
-  const blockedUpdate = lifecycle.key === 'conflict'
-  const resolutionNotice = lifecycle.resolutionNotice
-  // Conflict resolution reuses the candidate already reviewed and journaled by
-  // the backend. Do not disable its durable resolver action just because a new
-  // read-only capability preview is temporarily unavailable.
-  const requiresCapabilityReview = !blockedUpdate && hasUpdate
   const capabilityReviewReady = ['ready', 'changed', 'refused'].includes(capabilityReview?.status)
     && hasAccessRows(capabilityReview?.preview)
   const canRetryInstalled = typeof onRetryInstalled === 'function'
@@ -82,8 +78,7 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
     lifecycle.actionKind === 'none' ||
     (lifecycle.actionKind === 'open' && !storeInstalled) ||
     (lifecycle.actionKind === 'retry' && !canRetryInstalled) ||
-    checkingInstall || (retryAccess && !onRetryCapabilityReview) ||
-    (requiresCapabilityReview && !capabilityReviewReady)
+    checkingInstall || (retryAccess && !onRetryCapabilityReview)
   // Soft warn for unfamiliar hosts (paste-a-URL flow). Catalog entries
   // already resolve to trusted hosts, so they pass silently. Invalid
   // URLs fall through to the warn path on purpose.
@@ -107,6 +102,11 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
   const canOpenSetup = showSetup && (setup.scope === 'system' || storeInstalled)
   const accessChanged = capabilityReview?.status === 'changed' || capabilityReview?.status === 'refused'
   const sourceCheck = storeInstalled ? updateChecks[storeInstalled.id] : null
+  // Only the source check supplies the candidate label; the listing and the
+  // pending Git revision can disagree, including same-version source updates.
+  const targetVersion = hasUpdate ? sourceCheck?.upstreamVersion : null
+  const updateHeading = targetVersion && targetVersion !== installedVer
+    ? `Update to v${targetVersion} available` : 'Update available'
   const installedRevision = shortRevision(
     sourceCheck?.installedSourceRevision || storeInstalled?.upstream_commit,
   )
@@ -141,7 +141,7 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
     accessJumpPending.current = true
     setAccessOpen(true)
   }
-  // The folded section sits near the end of the page. Scroll only after
+  // Scroll to the access details only after
   // opening it, when its permission rows contribute to the scroll range.
   useLayoutEffect(() => {
     if (!accessOpen || !accessJumpPending.current) return
@@ -158,7 +158,7 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
   const sensitiveCount = accessRows ? accessRows.filter(row => row.critical).length : 0
   const accessSummary = !accessRows ? 'Checked by your Möbius before anything is installed.'
     : !accessRows.length ? 'No special access.'
-      : `${accessRows.length} ${accessRows.length === 1 ? 'permission' : 'permissions'}${sensitiveCount ? ` · ${sensitiveCount} sensitive` : ''}`
+      : `${accessRows.length} ${accessRows.length === 1 ? 'permission' : 'permissions'}`
   const verifiedRows = checkedDigest ? capabilityReview.preview.access_rows : []
   const runsAgents = verifiedRows.some(row => ['agent_role', 'agent_start'].includes(row.id))
   const backgroundText = scheduleText || (checkedDigest && capabilityReview.preview.capability_contract.background
@@ -174,8 +174,8 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
     ? `v${m.version} (cached)`
     : `v${m.version}`
   const releaseSummary = storeInstalled && installedVer && installedVer !== m.version
-    ? `Installed label v${installedVer} · catalog label ${catalogVersion}`
-    : `Version label ${catalogVersion}`
+    ? `Installed v${installedVer} · listed ${catalogVersion}`
+    : `Version ${catalogVersion}`
   const sourceAvailability = item.community
     ? sourceAvailabilityStatus(item.community.cache)
     : null
@@ -217,25 +217,15 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
   const primaryLabel = busy ? busyLabelForAction(busyActionKind || lifecycle.actionKind)
     : checkingInstall ? 'Checking access…'
     : retryAccess ? 'Retry access check'
-    : requiresCapabilityReview && !capabilityReviewReady
-      ? (capabilityReview?.preview ? 'Access unavailable' : 'Checking access…')
-    : blockedUpdate ? 'Fix update'
     : lifecycle.actionKind === 'retry' ? 'Retry'
-    : hasUpdate ? 'Update'
-    : storeInstalled ? 'Open'
+    : storeInstalled ? (catalogKind(item) === 'games' ? 'Play' : 'Open')
     : lifecycle.actionKind === 'install' ? 'Get'
     : lifecycle.actionLabel
   const runPrimary = () => {
     if (primaryActionDisabled) return
-    if (blockedUpdate) { onReviewUpdate(resolutionNotice); return }
     if (lifecycle.actionKind === 'retry') { onRetryInstalled?.(); return }
     if (retryAccess) { onRetryCapabilityReview?.(); return }
-    if (hasUpdate) onInstall(item, {
-      isUpdate: true,
-      existingId: storeInstalled.id,
-      capabilityDigest: capabilityReview.preview.capability_digest,
-    })
-    else if (storeInstalled) onOpenInstalled(storeInstalled.id)
+    if (storeInstalled) onOpenInstalled(storeInstalled.id)
     else if (checkedDigest) onInstall(item, { capabilityDigest: checkedDigest })
   }
   const developer = catalogPublisher(item)
@@ -255,17 +245,19 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
   ) : null
 
   return (
-    <div className="st-detail-v2">
-      <div className="st-lnav">
+    <div className="st-detail-v2" id="st-tabpanel">
+      {showBack ? <div className="st-lnav">
         <button type="button" className="st-backlink" onClick={onBack}>
           <ChevronLeft width={18} height={18} aria-hidden="true" /> Back
         </button>
-      </div>
+      </div> : null}
       <div className="st-scroll is-detail">
         <header className="st-dh">
-          <IconBox item={heroItemWithIcon} size="hero" token={token} />
+          {lifecycle.cardVariant === 'update' ? (
+            <div className="st-dh-icon-slot"><IconBox item={heroItemWithIcon} size="hero" token={token} /><InstalledSeal update /></div>
+          ) : <IconBox item={heroItemWithIcon} size="hero" token={token} />}
           <div className="st-dh-text">
-            <h1 id="st-detail-name" className="st-dh-name" tabIndex={-1}>{m.name}</h1>
+            <h1 id="st-detail-name" className="st-dh-name" tabIndex={-1}>{storeDisplayName(m.name)}</h1>
             <div className="st-dh-meta">
               {onOpenDeveloper ? (
                 <button type="button" className="st-dh-dev" data-focus-return="developer" onClick={() => onOpenDeveloper(developer)}>{developer}</button>
@@ -287,13 +279,28 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
                 <span>{recovery.detail}</span>
               </div>
             )}
-            <div className="st-dh-acts">
-              {/* One main action (Get, Update or Open); Uninstall is a quiet
+            <div className="st-dh-acts" aria-busy={actionsLoading || undefined}>
+              {/* One main action (Get or Open); updates and merges live in the
+                  Library, so the page links there instead. Uninstall is a quiet
                   link at the end rather than its peer. */}
-              <button type="button" className="st-dbtn is-primary"
-                disabled={primaryActionDisabled} onClick={runPrimary}>
-                <ProgressFill busy={busy} label={progressStageFor(busyActionKind || lifecycle.actionKind, updateStage).label}>{primaryLabel}</ProgressFill>
-              </button>
+              {actionsLoading ? <span className="st-skeleton-block st-detail-action-skeleton" role="status">
+                <span className="st-sr-only">Checking app status…</span>
+              </span> : libraryRoute ? (
+                <a className="st-detail-status-link" data-focus-return={`library-status:${item.id}`}
+                  href={`/shell/?app=${encodeURIComponent(storeAppId)}&intent=${encodeURIComponent(`highlight:${libraryRoute.itemId}`)}`}
+                  aria-label={libraryStatusAria(m.name, libraryRoute, updateStage)}
+                  onClick={event => {
+                    event.preventDefault()
+                    onOpenLibraryRoute(libraryRoute, event.currentTarget)
+                  }}>
+                  <LibraryStatus route={libraryRoute} updateStage={updateStage} />
+                </a>
+              ) : !['update', 'resolve'].includes(lifecycle.actionKind) ? (
+                <button type="button" className="st-dbtn is-primary" data-tone={lifecycle.actionKind === 'open' ? 'secondary' : 'primary'}
+                  disabled={primaryActionDisabled} onClick={runPrimary}>
+                  <ProgressFill busy={busy} label={progressStageFor(busyActionKind || lifecycle.actionKind, updateStage).label}>{primaryLabel}</ProgressFill>
+                </button>
+              ) : null}
               {onToggleSaved ? (
                 <button type="button" className="st-icon-btn" onClick={() => onToggleSaved(item)}
                   aria-pressed={!!saved} aria-label={saved ? 'Remove from saved' : 'Save for later'}>
@@ -329,6 +336,34 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
             ) : null}
           </div>
         </header>
+
+        <section className={`st-sec st-access-sec${accessChanged ? ' is-attention' : ''}${accessOpen ? ' is-open' : ''}`} aria-labelledby="st-detail-access">
+          <h2 className="st-access-head">
+            <button ref={accessToggle} type="button" id="st-detail-access" className="st-access-summary"
+              aria-expanded={accessOpen} aria-controls="st-detail-access-body" onClick={() => setAccessOpen(open => !open)}>
+              <span className="st-access-summary-text">
+                <span className="st-sh-title">What it can access</span>
+                <span className="st-sh-sub">{accessChanged ? 'This version asks for different access.' : accessSummary}</span>
+                <span className="st-access-badges">
+                  {sensitiveCount ? <StatusBadge tone="warning">{sensitiveCount} sensitive</StatusBadge> : null}
+                  {hasUpdate && sourceCheck?.accessChange === 'widens' ? <StatusBadge tone="warning">Update requests broader access</StatusBadge>
+                    : hasUpdate && sourceCheck?.accessChange === 'changed' ? <StatusBadge tone="warning">Update changes access</StatusBadge> : null}
+                </span>
+              </span>
+              <ChevronDown className="st-access-chev" width={20} height={20} aria-hidden="true" />
+            </button>
+          </h2>
+          <div id="st-detail-access-body" className="st-access" hidden={!accessOpen}>
+            <p className="st-access-note is-lead">Checked by your Möbius before anything is installed.</p>
+            <CapabilityContract review={capabilityReview} onRetry={onRetryCapabilityReview} isInstalled={!!storeInstalled} />
+            {scheduleText ? (
+              <p className="st-access-note">Runs in the background: {scheduleText}.{capabilityReview.preview.capability_contract.background.user_configurable ? ' You can change the time in the app.' : ''}</p>
+            ) : null}
+            {m.runtime?.esm_deps?.length > 0 ? (
+              <p className="st-access-note">Loads {m.runtime.esm_deps.length === 1 ? 'one library' : `${m.runtime.esm_deps.length} libraries`} from esm.sh on first open: {m.runtime.esm_deps.join(', ')}.</p>
+            ) : null}
+          </div>
+        </section>
 
         {detailFeedback?.rating_count || releasedAt ? (
         <div className="st-strip">
@@ -373,7 +408,7 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
           <section className="st-sec">
             <SectionHead id="st-detail-setup" title="Setup" />
             <div className="st-setup-card">
-              <div className="st-setup-main">{setup.label || (setup.scope === 'system' ? 'System setup required' : 'Setup required')}</div>
+              <div className="st-setup-main"><StatusBadge tone="warning">Setup needed</StatusBadge> {setup.label || (setup.scope === 'system' ? 'System setup required' : 'Setup required')}</div>
               {setup.description && <div className="st-setup-note">{setup.description}</div>}
               <div className="st-setup-bottom">
                 <div className="st-setup-meta">{setupMetaText(setup, storeInstalled)}</div>
@@ -390,7 +425,7 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
         {shots.length ? (
           <section className="st-sec" aria-labelledby="st-detail-preview">
             <SectionHead id="st-detail-preview" title="Preview" />
-            <div className="st-detail-gallery" aria-label={`${m.name} screenshots`}>
+            <div className="st-detail-gallery" data-single={shots.length === 1 || undefined} aria-label={`${m.name} screenshots`}>
               {shots.map((shot, index) => (
                 <ScreenshotThumb key={shot.key} shot={shot} render={renderScreenshot} onOpen={() => setViewer(index)} />
               ))}
@@ -438,12 +473,16 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
           </dl>
         </section>
 
-        {changes || item.community?.repository_update ? (
+        {hasUpdate || changes || item.community?.repository_update ? (
         <details key={item.id} className="st-sec st-whats-new" aria-labelledby="st-detail-new">
           <summary className="st-access-summary">
             <h2 id="st-detail-new" className="st-access-head st-access-summary-text">
-              <span className="st-sh-title">What's new</span>
-              <span className="st-sh-sub">Version {catalogVersion}{shortDate(releasedAt) ? <> · {shortDate(releasedAt)}</> : null}</span>
+              <span className="st-sh-title">{hasUpdate ? updateHeading : "What's new"}</span>
+              <span className="st-sh-sub">{hasUpdate ? (
+                <>{installedVer ? `Installed v${installedVer}` : 'Installed version unavailable'}
+                  {!targetVersion ? ' · Version not available'
+                    : targetVersion === installedVer ? ' · Rebuilt without a version bump' : ''}</>
+              ) : <>Version {catalogVersion}{shortDate(releasedAt) ? <> · {shortDate(releasedAt)}</> : null}</>}</span>
             </h2>
             <ChevronDown className="st-access-chev" width={20} height={20} aria-hidden="true" />
           </summary>
@@ -466,6 +505,7 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
                 </a>
               </>
             ) : null}
+            {hasUpdate && !changes ? <p className="st-wn-note">No release notes available. Review the update before applying it.</p> : null}
             {item.community?.repository_update ? (
               <p className="st-wn-note">A newer repository change ({item.community.repository_update.commit_sha.slice(0, 7)}) is waiting; this release stays until its owner lists it.</p>
             ) : null}
@@ -507,33 +547,6 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
             <div className="st-grid3">{related.similar.slice(0, 6).map(renderRow)}</div>
           </section>
         ) : null}
-        {/* Permissions close the page, folded by default: the summary line says
-            how much an app asks for, and a change in access opens it. */}
-        <section className={`st-sec st-access-sec${accessChanged ? ' is-attention' : ''}${accessOpen ? ' is-open' : ''}`} aria-labelledby="st-detail-access">
-          <h2 className="st-access-head">
-            <button ref={accessToggle} type="button" id="st-detail-access" className="st-access-summary"
-              aria-expanded={accessOpen} aria-controls="st-detail-access-body" onClick={() => setAccessOpen(open => !open)}>
-              <span className="st-access-summary-text">
-                <span className="st-sh-title">What it can access</span>
-                <span className="st-sh-sub">{accessChanged ? 'This version asks for different access.' : accessSummary}</span>
-              </span>
-              <ChevronDown className="st-access-chev" width={20} height={20} aria-hidden="true" />
-            </button>
-          </h2>
-          <div id="st-detail-access-body" className="st-access" hidden={!accessOpen}>
-            <p className="st-access-note is-lead">Checked by your Möbius before anything is installed.</p>
-            <CapabilityContract review={capabilityReview} onRetry={onRetryCapabilityReview} isInstalled={!!storeInstalled} />
-            {scheduleText ? (
-              <p className="st-access-note">Runs in the background: {scheduleText}.{capabilityReview.preview.capability_contract.background.user_configurable ? ' You can change the time in the app.' : ''}</p>
-            ) : null}
-            {m.runtime?.esm_deps?.length > 0 ? (
-              <p className="st-access-note">Loads {m.runtime.esm_deps.length === 1 ? 'one library' : `${m.runtime.esm_deps.length} libraries`} from esm.sh on first open: {m.runtime.esm_deps.join(', ')}.</p>
-            ) : null}
-          </div>
-        </section>
-
-        {/* Source links and the update-source facts close the page, below
-            what the app can access. */}
         <div className="st-detail-foot">
           <div className="st-info-links">
             {sourceUrl ? (
@@ -545,11 +558,15 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
           </div>
           {storeInstalled ? (
             <details className="st-technical-details">
-              <summary className="st-technical-summary"><span className="st-technical-summary-main">Update source</span><span className="st-technical-summary-meta">{releaseSummary}</span></summary>
+              <summary className="st-access-summary st-technical-summary">
+                <span className="st-access-summary-text"><span className="st-technical-summary-main">Update source</span></span>
+                <ChevronDown className="st-access-chev" width={20} height={20} aria-hidden="true" />
+              </summary>
               <div className="st-technical-body">
                 <div className="st-esm-note">
+                  <div className="st-technical-summary-meta">{releaseSummary}</div>
                   {sourceCheck?.available === null ? 'Source verification was unavailable on the last check.'
-                    : sourceCheck ? (sourceCheck.available ? 'A different upstream source was verified.' : 'Installed source matches the verified upstream source.')
+                    : sourceCheck ? (sourceCheck.available ? 'An update was found.' : 'Your installed copy matches the latest release.')
                       : 'Source verification has not completed yet.'}
                   {installedRevision && <div className="st-esm-dep-list">Installed source revision: {installedRevision}</div>}
                   {candidateDigest && <div className="st-esm-dep-list">Checked source digest: {candidateDigest}</div>}

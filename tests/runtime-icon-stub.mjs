@@ -67,3 +67,4 @@ export const SavedFilledXs = icon
 export const SavedXs = icon
 export const Share = icon
 export const User = icon
+export const TriangleExclamationErrorWarning = icon

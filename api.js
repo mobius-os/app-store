@@ -489,6 +489,8 @@ export async function fetchUpdateCheck(appId, token, candidateManifestUrl = '') 
         : null,
       pendingUpdateState: body.pending_update_state,
       upstreamVersion: body?.upstream_version || null,
+      ...(body?.local_version ? { localVersion: body.local_version } : {}),
+      ...(['widens', 'changed', 'unchanged'].includes(body?.access_change) ? { accessChange: body.access_change } : {}),
       installedSourceRevision: body?.installed_source_revision || null,
       candidateSourceDigest: body?.candidate_source_digest || null,
       // Why a fetched candidate is not offered (identity_mismatch,
@@ -1313,10 +1315,10 @@ export function fetchReleaseNotes({ manifestUrl, fromCommit, toCommit, token }) 
 // The changes behind an app's listed version, newest first: either since
 // `sinceCommit` (the installed revision) or the latest few up to the listed
 // ref.
-export function fetchRecentChanges({ manifestUrl, sinceCommit = null, token, limit = 5 }) {
+export function fetchRecentChanges({ manifestUrl, sinceCommit = null, token, limit = 5, cacheRevision = '' }) {
   const at = githubRefOf(manifestUrl)
   if (!at) return Promise.resolve(null)
-  return readGithubOnce(`recent|${at.repo}|${at.ref}|${sinceCommit || ''}|${limit}`, async () => {
+  return readGithubOnce(`recent|${at.repo}|${at.ref}|${sinceCommit || ''}|${limit}|${cacheRevision}`, async () => {
     const body = await readGithubJson(sinceCommit
       ? compareUrl(at.repo, sinceCommit, at.ref)
       : `https://api.github.com/repos/${at.repo}/commits?sha=${encodeURIComponent(at.ref)}&per_page=30`, token)
@@ -1325,7 +1327,10 @@ export function fetchRecentChanges({ manifestUrl, sinceCommit = null, token, lim
       ? (Array.isArray(body.commits) ? [...body.commits].reverse() : [])
       : (Array.isArray(body) ? body : [])
     const items = commitChanges(commits)
-    return { items: items.slice(0, limit), more: items.length > limit, historyUrl: `https://github.com/${at.repo}/commits/${at.ref}` }
+    // A comparison can truncate its commit list. Only a complete response
+    // provides the source tip's real date, not just the first change we show.
+    const tip = sinceCommit && commits.length && Number(body?.total_commits) === commits.length ? commits[0] : null
+    return { items: items.slice(0, limit), more: items.length > limit, sourceDate: commitDate(tip), historyUrl: `https://github.com/${at.repo}/commits/${at.ref}` }
   })
 }
 

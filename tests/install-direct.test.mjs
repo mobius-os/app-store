@@ -49,6 +49,31 @@ const item = {
   manifest: { id: 'maps', name: 'Maps', version: '1.0.0', description: 'Find places.', author: 'mobius-os', license: 'MIT' },
 }
 
+test('a pending update check reserves the detail action without flashing Open', async () => {
+  const { dom, restore } = useDom()
+  const { DetailView } = await bundleDetailView()
+  const root = createRoot(dom.window.document.getElementById('root'))
+  const document = dom.window.document
+  const show = actionsLoading => act(async () => root.render(React.createElement(DetailView, {
+    item: { ...item, manifest_url: undefined, manifest: { ...item.manifest, package_id: 'maps-package' } },
+    installed: [{ id: 8, slug: 'maps', name: 'Maps', version: '1.0.0', package_id: 'maps-package' }],
+    onBack() {}, onOpenInstalled() {}, actionsLoading,
+  })))
+  try {
+    await show(true)
+    assert.equal(document.querySelector('.st-dh-acts')?.getAttribute('aria-busy'), 'true')
+    assert.ok(document.querySelector('.st-detail-action-skeleton'))
+    assert.ok(!document.querySelector('.st-dh-acts .st-dbtn.is-primary'))
+    await show(false)
+    assert.ok(!document.querySelector('.st-detail-action-skeleton'))
+    assert.equal(document.querySelector('.st-dh-acts .st-dbtn.is-primary')?.textContent, 'Open')
+  } finally {
+    await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
 test('Get waits for access, supports retry, and binds the checked digest to a one-tap install', async () => {
   const { dom, restore } = useDom()
   const { DetailView } = await bundleDetailView()

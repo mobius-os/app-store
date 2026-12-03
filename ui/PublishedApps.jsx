@@ -65,13 +65,14 @@ export function YourAppsList({ entries, onOpen }) {
           <button type="button" className="st-mine-row" data-focus-return={`published:${app.id}`} onClick={() => onOpen(app)}>
             <AppIcon app={app} />
             <span className="st-mine-copy">
-              <strong>{app.name}</strong>
+              <strong title={app.name}>{app.name}</strong>
+              {app.description ? <span className="st-mine-description">{app.description}</span> : null}
               <span className="st-mine-facts">
                 <StatusLine state={state} hosted={app.hosted_publication} />
                 {rowFacts(state).map((fact, index) => <span key={index}> · {fact}</span>)}
               </span>
             </span>
-            <span className="st-mine-view" aria-hidden="true">View</span>
+            <span className="st-mine-view" aria-hidden="true">Details</span>
           </button>
         </li>
       ))}
