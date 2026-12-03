@@ -356,8 +356,9 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
           <div id="st-detail-access-body" className="st-access" hidden={!accessOpen}>
             <p className="st-access-note is-lead">Checked by your Möbius before anything is installed.</p>
             <CapabilityContract review={capabilityReview} onRetry={onRetryCapabilityReview} isInstalled={!!storeInstalled} />
-            {scheduleText ? (
-              <p className="st-access-note">Runs in the background: {scheduleText}.{capabilityReview.preview.capability_contract.background.user_configurable ? ' You can change the time in the app.' : ''}</p>
+            {/* The platform's "Run on a schedule" row above already says when it runs. */}
+            {scheduleText && capabilityReview.preview.capability_contract.background.user_configurable ? (
+              <p className="st-access-note">You can change the time in the app.</p>
             ) : null}
             {m.runtime?.esm_deps?.length > 0 ? (
               <p className="st-access-note">Loads {m.runtime.esm_deps.length === 1 ? 'one library' : `${m.runtime.esm_deps.length} libraries`} from esm.sh on first open: {m.runtime.esm_deps.join(', ')}.</p>
