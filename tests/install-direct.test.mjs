@@ -101,7 +101,7 @@ test('scheduled and broad access is summarized next to Get and installs in one t
   const cta = () => doc.querySelector('.st-dh-acts .st-dbtn.is-primary')
   try {
     await show([daily, { id: 'agent_role', title: 'Run AI agents', text: 'Runs agents.' }], { job: 'report.py', cron: '0 10 * * *' })
-    assert.match(doc.querySelector('.st-dh .st-detail-note').textContent, /Runs daily at 10:00 UTC and can run AI agents/)
+    assert.match(doc.querySelector('.st-dh .st-detail-note').textContent, /Runs daily at 10:00 and can run AI agents/)
     const access = doc.getElementById('st-detail-access')
     const region = doc.getElementById('st-detail-access-body')
     const jumpStates = []

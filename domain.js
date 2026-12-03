@@ -823,22 +823,29 @@ export function humanCron(expr) {
   if (parts.length !== 5) return FALLBACK
   const [min, hr, dom, mon, dow] = parts
   const num = (s) => /^\d+$/.test(s)
-  const step = (s) => (/^\*\/(\d+)$/.exec(s) || [])[1]
-  const plural = (n, unit) => (Number(n) === 1 ? `every ${unit}` : `every ${Number(n)} ${unit}s`)
+  // Cron restarts a step every hour or day, so `*/N` only has even gaps when
+  // N divides the period (`*/45` minutes fires at :00 and :45). Uneven steps
+  // get no interval wording, matching the platform's describe_schedule.
+  const evenStep = (s, period) => {
+    const n = Number((/^\*\/(\d+)$/.exec(s) || [])[1])
+    return n > 0 && period % n === 0 ? n : 0
+  }
+  const plural = (n, unit) => (n === 1 ? `every ${unit}` : `every ${n} ${unit}s`)
   const anyDay = dom === '*' && mon === '*'
-  const hh = String(hr).padStart(2, '0')
-  const mm = String(min).padStart(2, '0')
+  // No zone is named: a fixed time runs in the owner's timezone once Möbius
+  // knows it, so "UTC" would often be wrong (the platform's row omits it too).
+  const at = `${String(hr).padStart(2, '0')}:${String(min).padStart(2, '0')}`
   if (anyDay && dow === '*') {
     if (min === '*' && hr === '*') return 'Runs every minute'
-    if (step(min) && hr === '*') return `Runs ${plural(step(min), 'minute')}`
+    if (evenStep(min, 60) && hr === '*') return `Runs ${plural(evenStep(min, 60), 'minute')}`
     if (num(min) && hr === '*') return 'Runs every hour'
-    if (num(min) && step(hr)) return `Runs ${plural(step(hr), 'hour')}`
-    if (num(min) && num(hr)) return `Runs daily at ${hh}:${mm} UTC`
+    if (num(min) && evenStep(hr, 24)) return `Runs ${plural(evenStep(hr, 24), 'hour')}`
+    if (num(min) && num(hr)) return `Runs daily at ${at}`
   }
-  if (anyDay && num(dow) && num(min) && num(hr)) {
+  if (anyDay && num(dow) && Number(dow) <= 7 && num(min) && num(hr)) {
+    // Day of week is 0–7; both 0 and 7 mean Sunday.
     const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-    const d = days[parseInt(dow, 10)] || dow
-    return `Runs every ${d} at ${hh}:${mm} UTC`
+    return `Runs every ${days[Number(dow) % 7]} at ${at}`
   }
   return FALLBACK
 }
