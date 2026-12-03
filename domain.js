@@ -817,19 +817,37 @@ export function appLifecycleFor(item, {
 export function humanCron(expr) {
   if (!expr || typeof expr !== 'string') return ''
   const parts = expr.trim().split(/\s+/)
-  if (parts.length !== 5) return expr
+  // Raw cron syntax means nothing to most people, so a pattern this cannot
+  // put into words reads as a plain "on a schedule" rather than the code.
+  const FALLBACK = 'Runs on a schedule'
+  if (parts.length !== 5) return FALLBACK
   const [min, hr, dom, mon, dow] = parts
-  const hh = String(hr).padStart(2, '0')
-  const mm = String(min).padStart(2, '0')
-  if (dom === '*' && mon === '*' && dow === '*' && !min.includes('*') && !hr.includes('*')) {
-    return `Runs daily at ${hh}:${mm} UTC`
+  const num = (s) => /^\d+$/.test(s)
+  // Cron restarts a step every hour or day, so `*/N` only has even gaps when
+  // N divides the period (`*/45` minutes fires at :00 and :45). Uneven steps
+  // get no interval wording, matching the platform's describe_schedule.
+  const evenStep = (s, period) => {
+    const n = Number((/^\*\/(\d+)$/.exec(s) || [])[1])
+    return n > 0 && period % n === 0 ? n : 0
   }
-  if (dom === '*' && mon === '*' && /^\d+$/.test(dow) && !min.includes('*') && !hr.includes('*')) {
+  const plural = (n, unit) => (n === 1 ? `every ${unit}` : `every ${n} ${unit}s`)
+  const anyDay = dom === '*' && mon === '*'
+  // No zone is named: a fixed time runs in the owner's timezone once Möbius
+  // knows it, so "UTC" would often be wrong (the platform's row omits it too).
+  const at = `${String(hr).padStart(2, '0')}:${String(min).padStart(2, '0')}`
+  if (anyDay && dow === '*') {
+    if (min === '*' && hr === '*') return 'Runs every minute'
+    if (evenStep(min, 60) && hr === '*') return `Runs ${plural(evenStep(min, 60), 'minute')}`
+    if (num(min) && hr === '*') return 'Runs every hour'
+    if (num(min) && evenStep(hr, 24)) return `Runs ${plural(evenStep(hr, 24), 'hour')}`
+    if (num(min) && num(hr)) return `Runs daily at ${at}`
+  }
+  if (anyDay && num(dow) && Number(dow) <= 7 && num(min) && num(hr)) {
+    // Day of week is 0–7; both 0 and 7 mean Sunday.
     const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-    const d = days[parseInt(dow, 10)] || dow
-    return `Runs every ${d} at ${hh}:${mm} UTC`
+    return `Runs every ${days[Number(dow) % 7]} at ${at}`
   }
-  return `Cron: ${expr}`
+  return FALLBACK
 }
 
 // Decimal units, like the sizes app stores and file managers show.
