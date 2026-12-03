@@ -163,6 +163,14 @@ export const CSS = `
   line-height: 1;
   font-variant-numeric: tabular-nums;
 }
+/* On desktop the tabs are centred as a group: Library always keeps room for
+   its badge, so the tabs do not shift when the badge appears. Its underline
+   stays under the label, like every other tab's, with or without the badge. */
+@media (min-width: 900px) {
+  .st-tab.has-count-slot { padding-right: 50px; }
+  .st-tab.has-count-slot::after { right: 48px; }
+  .st-tab.has-count-slot .st-tab-count { position: absolute; top: 50%; left: calc(100% - 44px); transform: translateY(-50%); }
+}
 
 @media (max-width: 620px) {
   .st-brand-icon,
@@ -309,7 +317,7 @@ export const CSS = `
 .st-community-withdraw-error { font-size: 12px; color: var(--danger-text, var(--danger)); }
 .st-community-feedback { margin: 28px 0 8px; padding-top: 24px; border-top: 1px solid var(--border); }
 .st-community-feedback-head { display: grid; gap: 4px; }
-.st-community-feedback h3 { margin: 0 0 5px; font-size: 18px; letter-spacing: -.02em; }
+.st-community-feedback h2 { margin: 0 0 5px; font-size: 18px; letter-spacing: -.02em; }
 .st-community-feedback-head p { max-width: 64ch; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .st-rating-summary { display: flex; align-items: center; gap: 16px; margin-top: 18px; font-variant-numeric: tabular-nums; }
 .st-rating-summary strong { font-size: 44px; line-height: 1; font-weight: 700; letter-spacing: -.02em; }
@@ -2087,6 +2095,7 @@ export const CSS = `
 
 /* Loading placeholder shaped like the page that is coming. */
 .st-skeleton-page { display: flex; flex-direction: column; gap: 16px; }
+.st-catalog-sections > .st-skeleton-page { margin-top: 36px; }
 .st-skeleton-title { width: 160px; height: 18px; margin-top: 8px; }
 .st-skeleton-spotlight { width: 100%; height: clamp(300px, 30vw, 400px); border-radius: 20px; }
 .st-skeleton-shelf { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 24px; }
@@ -2346,11 +2355,13 @@ export const CSS = `
 .st-lnav .st-backlink { margin: 0; }
 @media (min-width: 720px) { .st-lnav { padding-inline: max(16px, calc((100% - var(--st-rail)) / 2 + 16px)); } }
 
-.st-dh { display: flex; gap: 22px; align-items: center; margin-top: 12px; }
+/* The icon sits level with the title rather than floating beside the middle of the block. */
+.st-dh { display: flex; gap: 22px; align-items: flex-start; margin-top: 12px; }
 .st-dh .st-hero-icon { width: 104px; height: 104px; border-radius: 24px; flex: none; box-shadow: 0 0 0 1px var(--border); }
 .st-dh-text { min-width: 0; flex: 1; }
 .st-dh .st-detail-note { margin-top: 12px; grid-column: 1 / -1; }
 .st-detail-note .st-install-access-link { justify-self: start; padding: 0; color: var(--st-accent-text); font-size: inherit; min-height: 44px; }
+.st-dh p.st-detail-note.is-recovery { margin: 8px 0 0; color: var(--muted); }
 .st-dh-name { margin: 0; font-size: 30px; line-height: 1.1; font-weight: 700; letter-spacing: -.035em; }
 .st-dh-meta { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; margin: 4px 0 2px; min-height: 30px; grid-column: 2; }
 .st-dh-meta .st-dh-dev { display: inline-flex; align-items: center; min-height: 30px; margin: 0; font-size: 13px; }
@@ -2446,7 +2457,7 @@ button.st-dh-dev:hover { text-decoration: underline; }
 .st-access-sec.is-attention .st-access-summary .st-sh-sub { color: var(--st-warning-text); }
 @media (prefers-reduced-motion: reduce) { .st-access-chev { transition: none; } }
 .st-detail-v2 .st-community-feedback { margin-top: 40px; padding-top: 0; border-top: 0; }
-.st-detail-v2 .st-community-feedback h3 { font-size: 22px; }
+.st-detail-v2 .st-community-feedback h2 { font-size: 22px; }
 .st-info { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 32px; margin: 0; padding: 4px 20px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); }
 .st-info-row { display: flex; justify-content: space-between; gap: 16px; padding: 12px 0; font-size: 15px; }
 .st-info > :nth-child(n+3) { border-top: 1px solid var(--border); }
@@ -2751,6 +2762,11 @@ button.st-dh-dev:hover { text-decoration: underline; }
 .st-libpane .st-card.is-list .st-card-state-row:empty { display: none; }
 .st-libpane .st-card-state-line { padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; background: color-mix(in srgb, currentColor 14%, transparent); }
 .st-libpane.is-needs .st-card-state-line.is-conflict, .st-libpane.is-update .st-card-state-line.is-update { display: none; }
+.st-libpane .st-card.is-list .st-card-reason { grid-column: 2; grid-row: 4; margin-top: 2px; color: var(--warning-text, var(--text)); font-size: 13px; line-height: 1.35; }
+.st-libpane .st-card.is-list .st-card-update-summary { color: var(--muted); }
+.st-card-update-version { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+/* Review all is the one strong action on Updates; each row's Update is quieter. */
+.st-libpane.is-update .st-card.is-list .st-card-action.is-update { background: color-mix(in srgb, var(--st-accent-fill) 18%, transparent); color: var(--st-accent-text, var(--accent)); }
 .st-libpane .st-card.is-list .st-card-status-row { grid-column: 3; grid-row: 1 / -1; flex-wrap: nowrap; gap: 6px; }
 .st-libpane .st-card-action { min-width: 84px; height: 34px; min-height: 34px; padding: 0 16px; border-radius: 999px; font: 600 13px var(--font); }
 .st-libpane .st-card-action:not(.is-installed):not(.is-conflict) { background: var(--st-accent-fill); color: var(--accent-fg); }
@@ -2908,6 +2924,14 @@ button.st-dh-dev:hover { text-decoration: underline; }
   .st-access .st-permission-row { padding: 12px 0; }
   .st-scroll.is-detail { padding-bottom: 40px; }
 }
+/* A long About folds to a few lines on phones, with More to read the rest. */
+.st-detail-more { display: none; }
+@media (max-width: 620px) {
+  .st-detail-desc.is-folded { display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; margin-bottom: 4px; }
+  .st-detail-more { display: inline-flex; align-items: center; min-height: 44px; margin-bottom: 16px; }
+}
+.st-card-when { color: var(--text); font-weight: 600; }
+.st-strip .st-stars svg { width: 13px; height: 13px; }
 
 /* Library rows hide the seal because the tab already says installed; Saved
    mixes installed and not-yet-installed apps, so it keeps the seal. */

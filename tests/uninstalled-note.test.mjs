@@ -26,10 +26,8 @@ test('the note stops at the deadline: shown before it, gone at and after it', ()
 test('the note is a full sentence with the dates written out, and the year only when it is not this year', () => {
   const now = new Date('2026-10-28T09:00:00Z')
   const note = recoveryNote(uninstalled, now)
-  assert.equal(note.title, 'Previously installed')
-  assert.match(note.detail, /^You uninstalled this app on .+\. Möbius keeps the data of uninstalled apps/)
+  assert.match(note.detail, /^You uninstalled it on .+\. Reinstall by .+ to bring its data back\.$/)
   assert.doesNotMatch(note.detail, /\b(Oct|Nov)\b\.?\s/, 'the month is written out, not abbreviated')
-  assert.match(note.detail, /Möbius keeps the data of uninstalled apps for 7 days, so reinstalling this app by .+ brings everything back\.$/)
   assert.doesNotMatch(note.detail, /;/)
   assert.doesNotMatch(note.detail, /2026/, 'no year within the same year')
   const newYear = new Date('2026-01-02T09:00:00Z')
@@ -75,23 +73,30 @@ const item = {
   manifest: { id: 'maps', name: 'Maps', version: '1.0.0', description: 'Find places.', author: 'mobius-os', license: 'MIT' },
 }
 
-test('the app page shows the note above Install only for an app that can still be recovered', async () => {
+test('the app page shows Reinstall with its note below only for an app that can still be recovered', async () => {
   const { dom, restore } = useDom()
   const { DetailView } = await bundleDetailView()
   const root = createRoot(dom.window.document.getElementById('root'))
-  const render = uninstalledApp => act(async () => root.render(React.createElement(DetailView, {
-    item: { ...item, manifest_url: undefined }, installed: [], uninstalledApp, onBack() {}, onInstall() {}, token: 't',
+  const reviewed = { status: 'ready', preview: {
+    capability_digest: 'c'.repeat(64), capability_contract: {}, access_rows: [], installed_access_rows: [],
+  } }
+  const render = (uninstalledApp, capabilityReview = reviewed) => act(async () => root.render(React.createElement(DetailView, {
+    item: { ...item, manifest_url: undefined }, installed: [], uninstalledApp, capabilityReview, onBack() {}, onInstall() {}, token: 't',
   })))
   // Dates relative to now, because the page reads the real clock: a fixed date would start failing at its deadline.
   const day = 24 * 60 * 60 * 1000
   const recoverable = { id: 5, name: 'Maps', deleted_at: new Date(Date.now() - day).toISOString(), expires_at: new Date(Date.now() + 6 * day).toISOString() }
   try {
+    await render(recoverable, { status: 'loading' })
+    assert.equal(dom.window.document.querySelector('.st-dh-acts .st-dbtn.is-primary').disabled, true,
+      'recovery does not bypass the access check')
     await render(recoverable)
     const note = dom.window.document.querySelector('.st-detail-note.is-recovery')
     assert.ok(note, 'the note renders')
     const cta = dom.window.document.querySelector('.st-dh-acts .st-dbtn.is-primary')
-    assert.ok(note.compareDocumentPosition(cta) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING, 'recovery information appears before the install action')
-    assert.match(note.textContent, /Previously installed.*You uninstalled this app on .+brings everything back\./)
+    assert.equal(cta.textContent.trim(), 'Reinstall')
+    assert.ok(cta.compareDocumentPosition(note) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING, 'the Reinstall action comes first and the one-line note follows it')
+    assert.match(note.textContent, /^You uninstalled it on .+\. Reinstall by .+ to bring its data back\.$/)
     await render(null)
     assert.equal(dom.window.document.querySelector('.st-detail-note.is-recovery'), null)
 

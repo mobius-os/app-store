@@ -1,8 +1,9 @@
-import { appLifecycleFor, busyLabelForAction, catalogCardDescription, catalogCategory, catalogPublisher, communityFeedbackOf, installsLabel, storeCategory } from '../domain.js'
+import { appLifecycleFor, busyLabelForAction, catalogCardDescription, needsYouReason, updatedAgo, catalogCategory, catalogPublisher, communityFeedbackOf, installsLabel, storeCategory } from '../domain.js'
 import { ProgressFill } from './ProgressFill.jsx'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowRotateCw, ArrowUpRight, Chat, Check, DotsVertical, Download, StarFilled } from '@openai/apps-sdk-ui/components/Icon'
 import { IconBox, installedIconUrl } from './IconBox.jsx'
+import { fetchRecentChanges } from '../api.js'
 
 // The one primary action for an app wherever it is shown: install, open,
 // update, retry or resolve. Cards, featured cards and the app page share it,
@@ -151,7 +152,7 @@ function cardVariantClass(variant) {
 // interactive lift (hover/focus) lives in CSS pseudo-classes via
 // .st-card:has(.st-card-open:hover/:focus-visible), not JS state, so the
 // grid no longer rerenders a tile on every pointer move.
-export function CatalogCard({ item, installed, updateChecks = {}, onPick, onRetry, onUpdate, onOpenInstalled, onRateApp, onUninstall, pickOpensApp = false, onRetryInstalled, busy, busyActionKind, blocked, error, onRetryError = null, onReviewUpdate, onAskAgentError, askingAgentAboutError = false, token, installedUnavailable = false, setupCompletions = {}, systemSetupReady = false, layout = 'grid', updateStage = null, showRatingCount = false }) {
+export function CatalogCard({ item, installed, updateChecks = {}, onPick, onRetry, onUpdate, onOpenInstalled, onRateApp, onUninstall, pickOpensApp = false, onRetryInstalled, busy, busyActionKind, blocked, error, onRetryError = null, onReviewUpdate, onAskAgentError, askingAgentAboutError = false, token, installedUnavailable = false, setupCompletions = {}, systemSetupReady = false, layout = 'grid', updateStage = null, showRatingCount = false, listNote = '' }) {
   const m = item.manifest
 
   if (!m) {
@@ -239,6 +240,9 @@ export function CatalogCard({ item, installed, updateChecks = {}, onPick, onRetr
     ? { ...item, installed_icon_url: installedIconUrl(storeInstalled) }
     : item
   const description = catalogCardDescription(item)
+  // Library's Needs you rows say why they are there; Recently updated rows say when.
+  const needsReason = listNote === 'needs' ? needsYouReason(lifecycle) : ''
+  const updatedLabel = listNote === 'updated' ? updatedAgo(communityFeedbackOf(item)?.released_at) : ''
   // The card is a non-interactive container. Two cleanly-separated AT
   // targets sit inside it: the app name is a real <button> whose ::after
   // overlay stretches across the whole card to open details (so the icon /
@@ -260,7 +264,9 @@ export function CatalogCard({ item, installed, updateChecks = {}, onPick, onRetr
       >
         {m.name}
       </button>
-      {(showLifecycleStatus || lifecycle.setupNeedsAttention || m.embeds_agent || item.community?.repository_update) && (
+      {needsReason ? (
+        <div className="st-card-reason">{needsReason}</div>
+      ) : (showLifecycleStatus || lifecycle.setupNeedsAttention || m.embeds_agent || item.community?.repository_update) && (
       <div className="st-card-state-row">
         {showLifecycleStatus ? (
           <div className={`st-card-state-line is-${lifecycle.key}`}>
@@ -281,7 +287,11 @@ export function CatalogCard({ item, installed, updateChecks = {}, onPick, onRetr
         ) : null}
       </div>
       )}
-      {description ? (
+      {listNote === 'update' && lifecycle.key === 'update' ? (
+        <UpdateSummary item={item} lifecycle={lifecycle} check={updateChecks[storeInstalled?.id]} token={token} />
+      ) : updatedLabel ? (
+        <div className="st-card-desc"><span className="st-card-when">{updatedLabel}</span> · {description}</div>
+      ) : description ? (
         <div className="st-card-desc">{description}</div>
       ) : null}
       {(layout === 'compact' || layout === 'list' || layout === 'row') ? (
@@ -380,6 +390,35 @@ function CardByline({ item, state = '', showRatingCount }) {
       {state === 'update' ? <span className="st-card-installed is-update">Update available</span>
         : state === 'installed' ? <span className="st-card-installed">Installed</span>
           : <span className="st-card-publisher">{catalogPublisher(item)}</span>}
+    </div>
+  )
+}
+
+// What an update brings, in place of the app's description on Library's
+// Updates tab: the version change, then the newest change from its history.
+// It asks for the same change list as the app page's What's new, so both share
+// one cached GitHub read.
+function UpdateSummary({ item, lifecycle, check, token }) {
+  const from = lifecycle.installedVersion
+  const to = check?.upstreamVersion || ''
+  const since = check?.installedSourceRevision || lifecycle.installedApp?.upstream_commit || null
+  const [change, setChange] = useState('')
+  useEffect(() => {
+    let live = true
+    setChange('')
+    if (!item.manifest_url || !since) return undefined
+    fetchRecentChanges({ manifestUrl: item.manifest_url, sinceCommit: since, token })
+      .then((result) => { if (live) setChange(result?.items?.[0]?.text || '') })
+    return () => { live = false }
+  }, [item.manifest_url, since, token])
+  // A version is only news when it changes; some releases keep the same label.
+  const versions = from && to && from !== to ? `v${from} → v${to}` : ''
+  if (!versions && !change) return <div className="st-card-desc">{catalogCardDescription(item)}</div>
+  return (
+    <div className="st-card-desc st-card-update-summary">
+      {versions ? <span className="st-card-update-version">{versions}</span> : null}
+      {versions && change ? <span aria-hidden="true"> · </span> : null}
+      {change ? <span>{change}</span> : null}
     </div>
   )
 }

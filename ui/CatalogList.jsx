@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { ChevronLeft } from '@openai/apps-sdk-ui/components/Icon'
 import { EDITORIAL_COLLECTIONS, STORE_CATEGORIES } from '../constants.js'
 import { CatalogCard } from './CatalogCard.jsx'
+import { CatalogSkeleton } from './CatalogSkeleton.jsx'
 import {
   catalogCategory, catalogKind, newArrivals, libraryCollections, bundledSpotlights,
   rankedApps, recentUpdates, sortCategoryApps, storeCategory, highestRated,
@@ -107,6 +108,9 @@ export function CatalogList({
   onCategorySort,
   onBrowseCategory,
   onOpenTab,
+  // The shared listings have not answered yet. The shelves wait for them, so
+  // they appear once in their final arrangement instead of reshuffling.
+  browsePending = false,
 }) {
   const [showAllCategories, setShowAllCategories] = useState(false)
   const discover = view === 'discover'
@@ -141,11 +145,12 @@ export function CatalogList({
       </div>
     )
   }
-  const renderCard = (item, cardLayout = layout, showRatingCount = false) => (
+  const renderCard = (item, cardLayout = layout, { showRatingCount = false, listNote = '' } = {}) => (
     <CatalogCard
       key={item.id}
       item={item}
       showRatingCount={showRatingCount}
+      listNote={listNote}
       installed={installed}
       updateChecks={updateChecks}
       onPick={onPick}
@@ -243,7 +248,7 @@ export function CatalogList({
       <div className={`st-libpane is-${tab}`} aria-busy={searchLoading || undefined}>
         <div className="st-lib-panel">
           {selfHere ? <SelfUpdateRow self={selfUpdate} appId={appId} /> : null}
-          {listed.map((item) => renderCard(item, 'list'))}
+          {listed.map((item) => renderCard(item, 'list', { listNote: tab }))}
         </div>
       </div>
     )
@@ -376,13 +381,17 @@ export function CatalogList({
           <h1 className="st-pagehead-title">{selected.title}</h1>
           <p className="st-pagehead-sub">{selected.items.length} apps{hasMore ? ' loaded' : ''}</p>
         </div>
-        {selected.items.length ? grid3(selected.items) : <p className="st-empty-text">No apps match in this collection.</p>}
+        {selected.items.length
+          ? <div className="st-grid3">{selected.items.map((item) => renderCard(item, 'row', { listNote: activeCollection }))}</div>
+          : <p className="st-empty-text">No apps match in this collection.</p>}
         {loadMore}
       </div>
     )
   }
 
-  const tabCategories = view === 'games' ? categoryGroups('games') : categoryGroups('apps')
+  // Biggest categories first, as on Discover, so "Top categories" means it.
+  const tabCategories = (view === 'games' ? categoryGroups('games') : categoryGroups('apps'))
+    .sort((a, b) => b.items.length - a.items.length || STORE_CATEGORIES.indexOf(a.category) - STORE_CATEGORIES.indexOf(b.category))
   const selectedCategory = (view === 'apps' || view === 'games') ? storeCategory(shelfCategory) : null
   const sectionBusy = (
     <span className="st-sr-only" role="status" aria-live="polite">
@@ -396,6 +405,16 @@ export function CatalogList({
       <RowShelf key={id} id={id} title={title} items={list.slice(0, 12)}
         renderRow={(item) => <div className="st-ranked" key={item.id}><span className="st-rank" aria-hidden="true">{list.indexOf(item) + 1}</span>{row(item)}</div>}
         onSeeAll={() => onOpenCollection(id)} />
+    )
+  }
+
+  if (browsePending && !activeCollection && !selectedCategory) {
+    return (
+      <div className="st-catalog-sections is-v2" aria-busy="true">
+        <span className="st-sr-only" role="status">Loading the Store.</span>
+        {discover ? <Spotlight appId={appId} token={token} spotlights={spotlights} onPick={onPick} /> : null}
+        <CatalogSkeleton layout="shelves" count={discover ? 4 : 6} />
+      </div>
     )
   }
 
@@ -422,7 +441,7 @@ export function CatalogList({
             {topRated.length ? (
               <Panel id="top" title="Highest rated">
                 {topRated.map((item, index) => (
-                  <div className="st-ranked" key={item.id}><span className="st-rank" aria-hidden="true">{index + 1}</span>{renderCard(item, 'row', true)}</div>
+                  <div className="st-ranked" key={item.id}><span className="st-rank" aria-hidden="true">{index + 1}</span>{renderCard(item, 'row', { showRatingCount: true })}</div>
                 ))}
               </Panel>
             ) : null}
@@ -432,7 +451,7 @@ export function CatalogList({
         {rankedShelf('trending', 'Trending')}
         {rankedShelf('most-downloaded', 'Most downloaded')}
         <RowShelf id="updated" title="Recently updated" sub="Fresh versions from their creators." items={updated}
-          renderRow={row} onSeeAll={() => onOpenCollection('updated')} />
+          renderRow={(item) => renderCard(item, 'row', { listNote: 'updated' })} onSeeAll={() => onOpenCollection('updated')} />
         <RowShelf id="arrivals" title="New arrivals" sub="Just published to the Store." items={arrivals}
           renderRow={row} onSeeAll={() => onOpenCollection('arrivals')} />
         <section className="st-sec" aria-labelledby="st-sh-cats">

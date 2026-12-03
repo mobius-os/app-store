@@ -134,7 +134,7 @@ test('search uses the existing empty state for pending and unavailable results',
 
 test('browse cards reserve accepted screenshots for the app description', () => {
   assert.doesNotMatch(catalogCard, /StoreImage|st-card-preview|listingScreenshot/)
-  assert.match(detailView, /st-detail-gallery[\s\S]*<p className="st-detail-desc">\{listingDescription\}<\/p>/)
+  assert.match(detailView, /st-detail-gallery[\s\S]*className=\{`st-detail-desc[^`]*`\}>\{listingDescription\}<\/p>/)
   assert.match(detailView, /listingScreenshots\.map/)
   assert.match(detailView, /function ScreenshotViewer/)
 })
@@ -191,4 +191,19 @@ test('Store text links take the text-safe accent from one Store token in their b
     const escaped = selector.replace(/[.-]/g, '\\$&')
     assert.match(theme, new RegExp(`\\n${escaped} \\{[^}]*?color: var\\(--st-accent-text\\);`), `${selector} base rule`)
   }
+})
+
+test('a Needs you reason uses the text-safe warning colour, not a fixed amber', () => {
+  // A fixed #e8b45a is about 1.9:1 on the light theme's rows; the shell's
+  // --warning-text is contrast-adjusted for text in every theme.
+  const rule = theme.match(/\n\.st-libpane \.st-card\.is-list \.st-card-reason \{[^}]*\}/)?.[0] || ''
+  assert.match(rule, /color: var\(--warning-text, var\(--text\)\);/)
+  assert.doesNotMatch(rule, /#e8b45a|--orange/)
+})
+
+test('the Library tab underline stays under its label while room is kept for the badge', () => {
+  // The slot adds 50px of right padding; the underline ends 2px past the
+  // label, as every other tab's does (16px padding, 14px inset).
+  const desktop = theme.match(/@media \(min-width: 900px\) \{\n  \.st-tab\.has-count-slot \{ padding-right: 50px; \}[^@]*?\n\}/)?.[0] || ''
+  assert.match(desktop, /\.st-tab\.has-count-slot::after \{ right: 48px; \}/)
 })

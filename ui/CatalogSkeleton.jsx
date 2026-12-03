@@ -18,6 +18,15 @@ function SkeletonRow() {
 export function CatalogSkeleton({ count = 6, layout = 'discover' }) {
   const rows = Array.from({ length: count }, (_, index) => <SkeletonRow key={index} />)
   if (layout === 'list') return <div className="st-skeleton-list">{rows}</div>
+  // Below a Spotlight that is already showing: just the shelves to come.
+  if (layout === 'shelves') {
+    return (
+      <div className="st-skeleton-page" aria-hidden="true">
+        <div className="st-skeleton-block st-skeleton-title" />
+        <div className="st-skeleton-shelf">{rows}</div>
+      </div>
+    )
+  }
   return (
     <div className="st-skeleton-page" aria-hidden="true">
       <div className="st-skeleton-block st-skeleton-title" />
