@@ -261,9 +261,31 @@ export function CatalogList({
         <div className={`st-libpane is-${tab}`} aria-busy={searchLoading || undefined}>
           {groupsByAccess.map(([title, rows], index) => (
             <section key={title} className="st-lib-accessgroup" aria-label={title}>
-              {groupsByAccess.length > 1 || rows.length !== listed.length ? <h3 className="st-lib-grouptitle">{title} <span>{rows.length + (selfHere && index === groupsByAccess.length - 1 ? 1 : 0)}</span></h3> : null}
+              <h3 className="st-lib-grouptitle">{title} <span>{rows.length + (selfHere && index === groupsByAccess.length - 1 ? 1 : 0)}</span></h3>
               <div className="st-lib-panel">
                 {selfHere && index === groupsByAccess.length - 1 ? <SelfUpdateRow self={selfUpdate} appId={appId} /> : null}
+                {rows.map((item) => renderCard(item, 'list', false, tab))}
+              </div>
+            </section>
+          ))}
+        </div>
+      )
+    }
+    if (tab === 'needs') {
+      // Needs you splits the same way: updates that need a fix first, then
+      // apps whose setup is unfinished. The App Store's own conflict is a fix.
+      const fixes = (item) => ['conflict', 'rejected', 'unverified', 'unavailable'].includes(lifecycleById.get(item.id)?.key)
+      const groupsByKind = [
+        ['Fix an update', listed.filter(fixes), !!selfHere],
+        ['Finish setup', listed.filter((item) => !fixes(item)), false],
+      ].filter(([, rows, self]) => rows.length || self)
+      return (
+        <div className={`st-libpane is-${tab}`} aria-busy={searchLoading || undefined}>
+          {groupsByKind.map(([title, rows, self]) => (
+            <section key={title} className="st-lib-accessgroup" aria-label={title}>
+              <h3 className="st-lib-grouptitle">{title} <span>{rows.length + (self ? 1 : 0)}</span></h3>
+              <div className="st-lib-panel">
+                {self ? <SelfUpdateRow self={selfUpdate} appId={appId} /> : null}
                 {rows.map((item) => renderCard(item, 'list', false, tab))}
               </div>
             </section>

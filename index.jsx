@@ -214,6 +214,7 @@ export {
   updateBatchDisposition,
   updateCandidateUrlsByInstalledId,
   validateManifestUrl,
+  needsYouReason,
 } from './domain.js'
 export { STORE_VERSION } from './constants.js'
 export {
@@ -2728,7 +2729,7 @@ export default function App({ appId, token }) {
       entries.unshift({
         id: 'store', name: 'App Store', action: 'Fix', route: libraryRouteFor('store'),
         icon: <img className="st-icon-img" src={`/api/apps/${appId}/icon?size=64`} alt="" />,
-        reason: 'Its update overlaps your own changes.',
+        reason: 'Its update overlaps your changes.',
       })
     }
     return entries.filter(entry => entry.route)
@@ -3443,8 +3444,7 @@ export default function App({ appId, token }) {
                     </div>
                   ) : null}
                   {showLibraryTabs && libraryTab === 'needs' ? (
-                    <div className="st-libbar">
-                      <p>Things only you can finish. Nothing changes until you do.</p>
+                    <div className="st-libbar st-libbar-quiet">
                       <ResolveAllButton count={conflictItems.length} onResolveAll={() => handleResolveAllConflicts()}
                         disabled={busy || resolvingAll || checkingAllUpdates || !!installedLoadError}
                         state={resolvingAll ? 'resolving' : 'idle'} />
@@ -3454,7 +3454,7 @@ export default function App({ appId, token }) {
                     <div className="st-libbar">
                       <p>{selfListedInUpdates
                         ? 'Review releases and access changes before updating. In a group, the App Store update is reviewed separately and goes last.'
-                        : `${libraryCounts.update === 1 ? '1 update' : `${libraryCounts.update} updates`} ready. Each one is reviewed before it installs.`}</p>
+                        : `${libraryCounts.update === 1 ? '1 update' : `${libraryCounts.update} updates`}`}</p>
                       {updateAllCount > 0 ? <UpdateAllButton count={updateAllCount}
                         state={checkingAllUpdates ? 'checking' : (transactionProgress || backgroundProgress) ? 'updating' : 'idle'}
                         progress={transactionProgress

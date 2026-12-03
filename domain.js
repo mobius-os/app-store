@@ -1904,7 +1904,7 @@ export function creatorStorefront(items, name) {
 // says what it needs rather than leaning on one shared explanation.
 export function needsYouReason(lifecycle) {
   if (!lifecycle) return ''
-  if (lifecycle.key === 'conflict') return 'You changed this app, so its update needs a quick merge.'
+  if (lifecycle.key === 'conflict') return 'Its update overlaps your changes.'
   if (lifecycle.key === 'rejected') return lifecycle.statusDetail || 'Möbius would not apply this app’s update.'
   if (lifecycle.key === 'unavailable') return 'Refresh your installed apps before making changes.'
   if (lifecycle.key === 'unverified') return 'Möbius couldn’t check this app for updates.'

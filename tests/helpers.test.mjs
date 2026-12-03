@@ -3251,3 +3251,12 @@ test('the stylesheet closes every block it opens, so no rule swallows the ones a
   }
   assert.equal(depth, 0)
 })
+test('each Needs you row says why it is there', async () => {
+  const { needsYouReason } = await bundle()
+  assert.match(needsYouReason({ key: 'conflict' }), /Its update overlaps your changes/)
+  assert.match(needsYouReason({ key: 'installed', setupNeedsAttention: true, hasUpdate: true }), /Finish its setup\. An update is also ready\./)
+  assert.match(needsYouReason({ key: 'installed', setupNeedsAttention: true }), /Finish its setup before using it\./)
+  assert.equal(needsYouReason({ key: 'rejected', statusDetail: 'Moved.' }), 'Moved.')
+  assert.equal(needsYouReason({ key: 'installed' }), '')
+})
+

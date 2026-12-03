@@ -19,8 +19,8 @@ export function LibraryUpdateInfo({ from, to, sourceDate, note, accessChange, sh
     <div className="st-card-update-summary">
       <div className="st-card-update-line" title={[summary, date, note].filter(Boolean).join(' · ')}>
         <span className="st-card-update-version">{summary}</span>
-        {date ? <> · <time dateTime={sourceDate}>{date}</time></> : null}
-        {note ? <> · {note}</> : null}
+        {date ? <><span className="st-sep"> · </span><time className="st-card-update-when" dateTime={sourceDate}>{date}</time></> : null}
+        {note ? <><span className="st-sep"> · </span><span className="st-card-update-note">{note}</span></> : null}
       </div>
       {access ? (
         <StatusBadge tone={widens ? 'warning' : 'neutral'}>

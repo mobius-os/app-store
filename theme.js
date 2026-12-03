@@ -3173,4 +3173,31 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
 
 .st-root .st-mine-view { padding: 0 2px; border: 0; background: none; color: var(--st-accent-text); font: 600 13.5px var(--font); display: inline-flex; align-items: center; }
 .st-root .st-mine-view::after { content: ""; width: 6px; height: 6px; margin-left: 6px; border-top: 2px solid currentColor; border-right: 2px solid currentColor; transform: rotate(45deg); }
+
+/* Needs you and Updates: plain split lists. Each row is its name and one
+   short line; notes, dates, badges and the More menu stay out of the list
+   (they remain on the app's page and in the update review). */
+.st-libpane:is(.is-needs, .is-update) .st-lib-panel { border: 0; border-radius: 0; background: none; }
+.st-libpane:is(.is-needs, .is-update) .st-lib-panel .st-card { border-radius: 0 !important; border-bottom: 1px solid var(--border); padding-inline: 0; min-height: 64px; }
+.st-libpane:is(.is-needs, .is-update) .st-lib-panel .st-card:hover { background: none; }
+.st-libpane:is(.is-needs, .is-update) .st-icon-wrap { width: 40px; height: 40px; border-radius: 10px; }
+.st-libpane:is(.is-needs, .is-update) :is(.st-rowmenu, .st-status-badge, .st-card-update-when, .st-sep) { display: none; }
+.st-libpane.is-update .st-card-update-note { display: none; }
+.st-libpane.is-needs .st-card-update-version { display: none; }
+.st-libpane:is(.is-needs, .is-update) .st-card-update-line { color: var(--muted); }
+.st-libpane:is(.is-needs, .is-update) .st-card-update-version { color: var(--muted); font-weight: 500; }
+.st-lib-grouptitle { font: 650 13px var(--font); letter-spacing: .02em; color: var(--muted); margin: 0 0 2px; }
+.st-lib-accessgroup + .st-lib-accessgroup { margin-top: 26px; }
+.st-libbar-quiet:not(:has(button)) { display: none; }
+.st-scroll.is-library .st-update-batch-list .st-see { color: var(--muted); }
+
+.st-libpane:is(.is-needs, .is-update) .st-lib-panel .st-card + .st-card { background: none; }
+.st-root .st-libpane:is(.is-needs, .is-update) .st-card.is-list { grid-template-columns: 40px minmax(0, 1fr) auto; column-gap: 14px; padding-block: 10px; }
+.st-root .st-libpane:is(.is-needs, .is-update) .st-card.is-list .st-card-status-row {
+  grid-column: 3; grid-row: 1 / 4; align-self: center; justify-self: end; margin: 0; padding: 0;
+}
+.st-root .st-libpane:is(.is-needs, .is-update) .st-card.is-list :is(.st-card-desc, .st-card-update-summary) { grid-column: 2; }
+@media (max-width: 720px) {
+  .st-root .st-libbar:has(.st-update-all-trigger, [aria-label^="Review all updates"]) { flex-direction: row; align-items: center; }
+}
 `
