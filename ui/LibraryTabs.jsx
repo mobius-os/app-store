@@ -1,11 +1,14 @@
 import { useEffect, useRef } from 'react'
 
-// Library is five tabs under the page title: what needs you, everything
-// installed, waiting updates, saved apps and the apps you publish. The strip
+// Library is a Home view plus five lists under the page title: what needs
+// you, everything installed, waiting updates, saved apps and the apps you
+// publish. The strip
 // is an underlined tab row that stays pinned under the Store header while the
 // list scrolls.
 
 export const LIBRARY_TABS = [
+  // Home arranges your apps: what needs you, recent apps and collections.
+  { id: 'home', label: 'Home' },
   // Counts describe the visible rows in each app list, including empty lists.
   { id: 'needs', label: 'Needs you', counted: true },
   { id: 'installed', label: 'Installed', counted: true },
@@ -31,15 +34,12 @@ export function LibraryPanel({ active, children }) {
 }
 
 // `category` is the Library place the Store remembers. 'all' (the default
-// when Library opens) lands on the first tab with something to act on: Needs
-// you, then Updates, otherwise Installed. Older saved places ('setup') map
-// onto the tab that now holds them.
-export function libraryTabFor(category, counts = {}) {
+// when Library opens) lands on Home, which leads with anything that needs
+// you. Older saved places ('setup') map onto the tab that now holds them.
+export function libraryTabFor(category) {
   if (TAB_IDS.has(category)) return category
   if (category === 'setup') return 'needs'
-  if (counts.needs > 0) return 'needs'
-  if (counts.update > 0) return 'update'
-  return 'installed'
+  return 'home'
 }
 
 export function LibraryTabs({ active, counts, onChange }) {

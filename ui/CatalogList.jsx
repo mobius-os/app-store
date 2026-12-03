@@ -246,6 +246,31 @@ export function CatalogList({
         </div>
       )
     }
+    if (tab === 'update') {
+      // Updates split by what they would change: more access first, then the
+      // ones that keep today's access. Each row keeps its own review.
+      const widens = (item) => {
+        const installedId = lifecycleById.get(item.id)?.installedApp?.id
+        return installedId != null && updateChecks?.[installedId]?.accessChange === 'widens'
+      }
+      const groupsByAccess = [
+        ['Asks for more access', listed.filter(widens)],
+        ['Same access as now', listed.filter((item) => !widens(item))],
+      ].filter(([, rows], index) => rows.length || (index === 1 && selfHere))
+      return (
+        <div className={`st-libpane is-${tab}`} aria-busy={searchLoading || undefined}>
+          {groupsByAccess.map(([title, rows], index) => (
+            <section key={title} className="st-lib-accessgroup" aria-label={title}>
+              {groupsByAccess.length > 1 || rows.length !== listed.length ? <h3 className="st-lib-grouptitle">{title} <span>{rows.length + (selfHere && index === groupsByAccess.length - 1 ? 1 : 0)}</span></h3> : null}
+              <div className="st-lib-panel">
+                {selfHere && index === groupsByAccess.length - 1 ? <SelfUpdateRow self={selfUpdate} appId={appId} /> : null}
+                {rows.map((item) => renderCard(item, 'list', false, tab))}
+              </div>
+            </section>
+          ))}
+        </div>
+      )
+    }
     return (
       <div className={`st-libpane is-${tab}`} aria-busy={searchLoading || undefined}>
         <div className="st-lib-panel">

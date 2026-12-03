@@ -68,3 +68,6 @@ export const SavedXs = icon
 export const Share = icon
 export const User = icon
 export const TriangleExclamationErrorWarning = icon
+export const ChevronUp = icon
+export const Folder = icon
+export const FolderPlus = icon

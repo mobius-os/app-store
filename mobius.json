@@ -61,6 +61,7 @@
     "ui/LibraryTabs.jsx",
     "ui/LibraryUpdateInfo.jsx",
     "ui/LibraryStatus.jsx",
+    "ui/LibraryHome.jsx",
     "ui/InstalledSeal.jsx",
     "ui/CategoryBrowse.jsx",
     "ui/Spotlight.jsx",

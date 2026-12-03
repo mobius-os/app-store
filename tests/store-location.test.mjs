@@ -447,6 +447,8 @@ test('owner tab selection cancels a destination waiting for the registry', async
   const nav = fakeNav({ tab: 'library', category: 'setup', detail: 'gone' })
   const view = await mountStore(nav, path => path.includes('catalog.json') ? registry.promise : undefined)
   try {
+    // Publish lives under Library's Your apps.
+    await act(async () => view.dom.window.document.querySelector('[data-library-tab="yours"]').click())
     await act(async () => view.dom.window.document.querySelector('.st-upload-btn').click())
     await act(async () => registry.resolve(json({ schema: 1, apps: [] })))
     await until(() => nav.reports.length > 0)

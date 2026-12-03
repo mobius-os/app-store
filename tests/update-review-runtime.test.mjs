@@ -96,7 +96,8 @@ test('each Library tab controls the same rendered panel and supplies its current
     root = await mountApp(dom, () => null)
     const strip = doc.querySelector('[role="tablist"][aria-label="Library"]')
     const tabs = [...strip.querySelectorAll('[role="tab"]')]
-    assert.equal(tabs.length, 5)
+    assert.equal(tabs.length, 6)
+    assert.equal(tabs[0].dataset.libraryTab, 'home', 'Library opens on Home')
     const panel = doc.getElementById(tabs[0].getAttribute('aria-controls'))
     assert.ok(panel, 'the controlled panel is rendered')
     assert.equal(panel.getAttribute('role'), 'tabpanel')
@@ -112,7 +113,7 @@ test('each Library tab controls the same rendered panel and supplies its current
 
     tabs.at(-1).focus()
     await act(async () => tabs.at(-1).dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })))
-    assert.equal(doc.activeElement, tabs[0], 'arrow navigation wraps from Your apps to Needs you')
+    assert.equal(doc.activeElement, tabs[0], 'arrow navigation wraps from Your apps to Home')
     assert.equal(panel.getAttribute('aria-labelledby'), tabs[0].id)
   } finally {
     if (root) await act(async () => root.unmount())
@@ -132,10 +133,11 @@ test('searching from Library opens Store results without remounting the Store bo
     })
     await act(async () => doc.querySelector('[data-library-tab="installed"]').click())
     const voiceCard = () => [...doc.querySelectorAll('.st-card')].find(node => node.querySelector('.st-card-open')?.textContent === 'Voice')
-    const card = voiceCard()
-    assert.ok(card, 'Installed lists Voice')
+    // Installed is a poster grid; each poster opens the app's Library page.
+    const poster = [...doc.querySelectorAll('[data-lib-capsule]')].find(node => node.querySelector('.st-lib-capsule-name')?.textContent === 'Voice')
+    assert.ok(poster, 'Installed lists Voice')
     const panel = doc.getElementById('st-library-panel')
-    assert.ok(panel.contains(card))
+    assert.ok(panel.contains(poster))
 
     const input = doc.getElementById('st-catalog-search')
     const setValue = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set
@@ -311,8 +313,8 @@ test('Contribute may need setup and an update but counts once in Library navigat
     await act(async () => tab('needs').click())
     assert.match(panel.textContent, /Contribute[\s\S]*Finish.*setup/i)
     await act(async () => tab('installed').click())
-    assert.equal(panel.querySelectorAll('.st-card').length, 1)
-    assert.match(panel.textContent, /Built-in Möbius tools aren’t listed/)
+    assert.equal(panel.querySelectorAll('[data-lib-capsule]').length, 1, 'Installed shows each app once, as a poster')
+    assert.match(panel.textContent, /1 app from the Store/)
     assert.doesNotMatch(panel.textContent, /Built-in tool/)
   } finally {
     if (root) await act(async () => root.unmount())
@@ -956,7 +958,7 @@ test('a Möbius without server batches still updates through the per-app reviewe
     await act(async () => doc.querySelector('.st-update-review-actions .st-btn-ghost').click())
     assert.equal(doc.querySelector('.st-update-review'), null)
     await act(async () => doc.querySelector('[data-library-tab="installed"]').click())
-    assert.ok(doc.querySelector('button[aria-label="Voice — open app"]'), 'the updated row launches the app again')
+    assert.ok(doc.querySelector('[data-lib-capsule="voice"][data-status="ready"]'), 'the updated app is ready again, with nothing waiting')
   } finally {
     if (root) await act(async () => root.unmount())
     restore()

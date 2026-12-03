@@ -59,7 +59,7 @@ function publishableApps(installed) {
 }
 
 // Apps this owner has already published (or is publishing) from this Möbius.
-function publishedEntries(installed, publicationStates, publicationListings) {
+export function publishedEntries(installed, publicationStates, publicationListings) {
   return (installed || [])
     .filter((app) => app?.id && (publicationStates[app.id] || app.hosted_publication))
     .map((app) => {
