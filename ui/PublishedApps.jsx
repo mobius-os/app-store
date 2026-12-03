@@ -1,7 +1,7 @@
 /* PublishedApps is the creator's view of apps they have already published:
    one simple list, then one page per app with its numbers and reviews. */
 import { ChevronLeft } from '@openai/apps-sdk-ui/components/Icon'
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { formatCount, publishedStatusLine } from '../domain.js'
 import { StarIcon } from './CommunityFeedback.jsx'
 
@@ -46,18 +46,67 @@ function RatingCount({ count }) {
 
 // The same row as every other Library tab: icon, name, one line of facts
 // (status, installs, rating) and one quiet action.
+// No rating is not news: the line stays quiet until there is one.
 function rowFacts(state) {
   if (state?.status !== 'live') return []
   const rating = ratingText(state)
   return [
     `${formatCount(state.stats?.installs)} ${state.stats?.installs === 1 ? 'install' : 'installs'}`,
-    rating === '–' ? 'No ratings yet'
+    rating === '–' ? null
       : rating === '…' || rating === 'Unavailable' ? `Rating ${rating.toLowerCase()}`
         : <span className="st-mine-rating" aria-label={`Rated ${rating} of 5`}><StarIcon filled />{rating}</span>,
-  ]
+  ].filter(Boolean)
+}
+
+// Real milestones since the creator last looked at this list: new installs,
+// or the first rating. The numbers seen are remembered per app in Store
+// storage; the first visit only records them, so nothing is ever invented.
+const SEEN_KEY = 'published-seen.json'
+const countsOf = state => ({
+  installs: Number.isInteger(state?.stats?.installs) ? state.stats.installs : null,
+  ratings: Number.isInteger(state?.stats?.rating_count) ? state.stats.rating_count : null,
+})
+
+export function publishedMilestone(previous, state) {
+  if (!previous || state?.status !== 'live') return ''
+  const now = countsOf(state)
+  if (previous.ratings === 0 && now.ratings > 0 && state.stats?.rating_average != null) {
+    return `First ${now.ratings === 1 ? 'rating' : 'ratings'} · ★ ${state.stats.rating_average}`
+  }
+  if (previous.installs != null && now.installs != null && now.installs > previous.installs) {
+    return `+${formatCount(now.installs - previous.installs)} since you last looked`
+  }
+  return ''
+}
+
+function usePublishedSeen(entries) {
+  const [seen, setSeen] = useState(null)
+  const written = useRef('')
+  useEffect(() => {
+    let live = true
+    const store = typeof window !== 'undefined' ? window.mobius?.storage : null
+    if (!store?.get) { setSeen({}); return undefined }
+    store.get(SEEN_KEY).then(
+      value => { if (live) setSeen(value && typeof value === 'object' ? value : {}) },
+      () => { if (live) setSeen({}) },
+    )
+    return () => { live = false }
+  }, [])
+  const current = Object.fromEntries(entries
+    .filter(({ state }) => state?.status === 'live' && countsOf(state).installs != null)
+    .map(({ app, state }) => [app.id, countsOf(state)]))
+  const signature = JSON.stringify(current)
+  useEffect(() => {
+    if (seen === null || written.current === signature || !Object.keys(current).length) return
+    written.current = signature
+    window.mobius?.storage?.set?.(SEEN_KEY, { ...seen, ...current })?.catch?.(() => {})
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [seen, signature])
+  return seen
 }
 
 export function YourAppsList({ entries, onOpen }) {
+  const seen = usePublishedSeen(entries)
   return (
     <ul className="st-mine-list" aria-label="Your published apps">
       {entries.map(({ app, state }) => (
@@ -71,6 +120,10 @@ export function YourAppsList({ entries, onOpen }) {
                 <StatusLine state={state} hosted={app.hosted_publication} />
                 {rowFacts(state).map((fact, index) => <span key={index}> · {fact}</span>)}
               </span>
+              {seen ? (() => {
+                const milestone = publishedMilestone(seen[app.id], state)
+                return milestone ? <span className="st-mine-milestone">{milestone}</span> : null
+              })() : null}
             </span>
             <span className="st-mine-view" aria-hidden="true">Details</span>
           </button>

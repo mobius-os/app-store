@@ -302,7 +302,9 @@ test('Contribute may need setup and an update but counts once in Library navigat
     const tab = id => doc.querySelector(`[data-library-tab="${id}"]`)
     const count = id => tab(id).querySelector('.st-libtab-count').textContent
     assert.deepEqual(['needs', 'update', 'installed'].map(count), ['1', '1', '1'])
-    assert.equal(doc.querySelector('#st-tab-library .st-tab-count').textContent, '1')
+    // One app needs the owner, so the Library tab carries one quiet dot (no number).
+    assert.equal(doc.querySelectorAll('#st-tab-library .st-tab-dot').length, 1)
+    assert.equal(doc.querySelector('#st-tab-library .st-tab-dot').getAttribute('aria-label'), '1 app needs you in Library')
     assert.match(panel.textContent, /Contribute/)
     assert.match(panel.textContent, /Rebuilt/)
     assert.doesNotMatch(panel.textContent, /same version label|Release notes unavailable/)
@@ -761,7 +763,8 @@ test('a stale update-check meets a conflict-blocked preview: card and review bot
     assert.equal(modal.querySelector('.st-update-review-actions button.st-btn-primary'), null, 'nothing can be confirmed')
     assert.ok(!cardAction(), 'the conflict no longer appears as an update action')
     await act(async () => doc.querySelector('[data-library-tab="needs"]').click())
-    assert.equal(cardAction()?.getAttribute('aria-label'), 'Fix Voice', 'the conflict now appears under Needs you')
+    assert.equal(cardAction()?.getAttribute('aria-label'), 'Review Voice', 'the conflict now appears under Needs you')
+    assert.match(doc.querySelector('#st-library-panel').textContent, /Your edits are safe\. An update is waiting\./)
     await act(async () => { modal.querySelector('.st-update-review-section button').click(); await wait(20) })
     await act(async () => { doc.querySelector('.st-agent-choice-actions button.st-btn-primary').click(); await wait(20) })
     assert.deepEqual(posts, ['/api/apps/conflict-resolver-batch'], 'resolving starts the resolver and installs nothing')

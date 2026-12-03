@@ -1029,14 +1029,17 @@ const routedInstalled = [
     source_manifest: { id: 'maps', url: 'https://raw.githubusercontent.com/mobius-os/app-maps/main/mobius.json' } },
 ]
 
-function routedResponses({ conflict = false, picked = [] } = {}) {
+function routedResponses({ conflict = false, mapsConflict = false, picked = [] } = {}) {
   return (path, options) => {
     if (path === '/api/apps/') return json(routedInstalled)
     if (path.startsWith('/api/apps/11/update-check')) return json({
       update_available: true, upstream_version: '2.0.0',
       pending_update_state: conflict ? 'needs_resolution' : 'none',
     })
-    if (path.startsWith('/api/apps/12/update-check')) return json({ update_available: true, upstream_version: '2.0.0' })
+    if (path.startsWith('/api/apps/12/update-check')) return json({
+      update_available: true, upstream_version: '2.0.0',
+      pending_update_state: mapsConflict ? 'needs_resolution' : 'none',
+    })
     if (options.method === 'POST' && /install|conflict-resolver|update-batches/.test(path)) picked.push(path)
     return undefined
   }
@@ -1045,18 +1048,31 @@ function routedResponses({ conflict = false, picked = [] } = {}) {
 const selectedLibraryTab = doc => doc.querySelector('[data-library-tab][aria-selected="true"]')?.dataset.libraryTab
 const highlighted = doc => doc.querySelector('[data-library-highlight]')?.dataset.libraryItem
 
-test('discovery update status waits for host ownership and restores search on Back', async () => {
+test('browsing shows no update line: an update-only app looks like any installed app and opens its page', async () => {
+  const nav = fakeNav({ tab: 'browse', query: 'Voice' })
+  const view = await mountStore(nav, routedResponses())
+  try {
+    const doc = view.dom.window.document
+    const open = () => doc.querySelector('.st-card-open[aria-label="Voice — open details"]')
+    await until(open, 'Voice browse row')
+    const card = open().closest('.st-card')
+    assert.equal(card.querySelector('.st-library-status'), null, 'no "New Update Ready" while browsing')
+    assert.ok(card.querySelector('.st-installed-dot'), 'the installed seal still shows')
+    assert.equal(card.querySelector('.st-card-action'), null)
+  } finally { await view.close() }
+})
+
+test('discovery attention status waits for host ownership and restores search on Back', async () => {
   const nav = fakeNav({ tab: 'browse', query: 'Voice' }, { delayed: true })
   const writes = []
-  const view = await mountStore(nav, routedResponses({ picked: writes }))
+  const view = await mountStore(nav, routedResponses({ conflict: true, picked: writes }))
   try {
     const doc = view.dom.window.document
     doc.hasFocus = () => true
-    const action = () => doc.querySelector('.st-card-open[aria-label^="Voice — New Update Ready"]')
+    const action = () => doc.querySelector('.st-card-open[aria-label^="Voice — Needs your attention"]')
     await until(action, 'Voice discovery status')
     const card = action().closest('.st-card')
-    assert.equal(card.querySelector('.st-library-status').textContent, 'New Update Ready')
-    assert.ok(card.querySelector('.st-installed-dot-inner.is-update'))
+    assert.equal(card.querySelector('.st-library-status').textContent, 'Needs your attention')
     assert.equal(card.querySelector('.st-card-action'), null)
     action().focus()
     await act(async () => action().click())
@@ -1064,7 +1080,7 @@ test('discovery update status waits for host ownership and restores search on Ba
     assert.equal(route.label, 'app-store-library-highlight')
     assert.equal(nav.reports.at(-1).query, 'Voice')
     await act(async () => route.own())
-    assert.equal(selectedLibraryTab(doc), 'update')
+    assert.equal(selectedLibraryTab(doc), 'needs')
     assert.equal(highlighted(doc), 'voice')
     assert.equal(doc.activeElement.dataset.libraryItem, 'voice')
     assert.equal(nav.reports.at(-1).highlight, 'voice')
@@ -1130,19 +1146,31 @@ test('highlight is saved only for an unfiltered Library maintenance tab', () => 
   }
 })
 
-test('Spotlight replaces Explore with clickable maintenance text and Back restores the selected slide', async () => {
+test('Spotlight keeps Explore for an update-only app', async () => {
   const nav = fakeNav({ tab: 'browse' })
   const view = await mountStore(nav, routedResponses())
   try {
     const doc = view.dom.window.document
-    await until(() => doc.querySelector('.st-spotlight-route[aria-label^="Voice"]'))
+    await until(() => doc.querySelector('.st-spotlight-open[aria-label="Explore Voice"]'), 'Voice Explore')
+    const spotlight = doc.querySelector('.st-spotlight-slide')
+    assert.equal(spotlight.querySelector('.st-library-status'), null)
+    assert.equal(spotlight.querySelector('.st-spotlight-route'), null)
+  } finally { await view.close() }
+})
+
+test('Spotlight replaces Explore with clickable attention text and Back restores the selected slide', async () => {
+  const nav = fakeNav({ tab: 'browse' })
+  const view = await mountStore(nav, routedResponses({ mapsConflict: true }))
+  try {
+    const doc = view.dom.window.document
+    await until(() => doc.querySelector('.st-spotlight-pagination button[aria-label^="Show Maps"]'), 'Spotlight pagination')
     const mapSlide = doc.querySelector('.st-spotlight-pagination button[aria-label^="Show Maps"]')
     assert.ok(mapSlide, 'Maps is the non-first bundled slide')
     await act(async () => mapSlide.click())
+    await until(() => doc.querySelector('.st-spotlight-route[aria-label^="Maps"]'), 'Maps attention route')
     const spotlight = doc.querySelector('.st-spotlight-slide')
-    assert.equal(spotlight.querySelector('.st-library-status')?.textContent, 'New Update Ready')
+    assert.equal(spotlight.querySelector('.st-library-status')?.textContent, 'Needs your attention')
     assert.equal(spotlight.querySelector('.st-spotlight-open'), null)
-    assert.ok(spotlight.querySelector('.st-installed-dot-inner.is-update'))
     await act(async () => spotlight.querySelector('.st-spotlight-route').click())
     assert.equal(highlighted(doc), 'maps')
     await act(async () => nav.entries.at(-1).callbacks.onBack())

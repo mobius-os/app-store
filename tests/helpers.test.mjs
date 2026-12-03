@@ -2717,7 +2717,9 @@ test('app details show access beside the main action and keep source information
   assert.ok(disclosure > links)
   assert.match(source, /aria-expanded=\{accessOpen\}/)
   assert.match(source, /hidden=\{!accessOpen\}/)
-  assert.match(source, /setAccessOpen\(accessChanged\)\n  \}, \[item\?\.id, accessChanged\]\)/)
+  assert.match(source, /setAccessOpen\(accessChanged \|\| accessAutoOpen\)\n  \}, \[item\?\.id, accessChanged, accessAutoOpen\]\)/)
+  // Only a short, plain, pre-install list starts open.
+  assert.match(source, /accessAutoOpen = plainAccessCount && !storeInstalled && accessRows\.length <= 3 && !sensitiveCount/)
   assert.match(source, /Update source/)
   assert.match(source, /Installed source revision/)
   assert.match(source, /Last verified/)
@@ -3267,9 +3269,9 @@ test('the stylesheet closes every block it opens, so no rule swallows the ones a
 })
 test('each Needs you row says why it is there', async () => {
   const { needsYouReason } = await bundle()
-  assert.match(needsYouReason({ key: 'conflict' }), /Its update overlaps your changes/)
-  assert.match(needsYouReason({ key: 'installed', setupNeedsAttention: true, hasUpdate: true }), /Finish its setup\. An update is also ready\./)
-  assert.match(needsYouReason({ key: 'installed', setupNeedsAttention: true }), /Finish its setup before using it\./)
+  assert.match(needsYouReason({ key: 'conflict' }), /^Your edits are safe\. An update is waiting\.$/)
+  assert.match(needsYouReason({ key: 'installed', setupNeedsAttention: true, hasUpdate: true }), /Almost ready: finish its setup\. An update is ready too\./)
+  assert.match(needsYouReason({ key: 'installed', setupNeedsAttention: true }), /Almost ready: finish its setup\./)
   assert.equal(needsYouReason({ key: 'rejected', statusDetail: 'Moved.' }), 'Moved.')
   assert.equal(needsYouReason({ key: 'installed' }), '')
 })

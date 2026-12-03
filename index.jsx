@@ -136,7 +136,7 @@ import {
 import { CatalogList } from './ui/CatalogList.jsx'
 import { CatalogCard, appPrimaryAction } from './ui/CatalogCard.jsx'
 import { IconBox, installedIconUrl } from './ui/IconBox.jsx'
-import { LibraryAppPage, LibraryCollectionPage, LibraryHome, LibraryInstalledGrid, LibraryUpdatesBar, suggestedCollections, useLibraryCollections } from './ui/LibraryHome.jsx'
+import { LibraryAppPage, LibraryCollectionPage, LibraryHome, LibraryInstalledGrid, LibraryJustUpdated, LibraryUpdatesBar, suggestedCollections, useLibraryCollections } from './ui/LibraryHome.jsx'
 import { YourAppsList } from './ui/PublishedApps.jsx'
 import { ResolveAllButton, UpdateAllButton } from './ui/LibraryActions.jsx'
 import { LibraryPanel, LibraryTabs, libraryTabFor } from './ui/LibraryTabs.jsx'
@@ -2582,6 +2582,28 @@ export default function App({ appId, token }) {
   const updateItems = listedUpdates.filter(item => lifecycleById.get(item.id)?.key === 'update' && !updatingItemIds.includes(item.id))
   const conflictItems = listedAttention.filter(item => lifecycleById.get(item.id)?.key === 'conflict')
 
+  // Updates that finish while the Store is open tick off into "Just updated".
+  // Only batches seen running this session count, never old results.
+  const watchedBatchesRef = useRef(new Set())
+  const [justUpdatedAppIds, setJustUpdatedAppIds] = useState([])
+  useEffect(() => {
+    const finished = []
+    for (const batch of updateBatches) {
+      if (batch.phase === 'applying' || batch.phase === 'unknown') watchedBatchesRef.current.add(batch.id)
+      if (!watchedBatchesRef.current.has(batch.id)) continue
+      for (const entry of batch.entries || []) {
+        if (entry.status === 'updated' && entry.app_id != null) finished.push(String(entry.app_id))
+      }
+    }
+    if (finished.length) {
+      setJustUpdatedAppIds(previous => {
+        const fresh = finished.filter(id => !previous.includes(id))
+        return fresh.length ? [...previous, ...fresh] : previous
+      })
+    }
+  }, [updateBatches])
+  useEffect(() => { if (tab !== 'library') setJustUpdatedAppIds([]) }, [tab])
+
   // Shared "Resolve all" action: start the preserving resolver for every
   // conflicting app at once. The backend spawn is idempotent per app+upstream,
   // so this never duplicates a resolver already started from a card.
@@ -2632,7 +2654,20 @@ export default function App({ appId, token }) {
   const selfListedInUpdates = selfLibraryTab === 'update'
   const selfInUpdateAll = selfListedInUpdates && ['idle', 'error'].includes(selfUpdate.phase)
   const updateAllCount = updateItems.length + (selfInUpdateAll ? 1 : 0)
+  // Library home's quick path: updates whose access is verified unchanged.
+  const keepsAccess = item => {
+    const installedId = lifecycleById.get(item.id)?.installedApp?.id
+    return installedId != null && updateChecks[installedId]?.accessChange === 'unchanged'
+  }
+  const listedSameAccess = listedUpdates.filter(keepsAccess)
+  const sameAccessUpdateItems = updateItems.filter(keepsAccess)
   const selfAfterBatchRef = useRef(false)
+  const handleUpdateSameAccess = async () => {
+    if (!sameAccessUpdateItems.length || busy || updateBatchRef.current || installedLoadError) return
+    if (tab !== 'library' || libraryTab !== 'update') { closeDetail(); selectTab('library'); setCategory('update') }
+    selfAfterBatchRef.current = false
+    await openUpdateBatch()?.check(sameAccessUpdateItems)
+  }
   const handleUpdateAll = async () => {
     if (!updateAllCount || busy || updateBatchRef.current || installedLoadError) return
     if (tab !== 'library' || libraryTab !== 'update') { closeDetail(); selectTab('library'); setCategory('update') }
@@ -2692,13 +2727,25 @@ export default function App({ appId, token }) {
   const libraryCounts = libraryTabCounts(libraryGroups, { selfTab: selfLibraryTab, savedCount: savedApps.items.length })
   const libraryCountsReady = initialChecksSettled && initialProviderSettled && selfUpdate.initialCheckSettled && !installedLoadError
   const libraryTab = query.trim() ? 'installed' : libraryTabFor(category, libraryCountsReady ? libraryCounts : undefined)
-  const libraryActionLabel = `${libraryCounts.action} distinct ${libraryCounts.action === 1 ? 'app' : 'apps'} in Needs you or Updates`
+  // The Library tab carries a quiet dot only while something needs the owner.
+  // Updates wait inside Library and never raise it; counts stay on its chips.
+  const libraryNeedsLabel = `${libraryCounts.needs} ${libraryCounts.needs === 1 ? 'app needs' : 'apps need'} you in Library`
+  const showLibraryDot = libraryCountsReady && libraryCounts.needs > 0
 
   const libraryRouteFor = useMemo(
     () => libraryRoutesFor(listedAttention, listedUpdates, lifecycleById, { appId, selfTab: selfLibraryTab }),
     [listedAttention, listedUpdates, lifecycleById, appId, selfLibraryTab],
   )
   const highlightRoute = libraryHighlight && libraryRouteFor(libraryHighlight.itemId)
+  // Browsing is for discovering. An app that only has an update waiting looks
+  // like any other installed app there; the update lives in Library and on the
+  // app's own page. Something that needs the owner, or an update already
+  // running, still shows and links to its Library row.
+  const browseRouteFor = useCallback((itemId) => {
+    const route = libraryRouteFor(itemId)
+    if (!route) return null
+    return route.category === 'needs' || ['queued', 'applying'].includes(updateStages[itemId]) ? route : null
+  }, [libraryRouteFor, updateStages])
 
   // Library home: recent apps, collections and one page per app. It reads
   // the same rows and routes as the Needs you and Updates lists.
@@ -2721,19 +2768,27 @@ export default function App({ appId, token }) {
         name: storeDisplayName(item.manifest.name),
         icon: <IconBox item={app ? { ...item, installed_icon_url: installedIconUrl(app) } : item} token={token} />,
         reason: libraryNeedsReason(lifecycle) || 'Needs your attention',
-        action: lifecycle?.key === 'conflict' ? 'Fix' : lifecycle?.setupNeedsAttention ? 'View setup' : 'Review',
+        action: lifecycle?.setupNeedsAttention && lifecycle?.key !== 'conflict' ? 'Finish' : 'Review',
         route: libraryRouteFor(item.id),
       }
     })
     if (selfLibraryTab === 'needs') {
       entries.unshift({
-        id: 'store', name: 'App Store', action: 'Fix', route: libraryRouteFor('store'),
+        id: 'store', name: 'App Store', action: 'Review', route: libraryRouteFor('store'),
         icon: <img className="st-icon-img" src={`/api/apps/${appId}/icon?size=64`} alt="" />,
-        reason: 'Its update overlaps your changes.',
+        reason: 'Your edits are safe. An update is waiting.',
       })
     }
     return entries.filter(entry => entry.route)
   }, [listedAttention, lifecycleById, libraryRouteFor, selfLibraryTab, appId, token])
+  const justUpdatedItems = useMemo(() => {
+    const byInstalled = new Map(libraryInstalledItems.map(item => [String(lifecycleById.get(item.id)?.installedApp?.id), item]))
+    return justUpdatedAppIds.map(id => byInstalled.get(id)).filter(Boolean)
+  }, [justUpdatedAppIds, libraryInstalledItems, lifecycleById])
+  const lastCheckedAt = useMemo(() => Object.values(updateChecks || {})
+    .map(check => check?.checkedAt).filter(Boolean).sort().pop() || null, [updateChecks])
+  const libraryAllSet = libraryCountsReady && !libraryCounts.needs && !libraryCounts.update && libraryInstalledItems.length
+    ? { count: libraryInstalledItems.length, checkedAt: lastCheckedAt } : null
   const libraryWidening = listedUpdates.filter(item => {
     const installedId = lifecycleById.get(item.id)?.installedApp?.id
     return installedId != null && updateChecks[installedId]?.accessChange === 'widens'
@@ -3038,7 +3093,7 @@ export default function App({ appId, token }) {
   const renderDetailRow = (item) => (
     <CatalogCard key={item.id} item={item} installed={installed} updateChecks={updateChecks}
       onPick={(next) => { if (next.manifest) openDetail(next, undefined, { push: true }) }}
-      libraryRoute={libraryRouteFor(item.id)} onOpenLibraryRoute={openLibraryRoute}
+      libraryRoute={browseRouteFor(item.id)} onOpenLibraryRoute={openLibraryRoute}
       updateStage={updateStages[item.id] || null}
       onOpenInstalled={handleOpenInstalled} onRetryInstalled={handleRetryInstalled}
       busy={busyItemId === item.id || updatingItemIds.includes(item.id)}
@@ -3353,14 +3408,8 @@ export default function App({ appId, token }) {
                         className={`st-tab${selected ? ' is-active' : ''}`}
                         onClick={() => selectStoreTab(id)}>
                   {label}
-                  {id === 'library' && libraryCountsReady && libraryCounts.action > 0 && (
-                    <span
-                      className="st-tab-count"
-                      aria-label={libraryActionLabel}
-                      title={libraryActionLabel}
-                    >
-                      {libraryCounts.action}
-                    </span>
+                  {id === 'library' && showLibraryDot && (
+                    <span className="st-tab-dot" role="img" aria-label={libraryNeedsLabel} title={libraryNeedsLabel} />
                   )}
                 </button>
               )
@@ -3464,6 +3513,9 @@ export default function App({ appId, token }) {
                         onUpdateAll={handleUpdateAll} /> : null}
                     </div>
                   ) : null}
+                  {showLibraryTabs && libraryTab === 'update' ? (
+                    <LibraryJustUpdated items={justUpdatedItems} lifecycleById={lifecycleById} token={token} />
+                  ) : null}
                   {showLibraryTabs && libraryTab === 'installed' ? (
                     <div className="st-libbar">
                       <p>{libraryInstalledItems.length === 1 ? '1 app' : `${libraryInstalledItems.length} apps`} from the Store.</p>
@@ -3540,13 +3592,16 @@ export default function App({ appId, token }) {
                 onCreateCollection={name => libraryOwnCollections.create(name)} onOpenCollection={pickLibraryCollection}
                 onSelect={pickLibraryApp} onOpenInstalled={handleOpenInstalled} onOpenRoute={openLibraryRoute}
                 onPublish={() => openYourApps('choose')}
+                allSet={libraryAllSet}
                 yours={libraryPublished.length
                   ? <YourAppsList entries={libraryPublished} onOpen={() => openYourApps('home')} />
                   : <p className="st-lib-note">Nothing published yet. Apps you share with other Möbius owners appear here.</p>} />
             )) : null}
                   {libraryHomeOpen && !libraryPick && libraryCountsReady ? (
-          <LibraryUpdatesBar items={listedUpdates} lifecycleById={lifecycleById} token={token}
+          <LibraryUpdatesBar items={listedUpdates} sameItems={listedSameAccess} lifecycleById={lifecycleById} token={token}
             count={libraryCounts.update} widening={libraryWidening}
+            onUpdateSame={handleUpdateSameAccess}
+            updateSameDisabled={!sameAccessUpdateItems.length || busy || checkingAllUpdates || !!installedLoadError}
             onOpen={() => { setLibraryHighlight(null); setLibraryPick(null); setCategory('update'); if (gridScrollRef.current) gridScrollRef.current.scrollTop = 0 }} />
         ) : null}
                   {showLibraryTabs && libraryTab === 'installed' ? (
@@ -3562,7 +3617,7 @@ export default function App({ appId, token }) {
                     updateChecks={updateChecks}
                     onPick={item => { if (!item.manifest) return; if (query.trim()) rememberSearch(query); openDetailFromPage(item) }}
                     pickOpensApp={tab === 'library'}
-                    libraryRouteFor={libraryRouteFor}
+                    libraryRouteFor={tab === 'library' ? libraryRouteFor : browseRouteFor}
                     onOpenLibraryRoute={openLibraryRoute}
                     onRateApp={tab === 'library' ? (item => { if (item.manifest) openDetailFromPage(item, 'reviews') }) : undefined}
                     onUninstall={tab === 'library' ? handleUninstall : undefined}
@@ -3685,10 +3740,8 @@ export default function App({ appId, token }) {
               <TabIcon aria-hidden="true" />
               <span className="st-bottombar-label">
                 {label}
-                {id === 'library' && libraryCountsReady && libraryCounts.action > 0 ? (
-                  <span className="st-bottombar-count" aria-label={libraryActionLabel} title={libraryActionLabel}>
-                    {libraryCounts.action}
-                  </span>
+                {id === 'library' && showLibraryDot ? (
+                  <span className="st-bottombar-dot" role="img" aria-label={libraryNeedsLabel} title={libraryNeedsLabel} />
                 ) : null}
               </span>
             </button>

@@ -149,22 +149,15 @@ export const CSS = `
   .st-tabs { justify-self: center; }
   .st-tab { flex: 0 0 auto; padding: 0 16px; min-height: 56px; }
 }
-.st-tab-count {
+/* A quiet dot: something in Library needs the owner. No number. */
+.st-tab-dot, .st-bottombar-dot {
   flex: none;
-  min-width: 18px;
-  height: 18px;
-  display: inline-grid;
-  place-items: center;
-  padding: 0 5px;
-  border-radius: 999px;
-  color: var(--accent-fg);
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
   background: var(--st-accent-fill);
-  font-size: 12px;
-  font-weight: 700;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
 }
-
+.st-tab-dot { align-self: center; margin-left: -2px; transform: translateY(-7px); }
 @media (max-width: 620px) {
   .st-brand-icon,
   .st-brand-fallback { width: 32px; height: 32px; }
@@ -2044,10 +2037,34 @@ export const CSS = `
 .st-skeleton-spotlight { width: 100%; height: clamp(300px, 30vw, 400px); border-radius: 20px; }
 .st-skeleton-shelf { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 24px; }
 .st-skeleton-list { display: grid; grid-template-columns: 1fr; gap: 4px 32px; }
-.st-skeleton-row { display: grid; grid-template-columns: 56px minmax(0, 1fr) 64px; align-items: center; gap: 12px; padding: 12px 0; }
+.st-skeleton-row { display: grid; grid-template-columns: 56px minmax(0, 1fr); align-items: center; gap: 12px; padding: 12px 0; }
 .st-skeleton-icon { width: 56px; height: 56px; border-radius: 16px; }
 .st-skeleton-lines { display: grid; gap: 8px; }
-.st-skeleton-pill { width: 64px; height: 34px; border-radius: 999px; }
+/* Library: updates tick off as they land, and a calm finished state. */
+.st-lib-done-list { list-style: none; margin: 0; padding: 0; }
+.st-lib-done { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 0; border-top: 1px solid var(--border); animation: st-arrive-in .35s ease-out both; }
+.st-lib-done:first-child { border-top: 0; }
+.st-lib-done-icon .st-icon-wrap { width: 40px; height: 40px; border-radius: 11px; }
+.st-lib-done-name { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-lib-done-state { display: inline-flex; align-items: center; gap: 4px; color: var(--green, var(--st-accent-text)); font-size: 14px; font-weight: 600; }
+.st-lib-allset { display: flex; flex-direction: column; align-items: center; gap: 4px; margin: 4px 0 28px; padding: 22px 16px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); text-align: center; animation: st-arrive-in .35s ease-out both; }
+.st-lib-allset-mark { display: grid; place-items: center; width: 44px; height: 44px; margin-bottom: 6px; border-radius: 50%; color: var(--green, var(--st-accent-text)); background: color-mix(in srgb, var(--green, var(--accent)) 14%, transparent); }
+.st-lib-allset strong { font-size: 17px; }
+.st-lib-allset span:last-child { color: var(--muted); font-size: 13.5px; }
+@media (prefers-reduced-motion: reduce) { .st-lib-done, .st-lib-allset { animation: none; } }
+/* A real milestone on a published app: quiet green, never a badge. */
+.st-mine-milestone { align-self: flex-start; display: inline-flex; margin-top: 6px; padding: 2px 9px; border-radius: 999px; font-size: 12.5px; font-weight: 600; color: var(--green, var(--st-accent-text)); background: color-mix(in srgb, var(--green, var(--accent)) 13%, transparent); }
+/* An app arriving while its page is open: the seal pops on, one quiet line confirms. */
+.st-dh-icon-slot.is-arriving .st-installed-dot { animation: st-seal-pop .42s cubic-bezier(.2, .9, .3, 1.3) both; }
+@keyframes st-seal-pop { 0% { transform: scale(0); opacity: 0; } 60% { transform: scale(1.18); opacity: 1; } 100% { transform: scale(1); } }
+.st-dh-arrived { display: flex; align-items: center; gap: 6px; margin: 10px 0 0; color: var(--muted); font-size: 13.5px; animation: st-arrive-in .35s ease-out both; }
+.st-dh-arrived svg { color: var(--green, var(--st-accent-text)); }
+@keyframes st-arrive-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .st-dh-icon-slot.is-arriving .st-installed-dot, .st-dh-arrived { animation: none; } }
+/* Real content settles in instead of popping over the placeholder. */
+.st-catalog-sections.is-v2:not([aria-busy="true"]) > :not(.st-spotlights) { animation: st-settle-in .22s ease-out both; }
+@keyframes st-settle-in { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .st-catalog-sections.is-v2 > * { animation: none !important; } }
 @media (max-width: 1100px) { .st-skeleton-shelf { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 620px) { .st-skeleton-shelf { grid-template-columns: 1fr; } .st-skeleton-spotlight { height: 320px; } }
 
@@ -2130,11 +2147,7 @@ export const CSS = `
   .st-bottombar-tab:active svg { transform: scale(.85); }
   .st-bottombar-tab.is-active { color: var(--st-accent-text); }
   .st-bottombar-label { display: inline-flex; align-items: center; justify-content: center; gap: 4px; white-space: nowrap; }
-  .st-bottombar-count {
-    flex: none; min-width: 15px; height: 15px; padding: 0 4px;
-    display: inline-grid; place-items: center; border-radius: 999px; background: var(--st-accent-fill); color: var(--accent-fg);
-    font-size: 10px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums;
-  }
+  .st-bottombar-dot { position: absolute; top: 3px; left: calc(50% + 9px); border: 2px solid var(--bg); width: 10px; height: 10px; }
 }
 
 /* Rows, panels, featured cards, shelves, categories. */
@@ -2373,6 +2386,8 @@ button.st-dh-dev:hover { text-decoration: underline; }
 .st-sec.is-attention .st-access { padding: 6px 20px 14px; border: 1px solid var(--st-warning); border-radius: 16px; }
 .st-access-note { margin: 10px 0 0; color: var(--muted); font-size: 14px; }
 .st-access-note.is-lead { margin: 0 0 4px; }
+.st-access-note.is-reassure { display: flex; gap: 8px; align-items: flex-start; margin-top: 14px; font-size: 13.5px; line-height: 1.45; }
+.st-access-note.is-reassure svg { flex: none; margin-top: 1px; color: var(--green, var(--st-accent-text)); }
 /* Permissions fold at the end of the app page; the button is the section head. */
 .st-access-head { margin: 0; font: inherit; }
 .st-access-summary {
@@ -3089,8 +3104,14 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
 .st-lib-yours-row .st-btn svg { color: var(--st-accent-text); }
 
 .st-lib-dl { position: sticky; bottom: -16px; z-index: 5; margin: 18px 0 -16px; padding-bottom: 16px; background: var(--bg); }
-.st-lib-dl-bar { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 58px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); color: var(--text); font-family: var(--font); text-align: left; cursor: pointer; box-shadow: 0 -6px 18px rgba(0, 0, 0, .12); }
+.st-lib-dl-panel { border: 1px solid var(--border); border-radius: 14px; background: var(--surface); overflow: hidden; box-shadow: 0 -6px 18px rgba(0, 0, 0, .12); }
+.st-lib-dl-row, .st-lib-dl-bar { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 58px; padding: 10px 14px; border: 0; background: none; color: var(--text); font-family: var(--font); text-align: left; }
+.st-lib-dl-row + .st-lib-dl-bar { border-top: 1px solid var(--border); }
+.st-lib-dl-bar { cursor: pointer; }
 .st-lib-dl-bar:hover { background: var(--surface-2); }
+.st-lib-dl-update { flex: none; min-height: 36px; padding: 0 14px; border: 0; border-radius: 999px; background: var(--st-accent-fill); color: var(--accent-fg); font: 650 13px var(--font); cursor: pointer; }
+.st-lib-dl-update:disabled { opacity: .5; cursor: default; }
+.st-lib-dl-update:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .st-lib-dl-bar:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .st-lib-dl-stack { display: flex; flex: none; }
 .st-lib-dl-stack .st-icon-wrap { width: 28px; height: 28px; border-radius: 8px; margin-right: -8px; box-shadow: 0 0 0 2px var(--surface); }

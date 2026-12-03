@@ -66,7 +66,7 @@ test('Library counts each installed app once across Needs you and Updates, even 
   assert.equal(installed.length, 10)
   assert.equal(installed.includes('alias'), false)
   assert.deepEqual(libraryTabCounts(groups, { selfTab: 'update', savedCount: 2 }), {
-    needs: 3, update: 8, installed: 10, saved: 2, action: 10,
+    needs: 3, update: 8, installed: 10, saved: 2,
   })
   assert.deepEqual(libraryCollections([], states), [])
 })

@@ -240,7 +240,7 @@ test('a pending conflict names its receipt version, not a newer published releas
   })
   try {
     const text = view.dom.window.document.body.textContent
-    assert.match(text, /v1\.21\.4 · This update overlaps your changes/)
+    assert.match(text, /v1\.21\.4 · Your edits are safe\. An update is waiting\./)
     assert.doesNotMatch(text, /1\.22\.0/)
     assert.ok(view.dom.window.document.querySelector('.st-selfupd-row.is-conflict'))
     assert.ok(view.dom.window.document.querySelector('button[aria-label="Fix the App Store update with an agent"]'))

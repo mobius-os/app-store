@@ -341,7 +341,7 @@ export function CatalogCard({ item, installed, updateChecks = {}, onPick, onRetr
       {layout === 'compact' || (!showAction && !showSetupAction && !pickOpensApp) ? null : (
       <div className="st-card-status-row">
         {showSetupAction ? (
-          <button type="button" className="st-card-action st-lib-action" data-tone="secondary" data-focus-return={`setup:${item.id}`} onClick={() => onPick(item)} aria-label={`View setup for ${m.name}`}>View setup</button>
+          <button type="button" className="st-card-action st-lib-action" data-tone="secondary" data-focus-return={`setup:${item.id}`} onClick={() => onPick(item)} aria-label={`Finish setup for ${m.name}`}>Finish</button>
         ) : showAction ? <button
           type="button"
           className={libraryRow ? `${cardActionClass} st-lib-action` : cardActionClass}

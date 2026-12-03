@@ -252,7 +252,7 @@ export function SelfUpdateRow({ self, appId }) {
         from={self.installedVersion}
         to={conflict ? self.conflictVersion : self.releaseName}
         sourceDate={conflict ? undefined : self.notes.releasedAt}
-        note={conflict ? 'This update overlaps your changes.'
+        note={conflict ? 'Your edits are safe. An update is waiting.'
           : self.phase === 'updating' ? 'Updating' : self.notes.items[0]}
         accessChange={self.accessChange}
         showAccess={!conflict}

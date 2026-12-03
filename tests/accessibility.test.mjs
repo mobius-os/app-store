@@ -171,7 +171,9 @@ test('Updates rows and bulk review use the same group; Library navigation uses u
   assert.match(app, /listedUpdates = libraryGroups\.find\(group => group\.id === 'updates'\)/)
   assert.match(app, /updateItems = listedUpdates\.filter/)
   assert.match(app, /libraryCounts = libraryTabCounts\(libraryGroups,/)
-  assert.equal(app.match(/id === 'library' && libraryCountsReady && libraryCounts\.action > 0/g)?.length, 2)
+  // Both tab bars show the same quiet dot, raised only by Needs you.
+  assert.match(app, /showLibraryDot = libraryCountsReady && libraryCounts\.needs > 0/)
+  assert.equal(app.match(/id === 'library' && showLibraryDot/g)?.length, 2)
   assert.match(catalogList, /groups = libraryGroups \|\| libraryCollections/)
   assert.match(catalogList, /tab === 'update' \? groupItems\('updates'\)/)
 })

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ChevronDown, ChevronLeft, ChevronRight, Code, Flag, SavedFilledXs, SavedXs, Share, X } from '@openai/apps-sdk-ui/components/Icon'
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Code, Flag, SavedFilledXs, SavedXs, Share, ShieldCheck, X } from '@openai/apps-sdk-ui/components/Icon'
 import { appLifecycleFor, busyLabelForAction, catalogCategory, catalogKind, catalogPublisher, checkedInstallDigest, communityFeedbackOf, formatDownloadSize, storeCategory, hasAccessRows, isTrustedHost, MISSING_ACCESS_ROWS, recoveryNote, scheduleSummary, showsSnapshotManifest, sourceAvailabilityStatus, shortDate, storeDisplayName } from '../domain.js'
 import { CapabilityContract, capabilityRows } from './CapabilityContract.jsx'
 import { CategoryIcon } from './CategoryBrowse.jsx'
@@ -70,6 +70,21 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
     && hasAccessRows(capabilityReview?.preview)
   const canRetryInstalled = typeof onRetryInstalled === 'function'
   const isFreshInstall = lifecycle.actionKind === 'install'
+  // The moment an app arrives while its page is open: the seal pops onto the
+  // icon and one quiet line confirms it. Only a real not-installed → installed
+  // change on the same page counts; opening an installed app's page does not.
+  const installedNow = !!storeInstalled
+  const arrivalRef = useRef({ id: item.id, installed: installedNow })
+  const [arrived, setArrived] = useState(false)
+  useEffect(() => {
+    const previous = arrivalRef.current
+    arrivalRef.current = { id: item.id, installed: installedNow }
+    if (previous.id !== item.id || !installedNow) { setArrived(false); return }
+    if (!previous.installed) {
+      setArrived(true)
+      try { navigator.vibrate?.(10) } catch { /* haptics are optional */ }
+    }
+  }, [item.id, installedNow])
   const checkedDigest = isFreshInstall ? checkedInstallDigest(capabilityReview) : null
   const checkingInstall = isFreshInstall && (!capabilityReview || capabilityReview.status === 'loading')
   const retryAccess = isFreshInstall && !checkingInstall && !checkedDigest
@@ -148,10 +163,6 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
     accessJumpPending.current = false
     focusAccess()
   }, [accessOpen, focusAccess])
-  // Each app page starts folded unless its access changed.
-  useEffect(() => {
-    setAccessOpen(accessChanged)
-  }, [item?.id, accessChanged])
   const accessRows = capabilityReview?.preview?.access_rows
     ? capabilityRows(capabilityReview.preview.access_rows, capabilityReview.preview.capability_contract)
     : null
@@ -168,6 +179,15 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
     ? `${backgroundText}${runsAgents ? ' and can run AI agents' : ''}.`
     : permissionCount ? `${permissionCount} ${permissionCount === 1 ? 'permission requested' : 'permissions requested'}.`
       : 'No special permissions requested.'
+  const plainAccessCount = !!permissionCount && !backgroundText
+    && !checkingInstall && !retryAccess && capabilityReview?.status !== 'refused'
+  // Before installing, a short plain list answers "is this safe?" without a
+  // tap: up to three ordinary rows start open. Background work, sensitive or
+  // longer lists, and installed apps start folded unless their access changed.
+  const accessAutoOpen = plainAccessCount && !storeInstalled && accessRows.length <= 3 && !sensitiveCount
+  useEffect(() => {
+    setAccessOpen(accessChanged || accessAutoOpen)
+  }, [item?.id, accessChanged, accessAutoOpen])
   // Until a live manifest arrives (the access preview reads one), the bundled
   // snapshot's version must not look authoritative.
   const catalogVersion = m === item.manifest && showsSnapshotManifest(item)
@@ -255,6 +275,8 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
         <header className="st-dh">
           {lifecycle.cardVariant === 'update' ? (
             <div className="st-dh-icon-slot"><IconBox item={heroItemWithIcon} size="hero" token={token} /><InstalledSeal update /></div>
+          ) : storeInstalled ? (
+            <div className={`st-dh-icon-slot${arrived ? ' is-arriving' : ''}`}><IconBox item={heroItemWithIcon} size="hero" token={token} /><InstalledSeal /></div>
           ) : <IconBox item={heroItemWithIcon} size="hero" token={token} />}
           <div className="st-dh-text">
             <h1 id="st-detail-name" className="st-dh-name" tabIndex={-1}>{storeDisplayName(m.name)}</h1>
@@ -316,7 +338,10 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
                 <button type="button" className="st-dbtn is-link" onClick={() => onUninstall(storeInstalled)} disabled={busy}>Uninstall</button>
               ) : null}
             </div>
-            {isFreshInstall ? (
+            {arrived && !busy ? (
+              <p className="st-dh-arrived" role="status"><Check width={16} height={16} aria-hidden="true" />Installed · ready to open</p>
+            ) : null}
+            {isFreshInstall && !accessAutoOpen ? (
               <div className="st-detail-note is-install-access">
                 <strong role="status">{checkingInstall ? 'Checking this app’s access before installing.'
                   : retryAccess ? (capabilityReview?.status === 'error' ? 'Couldn’t verify access. Nothing was installed.' : MISSING_ACCESS_ROWS)
@@ -362,6 +387,12 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
             ) : null}
             {m.runtime?.esm_deps?.length > 0 ? (
               <p className="st-access-note">Loads {m.runtime.esm_deps.length === 1 ? 'one library' : `${m.runtime.esm_deps.length} libraries`} from esm.sh on first open: {m.runtime.esm_deps.join(', ')}.</p>
+            ) : null}
+            {!storeInstalled ? (
+              <p className="st-access-note is-reassure">
+                <ShieldCheck width={16} height={16} aria-hidden="true" />
+                <span>You confirm access before anything installs. Uninstall anytime; its data is kept for 7 days.</span>
+              </p>
             ) : null}
           </div>
         </section>

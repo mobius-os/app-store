@@ -71,3 +71,4 @@ export const TriangleExclamationErrorWarning = icon
 export const ChevronUp = icon
 export const Folder = icon
 export const FolderPlus = icon
+export const ShieldCheck = icon

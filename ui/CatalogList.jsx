@@ -221,7 +221,7 @@ export function CatalogList({
           : [...items].sort((a, b) => (a.manifest?.name || a.name || a.id).localeCompare(b.manifest?.name || b.name || b.id))
     const EMPTY = {
       needs: ['Nothing needs you', 'No apps are waiting for setup, a retry, or an update fix.'],
-      update: ['No updates to review', 'If an update needs fixing first, it’s listed under Needs you.'],
+      update: ['You’re all set', 'Every app is up to date. If an update needs you first, it’s under Needs you.'],
       // Saved community apps appear once their listings have loaded.
       saved: savedStatus === 'loading'
         ? ['Finding your saved apps', 'They show here as soon as the Store’s listings load.']
@@ -284,7 +284,7 @@ export function CatalogList({
       // apps whose setup is unfinished. The App Store's own conflict is a fix.
       const fixes = (item) => ['conflict', 'rejected', 'unverified', 'unavailable'].includes(lifecycleById.get(item.id)?.key)
       const groupsByKind = [
-        ['Fix an update', listed.filter(fixes), !!selfHere],
+        ['Updates to review', listed.filter(fixes), !!selfHere],
         ['Finish setup', listed.filter((item) => !fixes(item)), false],
       ].filter(([, rows, self]) => rows.length || self)
       return (

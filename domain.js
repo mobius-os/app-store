@@ -749,7 +749,7 @@ export function appLifecycleFor(item, {
     return {
       key: 'conflict',
       statusLabel: 'Waiting for you',
-      actionLabel: 'Fix',
+      actionLabel: 'Review',
       actionKind: 'resolve',
       cardVariant: 'conflict',
       installedApp,
@@ -1922,12 +1922,12 @@ export function creatorStorefront(items, name) {
 // says what it needs rather than leaning on one shared explanation.
 export function needsYouReason(lifecycle) {
   if (!lifecycle) return ''
-  if (lifecycle.key === 'conflict') return 'Its update overlaps your changes.'
+  if (lifecycle.key === 'conflict') return 'Your edits are safe. An update is waiting.'
   if (lifecycle.key === 'rejected') return lifecycle.statusDetail || 'Möbius would not apply this app’s update.'
   if (lifecycle.key === 'unavailable') return 'Refresh your installed apps before making changes.'
   if (lifecycle.key === 'unverified') return 'Möbius couldn’t check this app for updates.'
   if (lifecycle.setupNeedsAttention) {
-    return lifecycle.hasUpdate ? 'Finish its setup. An update is also ready.' : 'Finish its setup before using it.'
+    return lifecycle.hasUpdate ? 'Almost ready: finish its setup. An update is ready too.' : 'Almost ready: finish its setup.'
   }
   return ''
 }
@@ -1982,8 +1982,8 @@ export function resolveSavedApps(savedIds, catalog, lookups = {}, { catalogHydra
 }
 
 // Every count describes the same rows the Library tabs render. An app with
-// setup to finish and an available update belongs to both lists, but the
-// navigation badge counts the distinct union, not the sum of those lists.
+// setup to finish and an available update belongs to both lists and counts in
+// each. The Library tab itself shows only a dot, raised by Needs you.
 export function libraryTabCounts(groups, { selfTab, savedCount = 0 } = {}) {
   const attention = groups.find(group => group.id === 'attention')?.items || []
   const updates = groups.find(group => group.id === 'updates')?.items || []
@@ -1992,7 +1992,6 @@ export function libraryTabCounts(groups, { selfTab, savedCount = 0 } = {}) {
     update: updates.length + (selfTab === 'update' ? 1 : 0),
     installed: groups.find(group => group.id === 'installed')?.items.length || 0,
     saved: savedCount,
-    action: new Set([...attention, ...updates].map(item => item.id)).size + (selfTab ? 1 : 0),
   }
 }
 

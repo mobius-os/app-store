@@ -272,13 +272,14 @@ function CollectionTiles({ collections, itemsById, lifecycleById, token, onOpenC
 
 export function LibraryHome({
   items, lifecycleById, routeFor, token, needs, collections, onCreateCollection, onOpenCollection,
-  onSelect, onOpenInstalled, onOpenRoute, onPublish, publishRef, yours,
+  onSelect, onOpenInstalled, onOpenRoute, onPublish, publishRef, yours, allSet = null,
 }) {
   const itemsById = useMemo(() => new Map(items.map(item => [item.id, item])), [items])
   const { lead, groups } = useMemo(() => recentGroups(items, lifecycleById), [items, lifecycleById])
   const [adding, setAdding] = useState(false)
   return (
     <div className="st-lib-home">
+      {allSet ? <LibraryAllSet count={allSet.count} checkedAt={allSet.checkedAt} /> : null}
       {needs.length ? (
         <section className="st-lib-sec" aria-labelledby="st-lib-needs">
           <div className="st-lib-sech"><h2 id="st-lib-needs">Needs you</h2></div>
@@ -498,20 +499,95 @@ export function LibraryAppPage({
   )
 }
 
-export function LibraryUpdatesBar({ items, lifecycleById, token, count, widening, onOpen }) {
+// Library home's update summary leads with the easy part: updates that keep
+// the same access can go in one tap (still through the update review). The
+// rest wait in Updates, as a calm link rather than a warning.
+export function LibraryUpdatesBar({ items, sameItems = [], lifecycleById, token, count, widening, onOpen, onUpdateSame, updateSameDisabled }) {
   if (!count) return null
+  const same = sameItems.length
+  const rest = items.filter(item => !sameItems.includes(item))
+  const others = count - same
+  const stack = list => (
+    <span className="st-lib-dl-stack" aria-hidden="true">
+      {list.slice(0, 3).map(item => <IconBox key={item.id} item={iconItem(item, appOf(item, lifecycleById))} token={token} />)}
+    </span>
+  )
+  const othersTitle = widening === others
+    ? `${others} ${others === 1 ? 'asks' : 'ask'} for more access`
+    : `${others} ${others === 1 ? 'update' : 'updates'} to check`
   return (
     <div className="st-lib-dl">
-      <button type="button" className="st-lib-dl-bar" onClick={onOpen} aria-label={`${count} ${count === 1 ? 'update' : 'updates'} ready — open Updates`}>
-        <span className="st-lib-dl-stack" aria-hidden="true">
-          {items.slice(0, 3).map(item => <IconBox key={item.id} item={iconItem(item, appOf(item, lifecycleById))} token={token} />)}
-        </span>
-        <span className="st-lib-dl-copy">
-          <strong>{count === 1 ? '1 update ready' : `${count} updates ready`}</strong>
-          <span>{widening ? `${widening} ${widening === 1 ? 'asks' : 'ask'} for more access · ` : ''}Review and update</span>
-        </span>
-        <ChevronUp width={18} height={18} aria-hidden="true" className="st-lib-dl-chev" />
-      </button>
+      <div className="st-lib-dl-panel">
+        {same ? (
+          <div className="st-lib-dl-row">
+            {stack(sameItems)}
+            <span className="st-lib-dl-copy">
+              <strong>{same === 1 ? '1 update' : `${same} updates`}</strong>
+              <span>Same access as now</span>
+            </span>
+            <button type="button" className="st-lib-dl-update" data-focus-return="library-updates-same"
+              disabled={updateSameDisabled} onClick={onUpdateSame}
+              aria-label={`Review and update ${same === 1 ? 'the app' : `${same} apps`} that keep the same access`}>
+              Update {same}
+            </button>
+          </div>
+        ) : null}
+        {others > 0 ? (
+          <button type="button" className="st-lib-dl-bar" data-focus-return="library-updates" onClick={onOpen}
+            aria-label={`${othersTitle} — open Updates`}>
+            {stack(rest)}
+            <span className="st-lib-dl-copy">
+              <strong>{othersTitle}</strong>
+              <span>Check each when you have a minute</span>
+            </span>
+            <ChevronUp width={18} height={18} aria-hidden="true" className="st-lib-dl-chev" />
+          </button>
+        ) : null}
+      </div>
     </div>
+  )
+}
+
+// When an update finishes, it ticks off here instead of silently leaving the
+// list. Only updates that finished while the Store was open are listed.
+export function LibraryJustUpdated({ items, lifecycleById, token }) {
+  if (!items.length) return null
+  return (
+    <section className="st-lib-accessgroup st-lib-justupdated" aria-label="Just updated">
+      <h3 className="st-lib-grouptitle">Just updated <span>{items.length}</span></h3>
+      <ul className="st-lib-done-list">
+        {items.map(item => (
+          <li key={item.id} className="st-lib-done">
+            <span className="st-lib-done-icon"><IconBox item={iconItem(item, appOf(item, lifecycleById))} token={token} /></span>
+            <span className="st-lib-done-name">{storeDisplayName(item.manifest?.name || item.name)}</span>
+            <span className="st-lib-done-state"><Check width={16} height={16} aria-hidden="true" />Updated</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+function sinceText(value, now = Date.now()) {
+  const at = value ? new Date(value).getTime() : NaN
+  if (!Number.isFinite(at)) return ''
+  const minutes = Math.round((now - at) / 60000)
+  if (minutes < 1) return 'checked just now'
+  if (minutes < 60) return `checked ${minutes} min ago`
+  const date = new Date(at)
+  const time = date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  return new Date(now).toDateString() === date.toDateString() ? `checked today at ${time}` : `checked ${date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`
+}
+
+// Nothing needs the owner and nothing is waiting: say so, calmly, with the
+// real count and the real time of the last check.
+export function LibraryAllSet({ count, checkedAt }) {
+  const since = sinceText(checkedAt)
+  return (
+    <section className="st-lib-allset" aria-label="Library status">
+      <span className="st-lib-allset-mark" aria-hidden="true"><Check width={22} height={22} /></span>
+      <strong>You’re all set</strong>
+      <span>{count === 1 ? '1 app up to date' : `${count} apps up to date`}{since ? ` · ${since}` : ''}</span>
+    </section>
   )
 }

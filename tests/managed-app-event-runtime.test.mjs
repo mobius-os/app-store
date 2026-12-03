@@ -202,7 +202,9 @@ test('resolver completion refreshes an open Store, including repeated events dur
   })
   try {
     await view.library('needs')
-    assert.match(view.voiceAction(), /Fix/)
+    // A conflict reads as a calm review, saying first that the edits are safe.
+    assert.match(view.voiceAction(), /Review/)
+    assert.match(view.dom.window.document.querySelector('#st-library-panel').textContent, /Your edits are safe\. An update is waiting\./)
     assert.equal(reads, 2)
     assert.equal(checks, 1)
     await view.message({ source: view.dom.window })
@@ -224,7 +226,9 @@ test('resolver completion refreshes an open Store, including repeated events dur
     assert.equal(reads, 5, 'a newer event never waits for the in-flight installed read')
     assert.equal(checks, 3)
     await view.library('needs')
-    assert.match(view.voiceAction(), /Fix/)
+    // A conflict reads as a calm review, saying first that the edits are safe.
+    assert.match(view.voiceAction(), /Review/)
+    assert.match(view.dom.window.document.querySelector('#st-library-panel').textContent, /Your edits are safe\. An update is waiting\./)
   } finally {
     release?.()
     await view.close()
@@ -431,7 +435,9 @@ test('an event during hung startup checks probes only its app and preserves unre
     await view.library('needs')
     const mapsAction = [...view.dom.window.document.querySelectorAll('.st-card-action')]
       .find(button => button.getAttribute('aria-label')?.endsWith(' Maps'))?.getAttribute('aria-label')
-    assert.match(mapsAction, /Fix/, 'the unaffected startup answer is not discarded')
+    assert.match(mapsAction, /Review/, 'the unaffected startup answer is not discarded')
+    const mapsCard = [...view.dom.window.document.querySelectorAll('.st-card')].find(node => node.querySelector('.st-card-open')?.textContent === 'Maps')
+    assert.match(mapsCard?.textContent || '', /Your edits are safe\. An update is waiting\./, 'Maps keeps its conflict reason')
   } finally { await act(async () => releaseMaps?.()); await view.close() }
 })
 
@@ -558,7 +564,7 @@ test('Library waits for installed, managed and self checks; both responsive badg
   const view = await mount(async path => (await (path === '/api/apps/' ? installedGate : managedGate)).clone(),
     { selfCheck: async () => (await selfGate).clone() })
   const doc = view.dom.window.document
-  const badges = () => [...doc.querySelectorAll('.st-tab-count, .st-bottombar-count')]
+  const badges = () => [...doc.querySelectorAll('.st-tab-dot, .st-bottombar-dot')]
   try {
     await view.library('update')
     assert.equal(doc.querySelectorAll('.st-libtab-count').length, 0)
@@ -571,13 +577,12 @@ test('Library waits for installed, managed and self checks; both responsive badg
     await act(async () => releaseManaged())
     for (const width of [360, 768, 1024, 1360, 1536]) {
       await view.resize(width)
-      assert.ok(badges().length, `${width}: ${doc.querySelector('#st-library-panel')?.textContent?.slice(0, 300)} | ${doc.querySelector('.st-libtabs')?.textContent}`)
-      assert.ok(badges().every(badge => badge.textContent === '2'), `same projection at ${width}px`)
+      // Updates wait inside Library: they never raise the Library tab's dot.
+      assert.equal(badges().length, 0, `${width}: updates alone raise no Library dot`)
       assert.equal(doc.querySelector('[data-library-tab="update"] .st-libtab-count').textContent, '2')
       assert.equal(doc.querySelector('[data-library-tab="installed"] .st-libtab-count').textContent, '1')
       assert.deepEqual([...doc.querySelectorAll('.st-lib-panel [data-library-item]')].map(row => row.dataset.libraryItem),
         ['store', 'voice'])
-      assert.equal(doc.querySelector('.st-bottombar-count').parentElement.className, 'st-bottombar-label')
     }
     const strip = doc.querySelector('.st-libtabs')
     Object.defineProperties(strip, { clientWidth: { value: 260 }, scrollWidth: { value: 340 } })
@@ -796,7 +801,8 @@ test('a batch conflict waits for an explicit Resolve and settles when its resolv
     const modal = () => view.dom.window.document.querySelector('.st-update-review')
     assert.match(modal()?.textContent || '', /Local edits need review/)
     await view.library('needs')
-    assert.equal(view.voiceAction(), 'Fix Voice', 'the card shows the conflict the batch reported')
+    assert.equal(view.voiceAction(), 'Review Voice', 'the card shows the conflict the batch reported')
+    assert.match(view.dom.window.document.querySelector('#st-library-panel').textContent, /Your edits are safe\. An update is waiting\./)
     const resolve = [...modal().querySelectorAll('.st-update-review-section button')].find(button => button.textContent === 'Fix in chat')
     await act(async () => resolve.click())
     assert.equal(resolvers, 0, 'opening the chooser never starts an agent')
