@@ -69,14 +69,15 @@ test('App Store preserves its reviewed immersive hold gesture', () => {
   assert.match(app, /window\.mobius\.immersive\.holdToToggle/)
 })
 
-test('small accent text uses the text-safe accent, not the decorative one', () => {
-  // The decorative --accent is about 3.3:1 on the light page; the shell's
-  // --accent-text is contrast-adjusted for text in every theme.
-  assert.match(theme, /--st-accent-text: var\(--accent-text, var\(--accent\)\);/)
+test('small link and status text uses the full text colour, like the shell', () => {
+  // The shell's design foundations (Möbius #2225) took purple off links,
+  // selection and status text. --text is the highest-contrast text role in
+  // every theme, so these stay readable on light and dark pages.
+  assert.match(theme, /--st-link: var\(--text\);/)
   for (const selector of ['.st-link-btn', '.st-pagehead-eyebrow', '.st-search-cancel', '.st-mine-status.is-accent', '.st-card-installed.is-update',
     '.st-check-agent', '.st-bottombar-tab.is-active', '.st-mobius-back']) {
     const escaped = selector.replace(/[.-]/g, '\\$&')
-    assert.match(theme, new RegExp(`\\n\\s*${escaped} \\{[^}]*?color: var\\(--st-accent-text\\);`), `${selector} base rule`)
+    assert.match(theme, new RegExp(`\\n\\s*${escaped} \\{[^}]*?color: var\\(--st-link\\);`), `${selector} base rule`)
   }
 })
 
@@ -186,13 +187,12 @@ test('Discover leads with the Spotlight carousel, then featured cards, rated and
   assert.deepEqual([...order].sort((a, b) => a - b), order)
 })
 
-test('Store text links take the text-safe accent from one Store token in their base rules', () => {
-  // The decorative --accent is about 3.3:1 on the light page; the shell's
-  // --accent-text is contrast-adjusted for text. Fixing the base rule keeps
-  // every "See all" (shelves, category list, Library) and listing link right.
-  assert.match(theme, /--st-accent-text: var\(--accent-text, var\(--accent\)\);/)
+test('Store text links take the neutral link colour from one Store token in their base rules', () => {
+  // Fixing the base rule keeps every "See all" (shelves, category list,
+  // Library) and listing link on the same neutral colour as the shell.
+  assert.match(theme, /--st-link: var\(--text\);/)
   for (const selector of ['.st-see', '.st-lnk', '.st-dh-dev']) {
     const escaped = selector.replace(/[.-]/g, '\\$&')
-    assert.match(theme, new RegExp(`\\n${escaped} \\{[^}]*?color: var\\(--st-accent-text\\);`), `${selector} base rule`)
+    assert.match(theme, new RegExp(`\\n${escaped} \\{[^}]*?color: var\\(--st-link\\);`), `${selector} base rule`)
   }
 })

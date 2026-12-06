@@ -116,7 +116,7 @@ test('categories show a colored icon on a soft tint of its hue, never dots or gl
   const { STORE_CATEGORIES } = await import('../constants.js')
   assert.ok(STORE_CATEGORIES.every((category) => /^#[0-9a-f]{6}$/.test(category.color)))
   const theme = readFileSync(new URL('../theme.js', import.meta.url), 'utf8')
-  assert.match(theme, /\.st-cat-icon \{[\s\S]*?background: color-mix\(in srgb, var\(--cat, var\(--accent\)\) 20%, transparent\)/)
+  assert.match(theme, /\.st-cat-icon \{[\s\S]*?background: color-mix\(in srgb, var\(--cat, var\(--muted\)\) 20%, transparent\)/)
   assert.doesNotMatch(theme, /st-cat-dot|st-shelf-badge/)
   // No glow halos (a frosted backdrop-filter bar is fine).
   assert.doesNotMatch(theme, /[^-]filter: blur\(/)

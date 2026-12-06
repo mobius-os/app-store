@@ -132,7 +132,7 @@ export function useLibraryCollections(onError) {
 }
 
 // A poster colour sampled once from each icon, so every app gets its own
-// soft fade. Falls back to the theme accent when an icon cannot be read.
+// soft fade. Falls back to a neutral surface when an icon cannot be read.
 const _toneCache = new Map()
 function sampleTone(img) {
   try {
