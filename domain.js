@@ -1433,7 +1433,7 @@ export function communityCatalogPage(payload, requestedLimit = 50) {
   }
 }
 
-function catalogRepoIdentity(item) {
+export function catalogRepoIdentity(item) {
   if (typeof item?.repository === 'string'
     && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(item.repository)) {
     return item.repository.toLowerCase()

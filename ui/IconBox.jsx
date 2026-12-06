@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { proxyUrl } from '../api.js'
+import { catalogRepoIdentity } from '../domain.js'
 import { useNearView } from './nearView.js'
 
 // Process-lifetime cache of proxied external icons, keyed by the source
@@ -102,7 +103,28 @@ function isCutoutIcon(img) {
   }
 }
 
+// Store artwork drawn for these exact community listings. Their packages
+// and installed icons are unchanged.
+const EDITORIAL_ICONS = {
+  'irfancodecta/give-me-money': () => <svg className="st-icon-img" viewBox="0 0 64 64">
+    <rect width="64" height="64" rx="14" fill="#133b31" />
+    <circle cx="32" cy="33" r="21" fill="#197653" stroke="#50d399" strokeWidth="2" />
+    <circle cx="32" cy="30" r="17" fill="#77e6aa" />
+    <path d="M37 24c-1-2-9-3-9 2 0 4 9 2 9 7 0 5-9 5-11 2m6-15v20" fill="none" stroke="#144936" strokeWidth="3" strokeLinecap="round" />
+  </svg>,
+  'irfancodecta/pines-key-rush': () => <svg className="st-icon-img" viewBox="0 0 64 64">
+    <rect width="64" height="64" rx="14" fill="#1e3c3a" />
+    <circle cx="45" cy="17" r="6" fill="#ffd797" />
+    <path d="M20 11 11 25h5L9 34h25l-7-9h5L23 11Z" fill="#9ae2b0" />
+    <path d="M14 37h37v14H14z" fill="#fcf1d7" />
+    <path d="M23 37v14m9-14v14m9-14v14" stroke="#1e3c3a" strokeWidth="2" />
+    <path d="M23 37v8m9-8v8m9-8v8" stroke="#1e3c3a" strokeWidth="5" />
+  </svg>,
+}
+
 export function IconBox({ item, size = 'normal', token }) {
+  const Art = EDITORIAL_ICONS[catalogRepoIdentity(item)]
+  if (Art) return <span className={size === 'hero' ? 'st-hero-icon' : 'st-icon-wrap'} aria-hidden="true"><Art /></span>
   const { url, external } = appIcon(item)
   return <IconTile key={url} item={item} size={size} token={token} url={url} external={external} />
 }
