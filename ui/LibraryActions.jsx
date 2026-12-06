@@ -27,7 +27,8 @@ export function UpdateAllButton({ count, state = 'idle', progress = null, disabl
   )
 }
 
-export function ResolveAllButton({ count, onResolveAll, disabled = false, state = 'idle' }) {
+// `partial`: other rows need something Fix cannot do, so say which ones it fixes.
+export function ResolveAllButton({ count, onResolveAll, disabled = false, state = 'idle', partial = false }) {
   if (!(count > 0) || !onResolveAll) return null
   return (
     <button
@@ -35,9 +36,9 @@ export function ResolveAllButton({ count, onResolveAll, disabled = false, state 
       className="st-update-all-trigger st-resolve-all-trigger"
       onClick={onResolveAll}
       disabled={disabled || state !== 'idle'}
-      aria-label={`Fix all ${count} ${count === 1 ? 'app that needs you' : 'apps that need you'}`}
+      aria-label={partial ? `Fix ${count} changed apps` : `Fix all ${count} apps that need you`}
     >
-      <span>{state === 'resolving' ? 'Starting…' : 'Fix all'}</span>
+      <span>{state === 'resolving' ? 'Starting…' : partial ? 'Fix changed apps' : 'Fix all'}</span>
       {state === 'idle' ? <span className="st-update-all-count">{count}</span> : null}
     </button>
   )

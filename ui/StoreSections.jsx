@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowUpRight, ChevronLeft, ChevronRight } from '@openai/apps-sdk-ui/components/Icon'
-import { catalogCategory, catalogKind, creatorStorefront, storeCategory } from '../domain.js'
+import { catalogCategory, catalogKind, creatorStorefront, storeCategory, storeDisplayName } from '../domain.js'
 import { InstalledSeal, appPrimaryAction, progressStageFor } from './CatalogCard.jsx'
+import { StatusBadge } from './StatusBadge.jsx'
+import { LibraryStatus, libraryStatusAria } from './LibraryStatus.jsx'
 import { ProgressFill } from './ProgressFill.jsx'
 import { CategoryIcon } from './CategoryBrowse.jsx'
 import { IconBox } from './IconBox.jsx'
@@ -11,7 +13,7 @@ import { CatalogStoreImage, CreatorPicture, StoreImage } from './StoreImage.jsx'
 // The Store's building blocks: one section heading grammar, featured
 // cards on real listing art, sideways rows of app rows, panels and the
 // category list. Every app action goes through appPrimaryAction, so a
-// featured card and a row can never disagree about Get, Open or Update.
+// featured card and a row can never disagree about Open or maintenance status.
 
 export function SectionHead({ id, title, sub, seeAll, onSeeAll, arrows }) {
   return (
@@ -85,36 +87,45 @@ export function hasFeatureArt(item) { return !!artFor(item) }
 
 // A featured card on the app's real listing art: icon tile, label, name,
 // one line and the app's own action.
-export function FeatureCard({ item, kicker, appId, token, onPick, actionProps }) {
+export function FeatureCard({ item, kicker, appId, token, onPick, actionProps, libraryRoute, onOpenLibraryRoute }) {
   const art = artFor(item)
-  const name = item.manifest?.name || item.name
+  const [artSettled, setArtSettled] = useState('')
+  const artKey = `${item.raw_base || ''}:${art}`
+  const artLoaded = useCallback(() => setArtSettled(artKey), [artKey])
+  const name = storeDisplayName(item.manifest?.name || item.name)
   // The card follows the same tap, button and seal rules as browse rows: a
   // tap opens the app page, even for an installed app.
   const primary = appPrimaryAction(item, actionProps)
+  const { lifecycle } = primary
   const tagline = listingFor(item)?.tagline || item.summary || item.manifest?.description || ''
   return (
-    <article className="st-fcard">
+    <article className={`st-fcard${catalogKind(item) === 'games' ? ' is-game' : ''}${art && artSettled !== artKey ? ' is-art-loading' : ''}`}>
       {art ? (item.community
-        ? <StoreImage item={item} path={art} token={token} alt="" className="st-fcard-art" />
-        : <CatalogStoreImage storeAppId={appId} path={art} alt="" className="st-fcard-art" />) : null}
+        ? <StoreImage item={item} path={art} token={token} alt="" className="st-fcard-art" onLoad={artLoaded} onFailure={artLoaded} />
+        : <CatalogStoreImage storeAppId={appId} path={art} alt="" className="st-fcard-art" onLoad={artLoaded} onFailure={artLoaded} />) : null}
       <button type="button" className="st-fcard-open" data-focus-return={`feature:${item.id}`}
-        onClick={() => (primary.tapOpensApp ? primary.launch() : onPick(item))}
-        aria-label={primary.tapOpensApp ? `${name} — open app` : `${name} — open details`} />
+        onClick={event => libraryRoute ? onOpenLibraryRoute(libraryRoute, event.currentTarget)
+          : primary.tapOpensApp ? primary.launch() : onPick(item)}
+        title={name}
+        aria-label={libraryRoute ? libraryStatusAria(name, libraryRoute, actionProps.updateStage)
+          : primary.tapOpensApp ? `${name} — open app` : `${name} — open details`} />
       <div className="st-fcard-copy">
         <div className="st-fcard-who">
           <span className="st-fcard-tile-slot">
             <span className="st-fcard-tile"><IconBox item={item} token={token} /></span>
-            {primary.installed ? <InstalledSeal /> : null}
+            {primary.installed ? <InstalledSeal update={lifecycle.cardVariant === 'update'} /> : null}
           </span>
-          <div>
+          <div className="st-fcard-heading">
             <div className="st-fcard-kicker">{kicker}</div>
-            <h3 className="st-fcard-name">{name}</h3>
+            <h3 className="st-fcard-name" title={name}>{name}</h3>
           </div>
         </div>
+        {!libraryRoute && lifecycle.setupNeedsAttention ? <StatusBadge tone="warning">Setup needed</StatusBadge> : null}
         <div className="st-fcard-row">
           <p className="st-fcard-tag">{tagline}</p>
-          {primary.showsButton ? (
-            <button type="button" className="st-pill is-light" disabled={primary.disabled} onClick={primary.run}
+          {libraryRoute ? <LibraryStatus route={libraryRoute} updateStage={actionProps.updateStage} />
+            : primary.showsButton && !['update', 'resolve'].includes(lifecycle.actionKind) ? (
+            <button type="button" className="st-pill is-light" data-tone="primary" disabled={primary.disabled} onClick={primary.run}
               aria-label={`${primary.busyLabel || primary.shortLabel} ${name}`}>
               <ProgressFill busy={!!primary.busyLabel} label={progressStageFor(actionProps.busyActionKind, actionProps.updateStage).label}>{primary.shortLabel}</ProgressFill>
             </button>
@@ -126,13 +137,13 @@ export function FeatureCard({ item, kicker, appId, token, onPick, actionProps })
 }
 
 // Categories as a tidy list: tinted glyph, name, how many apps, chevron.
-export function CategoryList({ groups, onSelect, limit = 0, expanded = false, onToggle }) {
-  const shown = limit && !expanded ? groups.slice(0, limit) : groups
+export function CategoryList({ groups, onSelect, limit = 0, compactOnly = false, expanded = false, onToggle }) {
+  const collapsed = limit && !expanded
   return (
     <>
       <div className="st-catlist">
-        {shown.map(({ category, items }) => (
-          <button key={category.id} type="button" className="st-catrow" data-focus-return={`category:${category.id}`} onClick={() => onSelect(category.id)}
+        {groups.map(({ category, items }, index) => (
+          <button key={category.id} type="button" className={`st-catrow${collapsed && index >= limit ? (compactOnly ? ' is-compact-overflow' : ' is-hidden') : ''}`} data-focus-return={`category:${category.id}`} onClick={() => onSelect(category.id)}
             style={{ '--cat': category.color }}>
             <CategoryIcon category={category} size="sm" />
             <span className="st-catrow-name">{category.title}</span>
@@ -142,8 +153,8 @@ export function CategoryList({ groups, onSelect, limit = 0, expanded = false, on
         ))}
       </div>
       {limit && groups.length > limit && onToggle ? (
-        <button type="button" className="st-see st-catlist-more" onClick={onToggle}>
-          {expanded ? 'Show fewer' : `All ${groups.length} categories`}
+        <button type="button" className={`st-see st-catlist-more${compactOnly ? ' is-compact-only' : ''}`} aria-expanded={expanded} onClick={onToggle}>
+          {expanded ? 'Show fewer' : 'All categories'}
         </button>
       ) : null}
     </>
@@ -154,7 +165,8 @@ export function CategoryList({ groups, onSelect, limit = 0, expanded = false, on
 
 // Creator portfolios reuse the catalog's real identity, artwork and detail
 // navigation. No install action lives here: exploring always opens the app page.
-export function CreatorStorefront({ name, items, appId, token, onPick, hasMore, loadingMore, onLoadMore, filter = 'all', onFilter }) {
+export function CreatorStorefront({ name, items, appId, token, onPick, hasMore, loadingMore, onLoadMore, filter = 'all', onFilter,
+  libraryRouteFor = () => null, onOpenLibraryRoute, lifecycleById = new Map(), updateStages = {} }) {
   const creator = creatorStorefront(items, name)
   const work = creator.items.filter(item => filter === 'all' || catalogKind(item) === filter)
   const hasGames = creator.items.some(item => catalogKind(item) === 'games')
@@ -168,6 +180,7 @@ export function CreatorStorefront({ name, items, appId, token, onPick, hasMore, 
     ? <StoreImage item={item} path={path} token={token} alt="" className={className} loading={loading} />
     : <CatalogStoreImage storeAppId={appId} path={path} alt="" className={className} loading={loading} />
   const featured = creator.featured
+  const featuredRoute = featured && libraryRouteFor(featured.id)
   return (
     <div className="st-creator">
       <header className="st-creator-profile">
@@ -182,12 +195,19 @@ export function CreatorStorefront({ name, items, appId, token, onPick, hasMore, 
       </header>
       {featured ? (
         <section className="st-creator-feature" aria-labelledby="st-creator-feature-title">
+          {featuredRoute ? (
+            <button type="button" className="st-creator-feature-route" data-focus-return={`creator-feature:${featured.id}`}
+              onClick={event => onOpenLibraryRoute(featuredRoute, event.currentTarget)}
+              aria-label={libraryStatusAria(featured.manifest.name, featuredRoute, updateStages[featured.id])} />
+          ) : null}
           {picture(featured, listingHero(featured), 'st-creator-feature-art', 'eager')}
           <div className="st-creator-feature-copy">
             <span className="st-creator-kicker">Explore their work</span>
             <h2 id="st-creator-feature-title">{featured.manifest.name}</h2>
             <p>{listingFor(featured)?.tagline || featured.summary || featured.manifest.description}</p>
-            <button type="button" data-focus-return={`creator-feature:${featured.id}`} onClick={() => onPick(featured)}>Explore the app <ArrowUpRight width={18} height={18} aria-hidden="true" /></button>
+            {featuredRoute ? (
+              <LibraryStatus route={featuredRoute} updateStage={updateStages[featured.id]} />
+            ) : <button type="button" data-focus-return={`creator-feature:${featured.id}`} onClick={() => onPick(featured)}>Explore the app <ArrowUpRight width={18} height={18} aria-hidden="true" /></button>}
             <span>{storeCategory(catalogCategory(featured))?.title}{featured.manifest.version ? ` · v${featured.manifest.version}` : ''}</span>
           </div>
         </section>
@@ -205,13 +225,25 @@ export function CreatorStorefront({ name, items, appId, token, onPick, hasMore, 
         </div>
         <p className="st-sr-only" role="status">{work.length} {work.length === 1 ? 'app' : 'apps'}</p>
         <div className="st-creator-grid">
-          {work.map(item => (
-            <button type="button" key={item.id} className="st-creator-card" data-focus-return={`creator-card:${item.id}`} onClick={() => onPick(item)} aria-label={`${item.manifest.name} — open details`}>
+          {work.map(item => {
+            const route = libraryRouteFor(item.id)
+            return (
+            <button type="button" key={item.id} className="st-creator-card" data-focus-return={`creator-card:${item.id}`}
+              onClick={event => route ? onOpenLibraryRoute(route, event.currentTarget) : onPick(item)}
+              aria-label={route ? libraryStatusAria(item.manifest.name, route, updateStages[item.id]) : `${item.manifest.name} — open details`}>
               <div className="st-creator-art">{art(item) ? picture(item, art(item), 'st-creator-card-art') : <div className="st-creator-no-art"><IconBox item={item} size="hero" token={token} /></div>}</div>
-              <div className="st-creator-card-info"><IconBox item={item} token={token} /><div><h3>{item.manifest.name}</h3><span>{storeCategory(catalogCategory(item))?.title || (catalogKind(item) === 'games' ? 'Game' : 'App')}{item.manifest.version ? ` · v${item.manifest.version}` : ''}</span></div></div>
+              <div className="st-creator-card-info">
+                <div className="st-icon-slot">
+                  <IconBox item={item} token={token} />
+                  {lifecycleById.get(item.id)?.cardVariant === 'update' ? <InstalledSeal update /> : null}
+                </div>
+                <div><h3>{item.manifest.name}</h3><span>{storeCategory(catalogCategory(item))?.title || (catalogKind(item) === 'games' ? 'Game' : 'App')}{item.manifest.version ? ` · v${item.manifest.version}` : ''}</span></div>
+              </div>
               <p>{listingFor(item)?.tagline || item.summary || item.manifest.description}</p>
+              {route ? <LibraryStatus route={route} updateStage={updateStages[item.id]} /> : null}
             </button>
-          ))}
+            )
+          })}
         </div>
         {!work.length ? <p className="st-empty-text">No published apps to show yet.</p> : null}
         {hasMore && onLoadMore ? <div className="st-catalog-more"><button type="button" className="st-btn st-btn-secondary" disabled={loadingMore} onClick={onLoadMore}>{loadingMore ? 'Loading more…' : 'Load more community apps'}</button></div> : null}

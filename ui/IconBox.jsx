@@ -104,6 +104,10 @@ function isCutoutIcon(img) {
 
 export function IconBox({ item, size = 'normal', token }) {
   const { url, external } = appIcon(item)
+  return <IconTile key={url} item={item} size={size} token={token} url={url} external={external} />
+}
+
+function IconTile({ item, size, token, url, external }) {
   const [errored, setErrored] = useState(false)
   // For external icons, the blob: object URL the proxy fetch produced.
   // Same-origin icons render directly from `url`.
@@ -113,12 +117,6 @@ export function IconBox({ item, size = 'normal', token }) {
   // A remote icon already fetched this session paints at once; otherwise it
   // waits until its spot is about to scroll into view.
   const [viewRef, near] = useNearView(!!(external && url && !blobUrl))
-  // Letter-fallback variant: needs the surface tile so the letter reads
-  // on an opaque background. Real icons sit on transparent.
-  const isLetter = !((external ? blobUrl : url) && !errored)
-  const wrapClass = size === 'hero'
-    ? `st-hero-icon${isLetter ? ' is-letter' : ''}`
-    : `st-icon-wrap${isLetter ? ' st-icon-wrap--letter' : ''}`
   const letterClass = size === 'hero' ? 'st-hero-icon-letter' : 'st-icon-letter'
   const name = (item.manifest && item.manifest.name) || item.name || '?'
   const letter = name.charAt(0).toUpperCase()
@@ -142,11 +140,12 @@ export function IconBox({ item, size = 'normal', token }) {
   }, [url, external, token, near])
 
   const src = external ? blobUrl : url
+  const [painted, setPainted] = useState(false)
   const [cutout, setCutout] = useState(() => (src ? _cutoutCache.get(src) : undefined))
   useEffect(() => { setCutout(src ? _cutoutCache.get(src) : undefined) }, [src])
   if (src && !errored) {
     // wrapClass must be re-evaluated now that we know we have an image.
-    const imgWrapClass = `${size === 'hero' ? 'st-hero-icon' : 'st-icon-wrap'}${cutout ? ' is-cutout' : ''}`
+    const imgWrapClass = `${size === 'hero' ? 'st-hero-icon' : 'st-icon-wrap'}${cutout ? ' is-cutout' : ''}${painted ? '' : ' st-icon-loading'}`
     return (
       <div className={imgWrapClass}>
         <img src={src} alt="" className="st-icon-img" loading="lazy" decoding="async"
@@ -154,6 +153,7 @@ export function IconBox({ item, size = 'normal', token }) {
                // Every copy of an icon reads the shared answer, measured once.
                if (!_cutoutCache.has(src)) _cutoutCache.set(src, isCutoutIcon(event.currentTarget))
                setCutout(_cutoutCache.get(src))
+               setPainted(true)
              }}
              onError={() => setErrored(true)} />
       </div>

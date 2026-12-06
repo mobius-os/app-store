@@ -27,17 +27,30 @@ export function focusReturnOf(node) {
   return { key: node.dataset.focusReturn, scope: openerScope(node) }
 }
 
+// Collapsed category controls stay mounted; a remounted opener must actually
+// be available rather than trapping keyboard focus in hidden content.
+function focusVisible(node) {
+  if (node.closest('[hidden], [inert]')) return false
+  const view = node.ownerDocument.defaultView
+  for (let current = node; current; current = current.parentElement) {
+    const style = view.getComputedStyle(current)
+    if (style.display === 'none' || style.visibility === 'hidden') return false
+  }
+  return true
+}
+
 export function findFocusReturn(root, opener) {
   if (!root || !opener) return null
   return [...root.querySelectorAll(OPENERS)].find(node =>
-    node.dataset.focusReturn === opener.key && openerScope(node) === opener.scope && !node.disabled
+    node.dataset.focusReturn === opener.key && openerScope(node) === opener.scope && !node.disabled && focusVisible(node)
   ) ?? null
 }
 
 // The view's main heading: the first visible h1 of the scrolling page.
 export function viewHeading(root) {
   const page = root.querySelector('.st-scroll') ?? root
-  return page.querySelector('h1:not(.st-sr-only)') ?? page.querySelector('h1')
+  return page.querySelector('.st-lib-app h2, .st-lib-colhead h2')
+    ?? page.querySelector('h1:not(.st-sr-only)') ?? page.querySelector('h1')
 }
 
 // `destination` is an element or a function of `root` that finds one; it is
@@ -48,7 +61,7 @@ export function focusTransition(root, { destination = null, returnTo } = {}) {
   // A control that outlived the swap keeps focus: the person chose it (another
   // Library tab, say), and only a removed control leaves focus with nowhere to go.
   const current = root.ownerDocument.activeElement
-  if (current && current !== root.ownerDocument.body && current.isConnected) return null
+  if (current && current !== root.ownerDocument.body && current.isConnected && focusVisible(current)) return null
   const opener = findFocusReturn(root, returnTo)
   if (opener) {
     opener.focus()

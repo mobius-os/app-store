@@ -375,7 +375,8 @@ test('switching Store journeys resets the shared scroll surface', async () => {
   // Publishing opens Library through selectTab too, so it resets the same surface.
   assert.match(source, /const openYourApps = [\s\S]*?selectTab\('library'\)[\s\S]*?scrollTop = 0/)
   assert.match(source, /className="st-upload-btn" onClick=\{\(\) => openYourApps\('choose'\)\}/)
-  assert.match(source, /onClick=\{\(\) => \{ selectTab\(id\)/)
+  assert.match(source, /onClick=\{\(\) => selectStoreTab\(id\)\}/)
+  assert.match(source, /const selectStoreTab = [\s\S]*?closeDetail\(\)[\s\S]*?selectTab\(next\)/)
 })
 
 test('the Store uses shared listings rather than a raw link-install tab', async () => {
@@ -508,8 +509,8 @@ test('ratings and optional reviews use one account gate and scoped errors', asyn
   assert.match(detailSource, /canRate=\{verifiedCommunityInstall\}/)
   assert.match(feedbackSource, /disabled=\{busy \|\| !canRate\}/)
   assert.match(feedbackSource, /Add a written review \(optional\)/)
-  assert.match(feedbackSource, /feedback\.user_review \? 'Update' : 'Post'/)
-  assert.match(feedbackSource, /Updating with an empty box removes your public written review/)
+  assert.match(feedbackSource, /feedback\.user_review \? 'Update review' : 'Post review'/)
+  assert.match(feedbackSource, /Saving with an empty box removes your public written review/)
   assert.doesNotMatch(feedbackSource, /Connect GitHub/)
 })
 
@@ -1148,9 +1149,8 @@ test('otherInstalledCatalogItems does not duplicate a curated app under id skew'
   assert.deepEqual(otherInstalledCatalogItems(installed, catalog), [])
 })
 
-test('otherInstalledCatalogItems does not duplicate a live community listing', async () => {
-  const { otherInstalledCatalogItems } = await bundle()
-  const source = await readFile(join(root, '..', 'index.jsx'), 'utf8')
+test('otherInstalledCatalogItems can fall back to a stable installed identity outside discovery', async () => {
+  const { findInstalled, otherInstalledCatalogItems } = await bundle()
   const installed = [{
     id: 119,
     slug: 'common',
@@ -1171,7 +1171,9 @@ test('otherInstalledCatalogItems does not duplicate a live community listing', a
   }]
 
   assert.deepEqual(otherInstalledCatalogItems(installed, communityCatalog), [])
-  assert.match(source, /otherInstalledCatalogItems\(installed, listedCatalog/)
+  const [fallback] = otherInstalledCatalogItems(installed, [])
+  assert.equal(fallback.id, 'other-installed-119')
+  assert.equal(findInstalled(installed, { ...fallback, manifest: { id: 'moved', package_id: 'changed' } }), installed[0])
 })
 
 test('installed catalog apps refresh their live manifest for update detection', async () => {
@@ -2381,11 +2383,11 @@ test('discovery shelves rank only real ratings and releases', async () => {
 })
 
 test('a category page ranks rated apps by the same vote-weighted score as Highest rated', async () => {
-  const { highestRated, sortCategoryApps } = await bundle()
+  const { topRatedApps, sortCategoryApps } = await bundle()
   const app = (id, rating_count, rating_average) => ({ id, manifest: { name: id }, community: { rating_count, rating_average } })
   // One five-star vote is weaker evidence than twenty votes averaging 4.6.
   const items = [app('one-vote', 1, 5), app('many-votes', 20, 4.6)]
-  assert.deepEqual(highestRated(items).map(item => item.id), ['many-votes', 'one-vote'])
+  assert.deepEqual(topRatedApps(items).map(item => item.id), ['many-votes', 'one-vote'])
   assert.deepEqual(sortCategoryApps(items, 'top').map(item => item.id), ['many-votes', 'one-vote'])
 })
 
@@ -2695,26 +2697,29 @@ test('successful updates clear stale git update checks and inline errors', async
   assert.ok(source.includes('setCardErrors(prev => withoutKey(prev, item.id))'))
   assert.ok(source.includes('clearSettledUpdateArtifacts(itemIdsSettledByChecks'))
   const detailSource = await readFile(join(root, '..', 'ui', 'DetailView.jsx'), 'utf8')
-  assert.ok(detailSource.includes('!blockedUpdate && hasUpdate'))
+  assert.doesNotMatch(detailSource, /isUpdate: true|onReviewUpdate/, 'app details do not submit or review an update directly')
 })
 
-test('app details end with a folded access section, then source links and update-source facts', async () => {
+test('app details show access beside the main action and keep source information secondary', async () => {
   const source = await readFile(join(root, '..', 'ui', 'DetailView.jsx'), 'utf8')
   const similar = source.indexOf('id="st-detail-similar"')
   const access = source.indexOf('>What it can access</span>')
   const capability = source.indexOf('<CapabilityContract', access)
   const links = source.indexOf('className="st-info-links"')
   const disclosure = source.indexOf('className="st-technical-details"')
-  // Permissions follow the related-app shelves, folded unless access changed;
-  // the source links and the update-source disclosure close the page.
-  assert.ok(similar >= 0)
-  assert.ok(access > similar)
+  // Access is discoverable before related apps and folded unless it changed.
+  const cta = source.indexOf('className="st-dh-acts"')
+  assert.ok(cta >= 0)
+  assert.ok(access > cta && similar > access)
+  assert.match(source, /sensitiveCount.*sensitive/)
   assert.ok(capability > access)
   assert.ok(links > capability)
   assert.ok(disclosure > links)
   assert.match(source, /aria-expanded=\{accessOpen\}/)
   assert.match(source, /hidden=\{!accessOpen\}/)
-  assert.match(source, /setAccessOpen\(accessChanged\)\n  \}, \[item\?\.id, accessChanged\]\)/)
+  assert.match(source, /setAccessOpen\(accessChanged \|\| accessAutoOpen\)\n  \}, \[item\?\.id, accessChanged, accessAutoOpen\]\)/)
+  // Only a short, plain, pre-install list starts open.
+  assert.match(source, /accessAutoOpen = plainAccessCount && !storeInstalled && accessRows\.length <= 3 && !sensitiveCount/)
   assert.match(source, /Update source/)
   assert.match(source, /Installed source revision/)
   assert.match(source, /Last verified/)
@@ -3244,11 +3249,13 @@ test('discovery lists keep what is current and top up instead of going empty', a
   // Updates count only real releases after the first publication.
   const updated = [app('fresh', { published_at: daysAgo(50), released_at: daysAgo(2) }), published('once', 1)]
   assert.deepEqual(recentUpdates(updated, now).map(item => item.id), ['fresh'])
-  // Ratings: one 5-star vote does not beat many 4.8s, and 4 stars+ come first.
+  // Ratings: one 5-star vote does not beat many 4.8s; only apps with a few
+  // ratings of 4 stars or more qualify, and lower-rated apps never top it up.
   const rated = (id, count, average) => app(id, { rating_count: count, rating_average: average })
-  const ratedApps = [rated('single', 1, 5), rated('crowd', 20, 4.8), rated('meh', 5, 3), rated('good', 6, 4.2), rated('ok', 2, 4)]
-  assert.deepEqual(highestRated(ratedApps).map(item => item.id), ['crowd', 'good', 'single', 'ok'])
-  assert.deepEqual(highestRated([rated('meh', 5, 3), rated('low', 3, 2)]).map(item => item.id), ['meh', 'low'], 'never empty while anything is rated')
+  const ratedApps = [rated('single', 1, 5), rated('crowd', 20, 4.8), rated('meh', 5, 3), rated('good', 6, 4.2), rated('fine', 3, 4), rated('ok', 2, 4)]
+  assert.deepEqual(highestRated(ratedApps).map(item => item.id), ['crowd', 'good', 'fine'])
+  assert.deepEqual(highestRated([rated('crowd', 20, 4.8), rated('good', 6, 4.2), rated('single', 1, 5), rated('meh', 5, 3)]).map(item => item.id), [],
+    'too few qualifying apps hide the list instead of ranking one or two early votes')
 })
 
 
@@ -3261,4 +3268,24 @@ test('the stylesheet closes every block it opens, so no rule swallows the ones a
     assert.ok(depth >= 0, 'a block closes before it opens')
   }
   assert.equal(depth, 0)
+})
+test('each Needs you row says why it is there', async () => {
+  const { needsYouReason } = await bundle()
+  assert.match(needsYouReason({ key: 'conflict' }), /^Your edits are safe\. An update is waiting\.$/)
+  assert.match(needsYouReason({ key: 'installed', setupNeedsAttention: true, hasUpdate: true }), /Almost ready: finish its setup\. An update is ready too\./)
+  assert.match(needsYouReason({ key: 'installed', setupNeedsAttention: true }), /Almost ready: finish its setup\./)
+  assert.equal(needsYouReason({ key: 'rejected', statusDetail: 'Moved.' }), 'Moved.')
+  // Unavailable means Möbius's own installed-apps read failed, not the app's source.
+  assert.equal(needsYouReason({ key: 'unavailable' }), 'Möbius couldn’t load your installed apps. Try again.')
+  assert.equal(needsYouReason({ key: 'installed' }), '')
+})
+
+test('a recently updated row says when, in days and then as a date', async () => {
+  const { updatedAgo } = await bundle()
+  const now = new Date(2026, 10, 24, 15).getTime()
+  assert.equal(updatedAgo(new Date(2026, 10, 24, 1).toISOString(), now), 'Updated today')
+  assert.equal(updatedAgo(new Date(2026, 10, 23, 23).toISOString(), now), 'Updated yesterday')
+  assert.equal(updatedAgo(new Date(2026, 10, 20, 12).toISOString(), now), 'Updated 4 days ago')
+  assert.match(updatedAgo(new Date(2026, 8, 1).toISOString(), now), /^Updated \S+/)
+  assert.equal(updatedAgo('', now), '')
 })
