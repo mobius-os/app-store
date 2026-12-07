@@ -1,5 +1,6 @@
 // Library is five tabs under the page title: what needs you, everything
-// installed, waiting updates, saved apps and the apps you publish. The strip
+// installed, waiting updates, saved apps and the apps you publish. A Möbius
+// that can share apps privately adds Invites after Needs you. The strip
 // is an underlined tab row that stays pinned under the Store header while the
 // list scrolls.
 
@@ -12,7 +13,14 @@ export const LIBRARY_TABS = [
   // Publishing lives here: your published apps, and Publish an app.
   { id: 'yours', label: 'Your apps' },
 ]
-const TAB_IDS = new Set(LIBRARY_TABS.map((tab) => tab.id))
+// Apps people shared with you privately. Only on a Möbius with the
+// private-sharing routes; elsewhere the tab does not exist.
+const INVITES_TAB = { id: 'invites', label: 'Invites', counted: true }
+const TAB_IDS = new Set([...LIBRARY_TABS, INVITES_TAB].map((tab) => tab.id))
+
+export function libraryTabsFor({ invites = false } = {}) {
+  return invites ? [LIBRARY_TABS[0], INVITES_TAB, ...LIBRARY_TABS.slice(1)] : LIBRARY_TABS
+}
 const PANEL_ID = 'st-library-panel'
 const tabId = id => `st-libtab-${id}`
 
@@ -30,29 +38,31 @@ export function LibraryPanel({ active, children }) {
 
 // `category` is the Library place the Store remembers. 'all' (the default
 // when Library opens) lands on the first tab with something to act on: Needs
-// you, then Updates, otherwise Installed. Older saved places ('setup') map
-// onto the tab that now holds them.
-export function libraryTabFor(category, counts = {}) {
-  if (TAB_IDS.has(category)) return category
+// you, then Invites (where shown), then Updates, otherwise Installed. Older
+// saved places ('setup') map onto the tab that now holds them, and Invites
+// lands like 'all' where the tab is not shown.
+export function libraryTabFor(category, counts = {}, { invites = false } = {}) {
+  if (TAB_IDS.has(category) && (category !== 'invites' || invites)) return category
   if (category === 'setup') return 'needs'
   if (counts.needs > 0) return 'needs'
+  if (invites && counts.invites > 0) return 'invites'
   if (counts.update > 0) return 'update'
   return 'installed'
 }
 
-export function LibraryTabs({ active, counts = {}, onChange }) {
+export function LibraryTabs({ active, counts = {}, onChange, tabs = LIBRARY_TABS }) {
   const onKeyDown = (event) => {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
     event.preventDefault()
-    const i = LIBRARY_TABS.findIndex((tab) => tab.id === active)
+    const i = tabs.findIndex((tab) => tab.id === active)
     const step = event.key === 'ArrowRight' ? 1 : -1
-    const next = LIBRARY_TABS[(i + step + LIBRARY_TABS.length) % LIBRARY_TABS.length].id
+    const next = tabs[(i + step + tabs.length) % tabs.length].id
     onChange(next)
     event.currentTarget.querySelector(`[data-library-tab="${next}"]`)?.focus()
   }
   return (
     <div className="st-libtabs" role="tablist" aria-label="Library" onKeyDown={onKeyDown}>
-      {LIBRARY_TABS.map(({ id, label, counted }) => {
+      {tabs.map(({ id, label, counted }) => {
         const selected = id === active
         const count = counts[id] || 0
         return (

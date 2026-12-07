@@ -77,6 +77,7 @@ import {
   sortCatalogForDisplay,
   storeListingLink,
   updateCandidateUrlsByInstalledId,
+  installedCatalogItemId,
 } from './domain.js'
 import {
   createAppChat,
@@ -127,11 +128,22 @@ import {
   seedChatMessage,
   SETUP_COMPLETIONS_KEY,
   SYSTEM_SETUP_READY_KEY,
+  acceptPrivateInvite,
+  declinePrivateInvite,
+  leavePrivateApp,
+  sharePrivately,
+  invitePrivatePerson,
+  removePrivatePerson,
+  stopPrivateShare,
 } from './api.js'
+import { privateSharingProblem, sharedByText } from './private-sharing.js'
+import { usePrivateSharing } from './ui/usePrivateSharing.js'
+import { InviteInstallSheet, PrivateInvitesPanel } from './ui/PrivateInvites.jsx'
+import { PrivateShareSheet } from './ui/PrivateShareSheet.jsx'
 import { CatalogList } from './ui/CatalogList.jsx'
 import { CatalogCard } from './ui/CatalogCard.jsx'
 import { ResolveAllButton, UpdateAllButton } from './ui/LibraryActions.jsx'
-import { LibraryPanel, LibraryTabs, libraryTabFor } from './ui/LibraryTabs.jsx'
+import { LibraryPanel, LibraryTabs, libraryTabFor, libraryTabsFor } from './ui/LibraryTabs.jsx'
 import { CatalogSkeleton } from './ui/CatalogSkeleton.jsx'
 import { DetailView } from './ui/DetailView.jsx'
 import { PublisherTab, publishStepHeading } from './ui/PublisherTab.jsx'
@@ -330,7 +342,8 @@ function sameUpdateCheck(left, right) {
     left.candidateSourceDigest === right.candidateSourceDigest &&
     left.candidateRejected?.code === right.candidateRejected?.code &&
     left.candidateRejected?.message === right.candidateRejected?.message &&
-    left.checkedAt === right.checkedAt
+    left.checkedAt === right.checkedAt &&
+    left.sourceAccess === right.sourceAccess
 }
 
 function knownPendingUpdateState(check) {
@@ -454,6 +467,10 @@ export default function App({ appId, token }) {
   const shelfScrollRef = useRef({})
   const homeScrollRef = useRef(0)
   const [category, setCategory] = useState(savedLocation?.tab === 'library' ? savedLocation.category : 'all')
+  // Private sharing: Library › Invites, "Shared by" on shared apps, and Share
+  // privately in Your apps. All of it stays hidden on a Möbius without the
+  // routes (see usePrivateSharing).
+  const privateSharing = usePrivateSharing({ token, sharesWanted: tab === 'library' && category === 'yours' })
   // The selected category in the Apps and Games tabs; each tab keeps its own.
   const [shelfCategories, setShelfCategories] = useState(() => ({
     apps: savedLocation?.tab === 'apps' ? savedLocation.category : 'all',
@@ -2454,6 +2471,13 @@ export default function App({ appId, token }) {
       ...otherInstalledCatalog.filter((item) => remainingInstalledIds.has(item.id)),
     ]), communityCategories)
   }, [listedCatalog, otherInstalledCatalog, otherInstalledCatalogSources, communityCategories])
+  // Apps shared privately with this owner live only in their Library: never
+  // in Discover, Apps, Games or Search.
+  const discoveryCatalog = useMemo(() => {
+    if (!privateSharing.sharedBy.size) return displayCatalog
+    const privateItemIds = new Set([...privateSharing.sharedBy.keys()].map(installedCatalogItemId))
+    return displayCatalog.filter(item => !privateItemIds.has(item.id))
+  }, [displayCatalog, privateSharing.sharedBy])
   const detailCommunityFeedback = communityFeedbackOf(detail)
   const detailCommunityFeedbackKey = detailCommunityFeedback
     ? `${detailCommunityFeedback.id}:${detailCommunityFeedback.revision_id}`
@@ -2478,6 +2502,125 @@ export default function App({ appId, token }) {
 
   // The Store's own update: a Library row, counted in Update all.
   const selfUpdate = useSelfUpdate({ appId, token })
+
+  // Invites: Accept answers GitHub's invitation, then the accepted app goes
+  // through the Store's ordinary access review and install. Closing that
+  // sheet keeps the accepted app in Invites (Get or Leave) instead of
+  // stranding it.
+  const [inviteBusy, setInviteBusy] = useState(null)
+  const [inviteInstall, setInviteInstall] = useState(null)  // { entry, review, busy, error }
+  const [shareSheetApp, setShareSheetApp] = useState(null)
+  const openGithubSettings = useCallback(() => openSettings('github'), [openSettings])
+  const reviewInviteInstall = useCallback(async (entry) => {
+    const checking = { status: 'loading', preview: null, error: '' }
+    const current = state => state?.entry.repository === entry.repository
+    setInviteInstall(state => current(state) ? { ...state, review: checking, error: '' } : state)
+    let review
+    try {
+      review = { status: 'ready', preview: await previewApp({ manifest_url: entry.manifestUrl, token }), error: '' }
+    } catch (error) {
+      review = { status: 'error', preview: null, error: error.message || 'This app’s access could not be checked.' }
+    }
+    setInviteInstall(state => current(state) && state.review === checking ? { ...state, review } : state)
+  }, [token])
+  const openInviteInstall = useCallback((entry) => {
+    setInviteInstall({ entry, review: { status: 'loading', preview: null, error: '' }, busy: false, error: '' })
+    void reviewInviteInstall(entry)
+  }, [reviewInviteInstall])
+  const handleAcceptInvite = async (invite) => {
+    if (inviteBusy) return
+    setInviteBusy(invite.id)
+    try {
+      const accepted = await acceptPrivateInvite(token, invite.id)
+      const entry = {
+        repository: accepted.repository || invite.repository, manifestUrl: accepted.manifestUrl,
+        appName: invite.appName, from: invite.from, acceptedAt: new Date().toISOString(),
+      }
+      privateSharing.rememberAccepted(entry)
+      privateSharing.dropInvite(invite.id)
+      openInviteInstall(entry)
+    } catch (error) {
+      setToast({ kind: 'error', message: privateSharingProblem(error).message })
+      void privateSharing.refreshInvites()
+    } finally {
+      setInviteBusy(null)
+    }
+  }
+  const handleDeclineInvite = async (invite) => {
+    if (inviteBusy) return
+    setInviteBusy(invite.id)
+    try {
+      await declinePrivateInvite(token, invite.id)
+      privateSharing.dropInvite(invite.id)
+      setToast({ kind: 'success', message: invite.expired ? 'Removed from Invites' : 'Invite declined' })
+    } catch (error) {
+      setToast({ kind: 'error', message: privateSharingProblem(error).message })
+      void privateSharing.refreshInvites()
+    } finally {
+      setInviteBusy(null)
+    }
+  }
+  const handleLeavePrivate = async (entry) => {
+    if (inviteBusy) return
+    const sheet = state => state?.entry.repository === entry.repository
+    setInviteBusy(entry.repository)
+    setInviteInstall(state => sheet(state) ? { ...state, busy: 'leave', error: '' } : state)
+    try {
+      await leavePrivateApp(token, entry.repository)
+      privateSharing.forgetAccepted(entry.repository)
+      setInviteInstall(state => sheet(state) ? null : state)
+      const who = entry.from?.login ? `@${entry.from.login}` : 'its owner'
+      setToast({ kind: 'success', message: `You left ${entry.appName}. ${who} can invite you again.` })
+    } catch (error) {
+      const message = privateSharingProblem(error).message
+      setInviteInstall(state => sheet(state) ? { ...state, busy: false, error: message } : state)
+      if (inviteInstall?.entry.repository !== entry.repository) setToast({ kind: 'error', message })
+    } finally {
+      setInviteBusy(null)
+    }
+  }
+  const handleGetPrivate = async () => {
+    const current = inviteInstall
+    const digest = checkedInstallDigest(current?.review)
+    if (!current || !digest || current.busy || busy || freshInstallRef.current) return
+    const { entry } = current
+    const sheet = state => state?.entry === entry
+    freshInstallRef.current = true
+    setBusy(true)
+    setInviteInstall(state => sheet(state) ? { ...state, busy: 'install', error: '' } : state)
+    try {
+      const result = await installApp({ manifest_url: entry.manifestUrl, reviewed_capability_digest: digest, token })
+      if (result.id) {
+        checkGenerationsRef.current.set(String(result.id), ++checkGenerationRef.current)
+        setUpdateChecks(prev => mergeUpdateChecks(prev, {
+          [result.id]: { available: false, pendingUpdateState: 'none', upstreamVersion: result.version || null },
+        }))
+      }
+      privateSharing.forgetAccepted(entry.repository)
+      setInviteInstall(state => sheet(state) ? null : state)
+      window.mobius?.signal?.('app_installed', { slug: result.id || entry.repository })
+      setToast({
+        kind: 'success',
+        message: `${result.name || entry.appName} installed.`,
+        action: result.id ? { label: 'Open App', onClick: () => handleOpenInstalled(result.id) } : null,
+      })
+      await Promise.allSettled([refreshInstalled(), privateSharing.refreshReceived()])
+    } catch (error) {
+      setInviteInstall(state => !sheet(state) ? state : error.code === 'capability_changed'
+        ? { ...state, busy: false, review: { status: 'refused', preview: error.preview } }
+        : { ...state, busy: false, error: error.message || 'This app could not be installed.' })
+      if (error.code !== 'capability_changed') window.mobius?.signal?.('error', { message: error.message || String(error), source: 'install' })
+    } finally {
+      freshInstallRef.current = false
+      setBusy(false)
+    }
+  }
+  const privateShareActions = useMemo(() => ({
+    share: appId => sharePrivately(token, appId),
+    invite: (appId, login) => invitePrivatePerson(token, appId, login),
+    remove: (appId, login) => removePrivatePerson(token, appId, login),
+    stop: appId => stopPrivateShare(token, appId),
+  }), [token])
   // Publishing and reviews need a linked mobius.you account with a handle.
   // Signing in and choosing the handle happen in Settings › Accounts › Möbius.
   const openMobiusAccount = useCallback(() => openSettings('mobius-account'), [openSettings])
@@ -2599,8 +2742,8 @@ export default function App({ appId, token }) {
 
 
   const visibleCatalog = useMemo(
-    () => filterCatalog(displayCatalog, { query }),
-    [displayCatalog, query],
+    () => filterCatalog(discoveryTab ? discoveryCatalog : displayCatalog, { query }),
+    [discoveryTab, discoveryCatalog, displayCatalog, query],
   )
 
   const libraryCatalog = useMemo(
@@ -2646,8 +2789,14 @@ export default function App({ appId, token }) {
     update: listedUpdates.length + (selfListedInUpdates ? 1 : 0),
     installed: libraryCatalog.length,
     saved: savedApps.items.length,
+    // Invites the owner can still accept, or accepted apps not installed yet.
+    invites: privateSharing.waiting,
   }
-  const libraryTab = query.trim() ? 'installed' : libraryTabFor(category, libraryCounts)
+  const libraryTabList = libraryTabsFor({ invites: privateSharing.invitesAvailable })
+  const libraryTab = query.trim() ? 'installed'
+    : libraryTabFor(category, libraryCounts, { invites: privateSharing.invitesAvailable })
+  // Installed apps someone shared privately, by catalog item.
+  const sharedFor = item => (item ? privateSharing.sharedBy.get(String(lifecycleById.get(item.id)?.installedApp?.id)) || null : null)
 
   useEffect(() => {
     const nav = window.mobius?.nav
@@ -2689,11 +2838,11 @@ export default function App({ appId, token }) {
       setIntentDestination(next)
     }
     async function openDestination() {
-      if (destination.kind === 'updates') {
+      if (destination.kind === 'updates' || destination.kind === 'invites') {
         closeDetail()
         closeCollection()
         selectTab('library')
-        setCategory('update')
+        setCategory(destination.kind === 'updates' ? 'update' : 'invites')
         setQuery('')
       } else if (destination.kind === 'collection') {
         await openCollection(destination.collectionId, signal)
@@ -2738,7 +2887,7 @@ export default function App({ appId, token }) {
   // Detail view replaces the main layout when set.
   const topCategories = (() => {
     const counts = new Map()
-    for (const item of displayCatalog) { const id = catalogCategory(item); counts.set(id, (counts.get(id) || 0) + 1) }
+    for (const item of discoveryCatalog) { const id = catalogCategory(item); counts.set(id, (counts.get(id) || 0) + 1) }
     return [...counts].map(([id, count]) => ({ category: storeCategory(id), count }))
       .filter((entry) => entry.category).sort((a, b) => b.count - a.count)
   })()
@@ -2816,7 +2965,7 @@ export default function App({ appId, token }) {
     if (!item) return null
     const developer = catalogPublisher(item)
     const category = catalogCategory(item)
-    const others = displayCatalog.filter((entry) => entry.id !== item.id && entry.manifest)
+    const others = discoveryCatalog.filter((entry) => entry.id !== item.id && entry.manifest)
     return {
       byDeveloper: others.filter((entry) => catalogPublisher(entry) === developer),
       similar: others.filter((entry) => catalogCategory(entry) === category && catalogPublisher(entry) !== developer),
@@ -2938,6 +3087,8 @@ export default function App({ appId, token }) {
           systemSetupReady={systemSetupReady}
           related={relatedFor(detail)}
           renderRow={renderDetailRow}
+          shared={sharedFor(detail)}
+          sourceRemoved={updateChecks[lifecycleById.get(detail.id)?.installedApp?.id]?.sourceAccess === 'removed'}
           onOpenDeveloper={openDeveloper}
           onOpenCategory={(id) => {
             const kind = storeCategory(id)?.kind
@@ -3077,6 +3228,7 @@ export default function App({ appId, token }) {
   const inCategory = (tab === 'apps' || tab === 'games') && (shelfCategories[tab] || 'all') !== 'all'
   const showLibraryTabs = tab === 'library' && !query.trim()
   const yourAppsOpen = tab === 'library' && libraryTab === 'yours'
+  const invitesOpen = showLibraryTabs && libraryTab === 'invites'
   // A creator page is opened from an app page and sits above it, so it looks
   // like one: its own Back link, without the Store's tabs above or below.
   const creatorOpen = discoveryTab && String(activeCollection || '').startsWith('dev:')
@@ -3200,7 +3352,7 @@ export default function App({ appId, token }) {
           </button>
         ) : null}
         {showLibraryTabs ? (
-          <LibraryTabs active={libraryTab} counts={libraryCounts}
+          <LibraryTabs active={libraryTab} counts={libraryCounts} tabs={libraryTabList}
             onChange={(next) => {
               setCategory(next)
               showPublishStep('home')
@@ -3208,7 +3360,7 @@ export default function App({ appId, token }) {
             }} />
         ) : null}
         <LibraryPanel active={showLibraryTabs ? libraryTab : null}>
-        {(discoveryTab || (tab === 'library' && !yourAppsOpen)) && !(tab === 'search' && !query.trim()) && (
+        {(discoveryTab || (tab === 'library' && !yourAppsOpen && !invitesOpen)) && !(tab === 'search' && !query.trim()) && (
           <>
             {loadingCatalog
               ? <CatalogSkeleton layout={tab === 'library' ? 'list' : 'discover'} count={tab === 'library' ? 8 : 6} />
@@ -3348,16 +3500,23 @@ export default function App({ appId, token }) {
                     lifecycleById={lifecycleById}
                     layout={tab === 'library' ? 'list' : 'grid'}
                     searchQuery={query}
-                    allItems={displayCatalog}
+                    allItems={discoveryTab ? discoveryCatalog : displayCatalog}
                     creatorFilter={creatorFilter}
                     onCreatorFilter={(name, value) => setCreatorFilter({ name, value })}
                     updateStages={updateStages}
                     savedItems={tab === 'library' && !query.trim() ? savedApps.items : []}
                     savedStatus={savedApps.status}
+                    bylineFor={tab === 'library' ? item => sharedByText(sharedFor(item)) : null}
                   />
                 </>}
           </>
         )}
+        {invitesOpen ? (
+          <PrivateInvitesPanel invites={privateSharing.invites} pendingInstalls={privateSharing.pendingInstalls}
+            privateAccess={privateSharing.privateAccess} busyId={inviteBusy}
+            onAccept={handleAcceptInvite} onDecline={handleDeclineInvite} onGet={openInviteInstall}
+            onLeave={handleLeavePrivate} onOpenGithubSettings={openGithubSettings} token={token} />
+        ) : null}
         {yourAppsOpen && (
           <PublisherTab
             view={publishView}
@@ -3399,6 +3558,11 @@ export default function App({ appId, token }) {
             onPublishSpotlight={handlePublishSpotlight}
             onOpenMobiusAccount={openMobiusAccount}
             contributeAvailable={!!contributeApp}
+            privateSharing={{
+              available: privateSharing.sharesAvailable,
+              sharesByAppId: privateSharing.sharesByAppId,
+              onOpen: setShareSheetApp,
+            }}
             onOpenContributions={(localAppId) => openInstalledApp(
               contributeApp.id,
               localAppId ? {} : { intent: 'reviews:queue' },
@@ -3451,6 +3615,17 @@ export default function App({ appId, token }) {
         />
       )}
 
+      {inviteInstall ? (
+        <InviteInstallSheet entry={inviteInstall.entry} review={inviteInstall.review} busy={inviteInstall.busy}
+          error={inviteInstall.error} onGet={handleGetPrivate} onLeave={() => handleLeavePrivate(inviteInstall.entry)}
+          onClose={() => setInviteInstall(null)} onRetryReview={() => reviewInviteInstall(inviteInstall.entry)} token={token} />
+      ) : null}
+      {shareSheetApp ? (
+        <PrivateShareSheet app={shareSheetApp} share={privateSharing.sharesByAppId.get(String(shareSheetApp.id)) || null}
+          github={privateSharing.shares.github} loadError={privateSharing.shares.error} actions={privateShareActions}
+          onChanged={privateSharing.refreshShares} onToast={message => setToast({ kind: 'success', message })}
+          onOpenGithubSettings={openGithubSettings} onClose={() => setShareSheetApp(null)} token={token} />
+      ) : null}
       {updateAgentRequest && <UpdateAgentChooser token={token} title={updateAgentRequest.title} onStart={updateAgentRequest.run} onCancel={() => setUpdateAgentRequest(null)} />}
       <Toast toast={toast} onDismiss={() => setToast(null)} />
     </div>

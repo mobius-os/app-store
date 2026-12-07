@@ -497,6 +497,9 @@ export async function fetchUpdateCheck(appId, token, candidateManifestUrl = '') 
         ? { code: String(body.candidate_rejected.code || ''), message: body.candidate_rejected.message }
         : null,
       checkedAt: body?.checked_at || null,
+      // "removed": the app's private source no longer lets this owner read
+      // it (its sharer removed them or stopped sharing). Updates stop there.
+      ...(body?.source_access === 'removed' ? { sourceAccess: 'removed' } : {}),
     }
   } catch {
     return null
@@ -1339,4 +1342,252 @@ export function githubRefOf(manifestUrl) {
   } catch {
     return null
   }
+}
+
+// ── Private sharing ──────────────────────────────────────────────────────────
+// Platform routes (see the private-sharing contract): the sharer's
+// /api/private-shares and the invitee's /api/private-invites. Every call and
+// every response shape the Store relies on lives in this block, so a platform
+// shape change is adjusted here and nowhere else. Callers receive the small
+// camelCase shapes below, never raw responses.
+//
+// Other Möbius servers do not have these routes yet. A list read answering
+// FastAPI's generic 404/405 (no `code`) means "not on this Möbius", and the
+// Store then hides Share privately and Invites entirely, as it already falls
+// back when the update-batch routes are missing. A 404 or 409 that names a
+// `code` (github_user_not_found, github_private_access_required) is a real
+// answer from routes that exist.
+
+// The platform answers `{detail, code}` (code beside a string detail) or
+// FastAPI's `{detail: {code, message}}`; both read the same way here.
+// `problems` carries publication_check_failed's list, whatever it is called.
+export function privateSharingError(status, text, fallback = '') {
+  let body = null
+  try { body = text ? JSON.parse(text) : null } catch {}
+  const detail = body && typeof body === 'object' && 'detail' in body ? body.detail : body
+  const nested = detail && typeof detail === 'object' && !Array.isArray(detail) ? detail : {}
+  const code = [body?.code, nested.code].find(value => typeof value === 'string' && value) || null
+  const message = (typeof detail === 'string' && detail.trim())
+    || (typeof nested.message === 'string' && nested.message.trim())
+    || (typeof body?.message === 'string' && body.message.trim())
+    || (!body && text && !/^\s*</.test(text) ? String(text).trim().slice(0, 300) : '')
+    || fallback || `HTTP ${status}`
+  const list = [body?.problems, nested.problems, nested.checklist, body?.checklist, nested.issues, body?.issues]
+    .find(Array.isArray) || []
+  const problems = list
+    .filter(item => !(item && typeof item === 'object' && item.done === true))
+    .map(item => (typeof item === 'string' ? item
+      : [item?.label || item?.title, item?.message || item?.detail].filter(value => typeof value === 'string' && value).join(': ')))
+    .filter(Boolean)
+  const error = new Error(message)
+  error.status = status
+  error.code = code
+  error.detail = detail
+  error.problems = problems
+  return error
+}
+
+// A list read that tells us this Möbius has no private-sharing routes.
+// Only for GET list probes: a mutation's plain 404 ("App not found.") is an
+// ordinary failure, not absence.
+export function privateRoutesMissing(error) {
+  return !!error && (error.status === 404 || error.status === 405 || error.malformed === true) && !error.code
+}
+
+async function privateSharingRequest(token, path, { method = 'GET', body, fallback } = {}) {
+  const res = await fetch(path, {
+    method,
+    headers: {
+      ...communityHeaders(token),
+      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+    },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  })
+  if (!res.ok) throw privateSharingError(res.status, await res.text().catch(() => ''), fallback)
+  if (res.status === 204) return null
+  const text = await res.text().catch(() => '')
+  if (!text) return null
+  try {
+    return JSON.parse(text)
+  } catch {
+    // An HTML page where JSON belongs: a server that routes /api/* to its app
+    // shell rather than to these routes.
+    const error = new Error(fallback || 'Unexpected answer from Möbius.')
+    error.status = res.status
+    error.malformed = true
+    throw error
+  }
+}
+
+const trimmed = value => (typeof value === 'string' ? value.trim() : '')
+const PERSON_STATUSES = new Set(['invited', 'joined', 'expired'])
+const RECEIVED_ACCESS = new Set(['ok', 'removed', 'unknown'])
+
+// GET /api/private-shares `github`: {connected, login, private_access}.
+function privateGithub(raw) {
+  return {
+    connected: raw?.connected === true,
+    login: trimmed(raw?.login),
+    privateAccess: raw?.private_access === true,
+  }
+}
+
+// Person: {login, avatar_url, status: invited|joined|expired, invited_at,
+// expires_at (only while invited)}.
+export function privatePerson(raw) {
+  const login = trimmed(raw?.login)
+  if (!login) return null
+  return {
+    login,
+    avatarUrl: trimmed(raw.avatar_url),
+    status: PERSON_STATUSES.has(raw.status) ? raw.status : 'invited',
+    invitedAt: trimmed(raw.invited_at),
+    expiresAt: trimmed(raw.expires_at),
+  }
+}
+
+// Share: {app_id, app_name, repository, repository_url, sent_commit,
+// source_commit, accepted_commit, has_unsent_changes, sent_at,
+// people: [Person], people_available}. `people_available` is false when
+// GitHub could not list them (then `people` is empty, not "nobody").
+export function privateShare(raw) {
+  if (raw?.app_id == null || raw.app_id === '') return null
+  return {
+    appId: String(raw.app_id),
+    appName: trimmed(raw.app_name),
+    repository: trimmed(raw.repository),
+    repositoryUrl: trimmed(raw.repository_url),
+    sentCommit: trimmed(raw.sent_commit),
+    acceptedCommit: trimmed(raw.accepted_commit),
+    hasUnsentChanges: raw.has_unsent_changes === true,
+    sentAt: trimmed(raw.sent_at),
+    people: (Array.isArray(raw.people) ? raw.people : []).map(privatePerson).filter(Boolean),
+    peopleAvailable: raw.people_available !== false,
+  }
+}
+
+// Invite: {id, repository, from: {login, avatar_url}, app_name, summary,
+// invited_at, expired}.
+export function privateInvite(raw) {
+  if (raw?.id == null || raw.id === '') return null
+  const repository = trimmed(raw.repository)
+  return {
+    id: String(raw.id),
+    repository,
+    from: { login: trimmed(raw.from?.login), avatarUrl: trimmed(raw.from?.avatar_url) },
+    appName: trimmed(raw.app_name) || repository.split('/').pop() || 'Shared app',
+    summary: trimmed(raw.summary),
+    invitedAt: trimmed(raw.invited_at),
+    expired: raw.expired === true,
+  }
+}
+
+// One installed app whose source is a private GitHub repository:
+// {app_id, repository, from_login, access: ok|removed|unknown}.
+export function receivedPrivateApp(raw) {
+  if (raw?.app_id == null || raw.app_id === '') return null
+  return {
+    appId: String(raw.app_id),
+    repository: trimmed(raw.repository),
+    fromLogin: trimmed(raw.from_login),
+    access: RECEIVED_ACCESS.has(raw.access) ? raw.access : 'unknown',
+  }
+}
+
+// Reads resolve to `{ available: false }` on a Möbius without the routes and
+// throw on any other failure, so a caller keeps what it last knew.
+const UNAVAILABLE = Object.freeze({ available: false })
+
+export async function loadPrivateShares(token) {
+  try {
+    const body = await privateSharingRequest(token, '/api/private-shares', { fallback: 'Private shares could not be loaded.' })
+    if (!body || typeof body !== 'object' || !Array.isArray(body.shares)) return UNAVAILABLE
+    return { available: true, github: privateGithub(body.github), shares: body.shares.map(privateShare).filter(Boolean) }
+  } catch (error) {
+    if (privateRoutesMissing(error)) return UNAVAILABLE
+    if (error.code === 'github_private_access_required') {
+      return { available: true, github: { connected: true, login: '', privateAccess: false }, shares: [] }
+    }
+    throw error
+  }
+}
+
+export async function loadPrivateInvites(token) {
+  try {
+    const body = await privateSharingRequest(token, '/api/private-invites', { fallback: 'Invites could not be loaded.' })
+    if (!body || typeof body !== 'object' || !Array.isArray(body.invites)) return UNAVAILABLE
+    return { available: true, privateAccess: true, invites: body.invites.map(privateInvite).filter(Boolean) }
+  } catch (error) {
+    if (privateRoutesMissing(error)) return UNAVAILABLE
+    if (error.code === 'github_private_access_required') return { available: true, privateAccess: false, invites: [] }
+    throw error
+  }
+}
+
+export async function loadReceivedPrivateApps(token) {
+  try {
+    const body = await privateSharingRequest(token, '/api/private-invites/received', { fallback: 'Shared apps could not be checked.' })
+    const rows = Array.isArray(body) ? body : Array.isArray(body?.apps) ? body.apps : null
+    if (!rows) return UNAVAILABLE
+    return { available: true, apps: rows.map(receivedPrivateApp).filter(Boolean) }
+  } catch (error) {
+    if (privateRoutesMissing(error)) return UNAVAILABLE
+    if (error.code === 'github_private_access_required') return { available: true, apps: [] }
+    throw error
+  }
+}
+
+// First call creates the private repository; later calls send the app's
+// current accepted version ("Send update"). Resolves to the Share.
+export async function sharePrivately(token, appId, { repositoryName = '' } = {}) {
+  const body = await privateSharingRequest(token, `/api/private-shares/${encodeURIComponent(appId)}`, {
+    method: 'POST',
+    body: repositoryName ? { repository_name: repositoryName } : {},
+    fallback: 'This app could not be shared.',
+  })
+  return privateShare(body)
+}
+
+export async function invitePrivatePerson(token, appId, login) {
+  const body = await privateSharingRequest(token, `/api/private-shares/${encodeURIComponent(appId)}/people`, {
+    method: 'POST', body: { login }, fallback: 'That person could not be invited.',
+  })
+  return privatePerson(body)
+}
+
+// Cancels a pending invitation or removes someone who joined.
+export async function removePrivatePerson(token, appId, login) {
+  await privateSharingRequest(token, `/api/private-shares/${encodeURIComponent(appId)}/people/${encodeURIComponent(login)}`, {
+    method: 'DELETE', fallback: 'That person could not be removed.',
+  })
+}
+
+// Removes everyone; the private repository stays on the sharer's GitHub.
+export async function stopPrivateShare(token, appId) {
+  await privateSharingRequest(token, `/api/private-shares/${encodeURIComponent(appId)}`, {
+    method: 'DELETE', fallback: 'Sharing could not be stopped.',
+  })
+}
+
+// Accepting on GitHub is what lets this Möbius read the app; the Store then
+// runs its ordinary access review and install with `manifestUrl`.
+export async function acceptPrivateInvite(token, inviteId) {
+  const body = await privateSharingRequest(token, `/api/private-invites/${encodeURIComponent(inviteId)}/accept`, {
+    method: 'POST', fallback: 'This invite could not be accepted.',
+  })
+  const manifestUrl = validateManifestUrl(body?.manifest_url)
+  return { repository: trimmed(body?.repository), manifestUrl }
+}
+
+export async function declinePrivateInvite(token, inviteId) {
+  await privateSharingRequest(token, `/api/private-invites/${encodeURIComponent(inviteId)}/decline`, {
+    method: 'POST', fallback: 'This invite could not be declined.',
+  })
+}
+
+// Gives back access after accepting (Not now, or Leave).
+export async function leavePrivateApp(token, repository) {
+  await privateSharingRequest(token, '/api/private-invites/leave', {
+    method: 'POST', body: { repository }, fallback: 'You could not leave this app.',
+  })
 }

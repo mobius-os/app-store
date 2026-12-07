@@ -26,7 +26,8 @@ import {
 } from '../domain.js'
 import { ListingChecklist, ListingEditor } from './ListingEditor.jsx'
 import { PublishCheck } from './PublishCheck.jsx'
-import { PublishedAppPage, YourAppsList } from './PublishedApps.jsx'
+import { LocalAppPage, LocalAppsList, PublishedAppPage, YourAppsList } from './PublishedApps.jsx'
+import { shareStatusLine } from '../private-sharing.js'
 import { SpotlightEditor } from './SpotlightEditor.jsx'
 
 // Preview preparation crosses an async boundary while the owner can navigate
@@ -165,6 +166,9 @@ export function PublisherTab({
   // host Back gesture can move between them.
   view = 'home',
   onViewChange,
+  // Share privately, where this Möbius supports it:
+  // { available, sharesByAppId, onOpen(app) }.
+  privateSharing = null,
 }) {
   const apps = publishableApps(installed).sort((left, right) => (
     Date.parse(right.updated_at || '') - Date.parse(left.updated_at || '')
@@ -237,6 +241,12 @@ export function PublisherTab({
   const published = publishedEntries(installed, publicationStates, publicationListings)
   useEffect(() => { onRefreshPublicationStates() }, [onRefreshPublicationStates])
   const openEntry = published.find((entry) => entry.app.id === openAppId) || null
+  // Your apps that are not in the Store can be shared privately instead.
+  const canSharePrivately = privateSharing?.available === true
+  const publishedIds = new Set(published.map((entry) => entry.app.id))
+  const localApps = canSharePrivately ? apps.filter((app) => !publishedIds.has(app.id)) : []
+  const openLocal = !openEntry && canSharePrivately ? localApps.find((app) => app.id === openAppId) || null : null
+  const localStatus = (app) => shareStatusLine(privateSharing?.sharesByAppId?.get(String(app.id)))
   const acceptedCommit = String(preview?.accepted_commit || '')
   // Checks live in this Store's app storage; without it there is nothing to
   // check with, and publishing stays available.
@@ -876,17 +886,36 @@ export function PublisherTab({
           onLoadReviews={onLoadReviews}
           onViewInStore={onViewInStore}
         />
+      ) : view === 'app' && openLocal ? (
+        <LocalAppPage
+          app={openLocal}
+          status={localStatus(openLocal)}
+          onBack={() => { setView('home'); setOpenAppId(null) }}
+          onSharePrivately={() => privateSharing.onOpen(openLocal)}
+          onPublish={() => prepare(openLocal)}
+          publishDisabled={!!publishingId || !signedIn || !githubReady}
+        />
       ) : view !== 'choose' ? (
-        published.length ? (
-          <YourAppsList entries={published}
-                        onOpen={(app) => { setOpenAppId(app.id); setView('app'); onNavigate?.() }} />
-        ) : (
-          <div className="st-empty">
-            <div className="st-empty-title">You haven’t published an app yet</div>
-            <p className="st-empty-text">Pick one of your apps and share it with everyone on Möbius.</p>
-            <button type="button" className="st-btn st-btn-primary" data-focus-return="publish-first" onClick={() => setView('choose')}>Publish an app</button>
-          </div>
-        )
+        <>
+          {published.length ? (
+            <YourAppsList entries={published}
+                          onOpen={(app) => { setOpenAppId(app.id); setView('app'); onNavigate?.() }} />
+          ) : (
+            <div className="st-empty">
+              <div className="st-empty-title">You haven’t published an app yet</div>
+              <p className="st-empty-text">Pick one of your apps and share it with everyone on Möbius.</p>
+              <button type="button" className="st-btn st-btn-primary" data-focus-return="publish-first" onClick={() => setView('choose')}>Publish an app</button>
+            </div>
+          )}
+          {localApps.length ? (
+            <section className="st-pv-local" aria-labelledby="st-pv-local-title">
+              <h2 id="st-pv-local-title">Not in the Store</h2>
+              <p className="st-pv-hint">Share one privately with people you choose, or publish it.</p>
+              <LocalAppsList apps={localApps} statusFor={localStatus}
+                onOpen={(app) => { setOpenAppId(app.id); setView('app'); onNavigate?.() }} />
+            </section>
+          ) : null}
+        </>
       ) : (
         <>
           <span className="st-sr-only" role="status">{apps.length > 0 && !visibleApps.length ? 'No matching apps' : ''}</span>

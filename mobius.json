@@ -82,7 +82,11 @@
     "sleep.js",
     "focus-return.js",
     "ui/PublishCheck.jsx",
-    "ui/PublishedApps.jsx"
+    "ui/PublishedApps.jsx",
+    "private-sharing.js",
+    "ui/usePrivateSharing.js",
+    "ui/PrivateInvites.jsx",
+    "ui/PrivateShareSheet.jsx"
   ],
   "static_assets": {
     "previews/artifacts-screen.webp": "listing-assets/artifacts-screen.webp",

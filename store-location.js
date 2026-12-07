@@ -10,7 +10,7 @@ const COLLECTION_IDS = new Set([...EDITORIAL_COLLECTIONS.map(({ id }) => id), ..
 const TABS = new Set(['browse', 'apps', 'games', 'search', 'library'])
 const DISCOVERY_TABS = new Set(['browse', 'apps', 'games', 'search'])
 const CATEGORY_IDS = new Set(STORE_CATEGORY_IDS)
-const FILTERS = new Set(['all', 'needs', 'installed', 'update', 'saved', 'yours', 'setup'])
+const FILTERS = new Set(['all', 'invites', 'needs', 'installed', 'update', 'saved', 'yours', 'setup'])
 const QUERY_MAX = 200
 const ID = /^[a-z0-9][a-z0-9:._-]{0,127}$/i
 

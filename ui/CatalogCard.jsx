@@ -151,7 +151,7 @@ function cardVariantClass(variant) {
 // interactive lift (hover/focus) lives in CSS pseudo-classes via
 // .st-card:has(.st-card-open:hover/:focus-visible), not JS state, so the
 // grid no longer rerenders a tile on every pointer move.
-export function CatalogCard({ item, installed, updateChecks = {}, onPick, onRetry, onUpdate, onOpenInstalled, onRateApp, onUninstall, pickOpensApp = false, onRetryInstalled, busy, busyActionKind, blocked, error, onRetryError = null, onReviewUpdate, onAskAgentError, askingAgentAboutError = false, token, installedUnavailable = false, setupCompletions = {}, systemSetupReady = false, layout = 'grid', updateStage = null, showRatingCount = false }) {
+export function CatalogCard({ item, installed, updateChecks = {}, onPick, onRetry, onUpdate, onOpenInstalled, onRateApp, onUninstall, pickOpensApp = false, onRetryInstalled, busy, busyActionKind, blocked, error, onRetryError = null, onReviewUpdate, onAskAgentError, askingAgentAboutError = false, token, installedUnavailable = false, setupCompletions = {}, systemSetupReady = false, layout = 'grid', updateStage = null, showRatingCount = false, byline = '' }) {
   const m = item.manifest
 
   if (!m) {
@@ -285,7 +285,7 @@ export function CatalogCard({ item, installed, updateChecks = {}, onPick, onRetr
         <div className="st-card-desc">{description}</div>
       ) : null}
       {(layout === 'compact' || layout === 'list' || layout === 'row') ? (
-        <CardByline item={item} showRatingCount={showRatingCount} state={layout === 'compact' || layout === 'row' ? lifecycle.cardVariant : ''} />
+        <CardByline item={item} showRatingCount={showRatingCount} state={layout === 'compact' || layout === 'row' ? lifecycle.cardVariant : ''} publisher={byline} />
       ) : null}
       {/* A browse row opens the app page, which owns the one Get button; a
           ready installed app launches from its Library row. Maintenance
@@ -360,8 +360,9 @@ export function InstalledSeal() {
 }
 
 // One quiet line under a row: the app's category, its rating and installs when
-// there are real numbers, whether it is installed, and who publishes it.
-function CardByline({ item, state = '', showRatingCount }) {
+// there are real numbers, whether it is installed, and who publishes it
+// (`publisher` names it instead, e.g. "Shared by @login" for a shared app).
+function CardByline({ item, state = '', showRatingCount, publisher = '' }) {
   const category = storeCategory(catalogCategory(item))
   const feedback = communityFeedbackOf(item)
   const count = feedback?.rating_count || 0
@@ -379,7 +380,7 @@ function CardByline({ item, state = '', showRatingCount }) {
       {installsLabel(item) ? <span className="st-card-installs">{installsLabel(item)}</span> : null}
       {state === 'update' ? <span className="st-card-installed is-update">Update available</span>
         : state === 'installed' ? <span className="st-card-installed">Installed</span>
-          : <span className="st-card-publisher">{catalogPublisher(item)}</span>}
+          : <span className="st-card-publisher">{publisher || catalogPublisher(item)}</span>}
     </div>
   )
 }

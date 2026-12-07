@@ -2912,4 +2912,79 @@ button.st-dh-dev:hover { text-decoration: underline; }
 /* Library rows hide the seal because the tab already says installed; Saved
    mixes installed and not-yet-installed apps, so it keeps the seal. */
 .st-libpane.is-saved .st-lib-panel .st-installed-dot { display: flex; }
+
+/* ===== Private sharing (Library › Invites, Share privately) ==============
+   Library-style row lists, quiet "Action ›" links, and the Store sheet with
+   its one filled button. */
+.st-pv-go { display: inline-flex; align-items: center; gap: 2px; flex: none; min-height: 36px; padding: 0 2px; border: 0; background: none; color: var(--st-accent-text); font: 600 13.5px var(--font); white-space: nowrap; cursor: pointer; }
+.st-pv-go:disabled { opacity: .55; cursor: default; }
+button.st-pv-go:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+@media (hover: hover) { button.st-pv-go:hover:not(:disabled) { text-decoration: underline; } }
+.st-pv-list { display: flex; flex-direction: column; margin-top: 4px; border: 1px solid var(--border); border-radius: 14px; overflow: hidden; background: var(--surface); }
+.st-pv-row { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border-bottom: 1px solid var(--border); min-height: 72px; }
+.st-pv-row:last-child { border-bottom: 0; }
+.st-pv-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.st-pv-name { font-weight: 650; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-pv-reason { color: var(--muted); font-size: 13px; }
+.st-pv-summary { color: var(--muted); font-size: 13px; line-height: 1.35; }
+.st-pv-warn { color: var(--st-warning-text); }
+.st-pv-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex: none; }
+.st-pv-act { min-height: 40px; padding: 8px 18px; border-radius: 999px; }
+.st-pv-icon { position: relative; flex: none; width: 52px; height: 52px; border-radius: 13px; display: grid; place-items: center; font: 750 20px var(--font); color: var(--text); background: var(--surface-2); border: 1px solid var(--border); }
+.st-pv-icon.is-unknown { color: var(--muted); border-style: dashed; }
+.st-pv-icon-badge, .st-pv-avatar { position: relative; overflow: hidden; display: grid; place-items: center; border-radius: 50%; background: var(--surface-2); color: var(--text); font: 700 11px var(--font); }
+.st-pv-icon-badge { position: absolute; right: -6px; bottom: -6px; width: 24px; height: 24px; border: 2px solid var(--surface); }
+.st-pv-avatar { flex: none; width: 36px; height: 36px; font-size: 14px; border: 1px solid var(--border); }
+.st-pv-icon-badge img, .st-pv-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.st-pv-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 0 0 14px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--muted); }
+.st-pv-notice > svg { flex: none; }
+.st-pv-notice-copy { flex: 1 1 240px; display: flex; flex-direction: column; gap: 2px; }
+.st-pv-notice-copy strong { color: var(--text); font-size: 14px; }
+.st-pv-notice-copy span { font-size: 13px; }
+.st-pv-removed { margin: 14px 0 0; }
+/* Phones lay the app page header out as a grid; the notice spans it. */
+.st-dh .st-pv-removed { grid-column: 1 / -1; }
+.st-pv-sheet { padding-top: 12px; }
+.st-pv-sheet-top { display: flex; justify-content: flex-end; margin-bottom: 4px; }
+.st-pv-sheet-head { display: flex; align-items: center; gap: 16px; margin: 4px 0 14px; }
+.st-pv-sheet-head .st-pv-icon { width: 72px; height: 72px; border-radius: 18px; font-size: 28px; }
+.st-pv-sheet-head .st-sheet-title { margin: 0 0 2px; font-size: 20px; }
+.st-pv-muted { color: var(--muted); font-size: 14px; }
+.st-pv-pill { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; padding: 3px 10px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); font: 600 12.5px var(--font); }
+.st-pv-label { margin: 16px 0 8px; color: var(--muted); font: 700 12px var(--font); letter-spacing: .06em; text-transform: uppercase; }
+.st-pv-note { margin: 12px 0 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
+.st-pv-hint { margin: 6px 0 0; color: var(--muted); font-size: 13.5px; }
+.st-pv-block { width: 100%; margin-top: 14px; border-radius: 999px; }
+.st-pv-center { display: flex; justify-content: center; margin-top: 4px; }
+.st-pv-sheet .st-notice { margin-top: 12px; }
+.st-pv-field { display: flex; gap: 8px; margin: 4px 0 0; }
+.st-pv-field .st-btn { border-radius: 999px; }
+.st-pv-input { flex: 1 1 140px; min-width: 0; min-height: 44px; padding: 0 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); color: var(--text); font: 14px var(--font); }
+.st-pv-input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.st-pv-problem { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.st-pv-problem ul { margin: 0; padding-left: 18px; }
+.st-pv-people { margin: 0; padding: 0; list-style: none; }
+.st-pv-person { display: flex; align-items: center; gap: 12px; min-height: 58px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.st-pv-who { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.st-pv-who strong { font-size: 14.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-pv-status { color: var(--muted); font-size: 12.5px; }
+.st-pv-status.is-ok { color: var(--text); }
+.st-pv-actrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 60px; padding: 12px 0; border: 0; border-bottom: 1px solid var(--border); background: none; color: var(--text); font-family: var(--font); text-align: left; }
+.st-pv-actrow:last-child { border-bottom: 0; }
+.st-pv-actrow > span:first-child { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.st-pv-actrow strong { font-size: 15px; font-weight: 600; }
+.st-pv-actrow > span:first-child > span { color: var(--muted); font-size: 13px; line-height: 1.4; }
+.st-pv-actrow.is-button { cursor: pointer; }
+.st-pv-actrow.is-button:disabled { opacity: .55; cursor: default; }
+.st-pv-actrow.is-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
+@media (hover: hover) { .st-pv-actrow.is-button:hover:not(:disabled) .st-pv-go { text-decoration: underline; } }
+.st-pv-rows { margin-top: 18px; border-top: 1px solid var(--border); }
+.st-pv-local { margin-top: 28px; }
+.st-pv-local h2 { margin: 0; font: 700 19px var(--font); letter-spacing: -.01em; }
+.st-pv-local .st-pv-hint { margin: 4px 0 12px; }
+.st-pv-description { color: var(--muted); font-size: 13px; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 520px) {
+  .st-pv-row { align-items: flex-start; }
+  .st-pv-icon { width: 46px; height: 46px; border-radius: 12px; font-size: 18px; }
+}
 `
