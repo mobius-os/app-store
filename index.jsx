@@ -1,6 +1,5 @@
 import { mapWithConcurrency, createUpdateBatch, updateBatchBusy, newestBatchSnapshot, normalizeBatchSnapshot, batchProgress as batchProgressOf } from './update-batch.js'
 import { openDetailEntry, closeDetailEntry, backDetailEntry } from './store-navigation.js'
-import { SwipeBack } from './ui/SwipeBack.jsx'
 import { focusReturnOf, focusTransition, viewHeading } from './focus-return.js'
 import { restoredStoreLocation, storeLocation } from './store-location.js'
 import { highlightLibraryRow, libraryRoutesFor } from './store-library-route.js'
@@ -270,6 +269,11 @@ const PHONE_TABS = [...STORE_TABS, { id: 'search', label: 'Search' }]
 // The first window of community listings behind Discover, categories and the
 // ranked shelves; their pages offer Load more for the rest.
 const COMMUNITY_BROWSE_WINDOW = 96
+// Discover holds its shelves for the first browse window so they do not
+// reshuffle, but never longer than this: a slow or stalled registry (its proxy
+// waits up to 45 s a page) must not keep the landing page blank. After the cap
+// the bundled shelves show and shared listings join them when they arrive.
+const COMMUNITY_SETTLE_CAP_MS = 4_000
 // How many apps each registry ranking returns for its shelf.
 const RANKED_SHELF_SIZE = 50
 
@@ -496,6 +500,11 @@ export default function App({ appId, token }) {
   const [communityLoading, setCommunityLoading] = useState(false)
   // The first browse window answered (or failed): discovery shelves can show.
   const [communitySettled, setCommunitySettled] = useState(false)
+  useEffect(() => {
+    if (communitySettled) return undefined
+    const timer = window.setTimeout(() => setCommunitySettled(true), COMMUNITY_SETTLE_CAP_MS)
+    return () => window.clearTimeout(timer)
+  }, [communitySettled])
   const [communityHasMore, setCommunityHasMore] = useState(false)
   const [communityOffset, setCommunityOffset] = useState(0)
   const [communityIdentity, setCommunityIdentity] = useState(null)
@@ -3357,7 +3366,6 @@ export default function App({ appId, token }) {
   return (
     <div className="st-root" {...ownerInteraction}>
       <style>{CSS}</style>
-      <SwipeBack />
       <h1 className="st-sr-only">App Store</h1>
       {/* The shell owns the menu; Store supplies the title and, on detail, Back.
           When the shell declines immersive mode it already supplies the bar. */}
