@@ -82,6 +82,10 @@ import {
   sortCatalogForDisplay,
   storeListingLink,
   updateCandidateUrlsByInstalledId,
+  installedCommunityListingLookups,
+  resolveInstalledCommunityListings,
+  mergeInstalledCommunityListings,
+  withCommunityUpdateSource,
 } from './domain.js'
 import {
   createAppChat,
@@ -274,6 +278,9 @@ const COMMUNITY_BROWSE_WINDOW = 96
 // waits up to 45 s a page) must not keep the landing page blank. After the cap
 // the bundled shelves show and shared listings join them when they arrive.
 const COMMUNITY_SETTLE_CAP_MS = 4_000
+// How long an update round waits for installed community apps' registry
+// listings before it checks with the listings it already knows.
+const COMMUNITY_LISTING_LOOKUP_MS = 8_000
 // How many apps each registry ranking returns for its shelf.
 const RANKED_SHELF_SIZE = 50
 
@@ -316,9 +323,13 @@ const CANDIDATE_REJECTION_CODES = new Set(['identity_mismatch', 'repository_move
 // Use the same bounded pool as manifest refetches. fetchUpdateCheck never
 // throws; callers merge answered ids and leave unavailable rows unknown. Every
 // source-backed installed row shares this authority.
-async function fetchUpdateChecksFor(rows, token, catalogItems = []) {
+async function fetchUpdateChecksFor(rows, token, catalogItems = [], communityListings = {}) {
   if (!rows.length) return {}
   const candidateUrls = updateCandidateUrlsByInstalledId(rows, catalogItems)
+  for (const app of rows) {
+    const listing = communityListings[app.id]
+    if (!candidateUrls[app.id] && listing?.manifest_url) candidateUrls[app.id] = listing.manifest_url
+  }
   const results = await mapWithConcurrency(rows, MANIFEST_FETCH_CONCURRENCY, async (app) => ({
     id: app.id,
     check: await fetchUpdateCheck(app.id, token, candidateUrls[app.id]),
@@ -531,6 +542,10 @@ export default function App({ appId, token }) {
   // listeners after every manifest refresh.
   const catalogRef = useRef(catalog)
   useEffect(() => { catalogRef.current = catalog }, [catalog])
+  // Each installed community app's own registry listing, keyed by installed
+  // app id and read directly every update round (see refreshUpdateChecks).
+  const [installedCommunityListings, setInstalledCommunityListings] = useState({})
+  const installedCommunityListingsRef = useRef(installedCommunityListings)
   const [installed, setInstalled] = useState([])
   const installedRef = useRef(installed)
   installedRef.current = installed
@@ -797,9 +812,28 @@ export default function App({ appId, token }) {
     const generation = ++checkGenerationRef.current
     for (const app of rows) checkGenerationsRef.current.set(String(app.id), generation)
     // A paginated/search-filtered discovery view must not decide which
-    // candidate is checked. Curated listings have stable locators; otherwise
-    // the platform checks the installed app's own trusted source.
-    const round = fetchUpdateChecksFor(rows, token, catalogRef.current).then(checks => {
+    // candidate is checked. Curated listings have stable locators; an
+    // installed community app's listing is read directly by its own identity;
+    // otherwise the platform checks the installed app's own trusted source.
+    const lookups = installedCommunityListingLookups(rows, catalogRef.current)
+    const lookupDeadline = new AbortController()
+    const lookupTimer = setTimeout(() => lookupDeadline.abort(), COMMUNITY_LISTING_LOOKUP_MS)
+    const signal = lookupDeadline.signal
+    const round = (lookups.length
+      ? resolveInstalledCommunityListings(lookups, rows, {
+        loadListing: id => loadCommunityApp(token, id, { signal }),
+        searchListings: query => loadCommunityApps(token, { query, limit: 50, signal }),
+      })
+      : Promise.resolve({})
+    ).then(resolved => {
+      clearTimeout(lookupTimer)
+      const listings = mergeInstalledCommunityListings(installedCommunityListingsRef.current, resolved)
+      if (listings !== installedCommunityListingsRef.current) {
+        installedCommunityListingsRef.current = listings
+        setInstalledCommunityListings(listings)
+      }
+      return fetchUpdateChecksFor(rows, token, catalogRef.current, listings)
+    }).then(checks => {
       const currentChecks = Object.fromEntries(Object.entries(checks)
         .filter(([id]) => checkGenerationsRef.current.get(id) === generation))
       setUpdateChecks(prev => mergeUpdateChecks(prev, currentChecks))
@@ -1389,9 +1423,13 @@ export default function App({ appId, token }) {
   // Library membership is installed identity + the curated catalog. It must
   // not depend on which discovery pages a tab, search, or viewport loaded.
   // Non-curated installs have an immediate, authoritative source fallback.
+  // An installed community app's row previews and applies updates from its
+  // directly read registry listing, the same candidate its update check used.
   const otherInstalledCatalogSources = useMemo(
-    () => otherInstalledCatalogItems(installed, catalog, { excludeAppIds: [appId] }),
-    [appId, installed, catalog],
+    () => otherInstalledCatalogItems(installed, catalog, { excludeAppIds: [appId] }).map(item => (
+      withCommunityUpdateSource(item, installedCommunityListings[findInstalled(installed, item)?.id])
+    )),
+    [appId, installed, catalog, installedCommunityListings],
   )
   const stableLibraryCatalog = useMemo(() => {
     const hydrated = new Map(otherInstalledCatalog.map(item => [item.id, item]))

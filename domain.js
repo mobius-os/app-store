@@ -599,6 +599,127 @@ export function updateCandidateUrlsByInstalledId(installed = [], catalog = []) {
   return urls
 }
 
+// Community installs are recorded at the exact commit they came from, so the
+// platform's own fallback (re-reading the stored source) can never find a newer
+// release. Their update source is the registry listing's latest revision,
+// looked up per installed app: by the listing id the install's Host source URL
+// or this device's install record names, otherwise by the repository the
+// install came from. A browse page, a search, or a partly loaded window never
+// decides it.
+const COMMUNITY_SOURCE_LISTING = /\/v1\/community\/source\/(app_[A-Za-z0-9_-]+)\/[^/]+(?:\/|$)/
+const GITHUB_RAW_REPOSITORY = /^https:\/\/raw\.githubusercontent\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/[^#?]/i
+
+function communitySourceListingId(app) {
+  for (const source of [app?.source_manifest?.url, app?.manifest_url]) {
+    try {
+      const match = new URL(source).pathname.match(COMMUNITY_SOURCE_LISTING)
+      if (match) return match[1]
+    } catch {}
+  }
+  return ''
+}
+
+// The listing this device installed the app from. Only its identity is used
+// here (not the revision), so a later update does not hide it.
+function rememberedCommunityListingId(app, storage) {
+  if (!storage || !app?.id) return ''
+  try {
+    const entries = JSON.parse(storage.getItem(COMMUNITY_INSTALL_REVISIONS_KEY) || '{}')
+    const id = entries?.[String(app.id)]?.community_id
+    return typeof id === 'string' && /^app_[A-Za-z0-9_-]+$/.test(id) ? id : ''
+  } catch {
+    return ''
+  }
+}
+
+function installedGithubRepository(app) {
+  for (const source of [app?.source_manifest?.url, app?.manifest_url]) {
+    const match = GITHUB_RAW_REPOSITORY.exec(String(source || '').trim())
+    if (match) return match[1].toLowerCase()
+  }
+  return ''
+}
+
+export function installedCommunityListingLookups(
+  installed = [],
+  catalog = [],
+  { excludeAppIds = [], storage = communityInstallStorage() } = {},
+) {
+  const represented = new Set()
+  for (const item of catalog || []) {
+    const app = findInstalled(installed || [], item)
+    if (app) represented.add(String(app.id))
+  }
+  return sourceBackedInstalledApps(installed, { excludeAppIds }).flatMap((app) => {
+    if (represented.has(String(app.id))) return []
+    const listingId = communitySourceListingId(app) || rememberedCommunityListingId(app, storage)
+    const repository = installedGithubRepository(app)
+    const manifestId = String(app.source_manifest?.id || '')
+    if (!listingId && !(repository && manifestId)) return []
+    return [{ appId: app.id, listingId, repository, manifestId }]
+  })
+}
+
+// Read each lookup's listing directly. The answer maps an installed app id to
+// its listing as a catalog item, or to null when the registry has none. A
+// lookup that failed is left out, so its last known listing stays in use.
+export async function resolveInstalledCommunityListings(
+  lookups = [],
+  installed = [],
+  { loadListing, searchListings },
+) {
+  const resolved = {}
+  await Promise.all(lookups.map(async (lookup) => {
+    try {
+      if (lookup.listingId) {
+        try {
+          const item = communityCatalogItems([await loadListing(lookup.listingId)])[0]
+          if (item) { resolved[lookup.appId] = item; return }
+        } catch (error) {
+          if (error?.status !== 404) throw error
+        }
+      }
+      if (!lookup.repository || !lookup.manifestId) { resolved[lookup.appId] = null; return }
+      // Registry search covers the manifest id; only a listing from the same
+      // repository that matches this exact installed app is accepted.
+      const item = communityCatalogItems(await searchListings(lookup.manifestId)).find(candidate => (
+        catalogRepoIdentity(candidate) === lookup.repository
+        && String(findInstalled(installed, candidate)?.id) === String(lookup.appId)
+      ))
+      resolved[lookup.appId] = item || null
+    } catch {}
+  }))
+  return resolved
+}
+
+// Fold one round's answers into the known listings, keeping an unchanged
+// listing's identity so Library rows do not re-read an unchanged manifest.
+export function mergeInstalledCommunityListings(current = {}, resolved = {}) {
+  let next = current
+  for (const [appId, item] of Object.entries(resolved)) {
+    const previous = current[appId]
+    if (!item) {
+      if (previous) {
+        if (next === current) next = { ...current }
+        delete next[appId]
+      }
+      continue
+    }
+    if (previous?.manifest_url === item.manifest_url && previous?.raw_base === item.raw_base) continue
+    if (next === current) next = { ...current }
+    next[appId] = item
+  }
+  return next
+}
+
+// A Library row for an installed community app checks, previews and applies
+// updates from its listing's latest revision. Its identity stays the installed
+// source, so the row never changes which app it is.
+export function withCommunityUpdateSource(item, listing) {
+  if (!listing?.manifest_url || !listing.raw_base || item.manifest_url === listing.manifest_url) return item
+  return { ...item, manifest_url: listing.manifest_url, raw_base: listing.raw_base }
+}
+
 
 // A baked manifest is only a first-paint placeholder. Installed apps and
 // entries without one need their live manifest before the catalog settles and

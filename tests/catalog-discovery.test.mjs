@@ -51,3 +51,44 @@ test('the category backfill is a repository default, not the creator choice', ()
   assert.equal(catalogCategory(creatorChoice), 'utilities')
   assert.equal(maintained.assigned_category, undefined)
 })
+
+test('installed community apps find their own listing by id or repository, never a fork or a curated app', async () => {
+  const { installedCommunityListingLookups, resolveInstalledCommunityListings, mergeInstalledCommunityListings } = await import('../domain.js')
+  const raw = (repo, sha) => `https://raw.githubusercontent.com/${repo}/${sha}/mobius.json`
+  const installed = [
+    // Installed from the Host's preserved source: the URL names the listing.
+    { id: 1, source_manifest: { id: 'notes', url: 'https://www.mobius.you/v1/community/source/app_notes/rev_1/mobius.json' } },
+    // Installed at a commit: found by repository through the manifest id.
+    { id: 2, manifest_url: `${raw('pub/timer', 'a'.repeat(40)).replace('/mobius.json', '')}#manifest-id=timer`, source_manifest: { id: 'timer', url: raw('pub/timer', 'a'.repeat(40)) } },
+    // Represented by the curated catalog: its own locator stays in charge.
+    { id: 3, manifest_url: 'https://raw.githubusercontent.com/mobius-os/app-voice/main#manifest-id=voice', source_manifest: { id: 'voice', url: 'https://raw.githubusercontent.com/mobius-os/app-voice/main/mobius.json' } },
+  ]
+  const curated = [{ id: 'voice', manifest_url: 'https://raw.githubusercontent.com/mobius-os/app-voice/main/mobius.json', manifest: { id: 'voice' } }]
+  const lookups = installedCommunityListingLookups(installed, curated, { storage: null })
+  assert.deepEqual(lookups, [
+    { appId: 1, listingId: 'app_notes', repository: '', manifestId: 'notes' },
+    { appId: 2, listingId: '', repository: 'pub/timer', manifestId: 'timer' },
+  ])
+  const row = (id, repo, sha, manifestId) => ({
+    id, repository: repo, manifest: { id: manifestId },
+    latest_revision: { manifest_url: raw(repo, sha), raw_base: raw(repo, sha).replace('/mobius.json', '') },
+  })
+  const resolved = await resolveInstalledCommunityListings(lookups, installed, {
+    loadListing: async id => { assert.equal(id, 'app_notes'); return row('app_notes', 'pub/notes', 'c'.repeat(40), 'notes') },
+    // A fork with the same manifest id comes first; only the installed repository counts.
+    searchListings: async query => { assert.equal(query, 'timer'); return { items: [row('app_fork', 'fork/timer', 'f'.repeat(40), 'timer'), row('app_timer', 'pub/timer', 'b'.repeat(40), 'timer')] } },
+  })
+  assert.equal(resolved[1].manifest_url, raw('pub/notes', 'c'.repeat(40)))
+  assert.equal(resolved[2].manifest_url, raw('pub/timer', 'b'.repeat(40)))
+
+  // A failed lookup keeps the last known listing; a listing that is gone is dropped.
+  const failed = await resolveInstalledCommunityListings(lookups, installed, {
+    loadListing: async () => { throw Object.assign(new Error('gone'), { status: 404 }) },
+    searchListings: async () => { throw new Error('registry down') },
+  })
+  assert.deepEqual(failed, { 1: null })
+  const merged = mergeInstalledCommunityListings(resolved, failed)
+  assert.deepEqual(Object.keys(merged), ['2'])
+  assert.equal(merged[2], resolved[2])
+  assert.equal(mergeInstalledCommunityListings(merged, { 2: { ...resolved[2] } }), merged, 'an unchanged listing keeps its identity')
+})

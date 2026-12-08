@@ -43,7 +43,7 @@ function installed(version = '1.0.0') {
 }
 
 async function mount(fetchApps, { catalog = [], hidden = false, catalogGate = null, manifestStatus = 200,
-  selfCheck = () => json({}, 404), community = null, location = null } = {}) {
+  selfCheck = () => json({}, 404), community = null, communityFetch = null, location = null } = {}) {
   const dom = new JSDOM('<div id="root"></div>', { url: 'https://store.test/' })
   const keys = ['window', 'document', 'HTMLElement', 'ResizeObserver', 'fetch', 'IS_REACT_ACT_ENVIRONMENT']
   const old = Object.fromEntries(keys.map(key => [key, globalThis[key]]))
@@ -54,6 +54,7 @@ async function mount(fetchApps, { catalog = [], hidden = false, catalogGate = nu
   const uninstalledReads = []
   const manifests = []
   const batchSnapshots = new Map()
+  const batchPayloads = []
   dom.window.mobius = {
     signal(name, data) { signals.push({ name, data }) },
     nav: { location, setLocation() {}, open: () => ({ outcome: Promise.resolve({ status: 'owned' }), close() {} }) },
@@ -80,6 +81,10 @@ async function mount(fetchApps, { catalog = [], hidden = false, catalogGate = nu
       if (path === '/api/models') return json({ providers: { codex: [{ id: 'test-agent', label: 'Test agent', effort_levels: ['high'] }] } })
       if (path === '/api/owner/model-prefs') return json({ selected_agent: { provider: 'codex', model: 'test-agent', effort: 'high' } })
       if (path === '/api/auth/providers/status') return json({ codex: { configured: true } })
+      if (communityFetch && path.startsWith('/api/community/apps')) {
+        const answer = communityFetch(path)
+        if (answer) return answer
+      }
       if (community && path.startsWith('/api/community/apps?')) return json(community)
       if (path === '/api/apps/uninstalled') { uninstalledReads.push(path); return json([]) }
       // The server batch owner, played by this fixture: it applies each
@@ -88,6 +93,7 @@ async function mount(fetchApps, { catalog = [], hidden = false, catalogGate = nu
       if (path === '/api/apps/update-batches' && options.method !== 'POST') return json({ batches: [...batchSnapshots.values()].reverse() })
       if (path === '/api/apps/update-batches' && options.method === 'POST') {
         const payload = JSON.parse(options.body)
+        batchPayloads.push(payload)
         const entries = await Promise.all(payload.updates.map(async update => {
           const res = await fetchApps('/api/apps/install', { body: JSON.stringify({ update_app_id: update.app_id }) })
           const result = await res.json()
@@ -126,7 +132,7 @@ async function mount(fetchApps, { catalog = [], hidden = false, catalogGate = nu
   await act(async () => root.render(React.createElement(App, { appId: 999, token: 'tok' })))
   Object.defineProperty(dom.window.document, 'visibilityState', { value: hidden ? 'hidden' : 'visible', configurable: true })
   return {
-    dom, signals, manifests, uninstalledReads,
+    dom, signals, manifests, uninstalledReads, batchPayloads,
     async resize(next) {
       width = next
       await act(async () => phoneLayoutListener?.())
@@ -629,8 +635,67 @@ test('an installed source has the same Library identity without a community disc
     await view.library('update')
     await view.message({ appId: 78 })
     verify()
-    assert.deepEqual(checkUrls, Array(2).fill('/api/apps/78/update-check'),
-      'neither scoped community results nor fallback hydration redirect the update check to a mutable browsed listing')
+    assert.deepEqual(checkUrls, Array(2).fill(`/api/apps/78/update-check?manifest_url=${encodeURIComponent(registry.latest_revision.manifest_url)}`),
+      'every check uses the listing read directly for this install; browsing and hydration never redirect it')
+  } finally { await view.close() }
+})
+
+test('a pinned community install is offered its listing\'s next commit, independent of the browse window', async () => {
+  const at = sha => `https://raw.githubusercontent.com/test/pinned/${sha.repeat(40)}/mobius.json`
+  const source = {
+    id: 79, slug: 'pinned', name: 'Pinned', version: '1.0',
+    manifest_url: `https://raw.githubusercontent.com/test/pinned/${'a'.repeat(40)}#manifest-id=pinned`,
+    source_manifest: { id: 'pinned', url: at('a') },
+  }
+  let revision = 'a'
+  const listing = () => ({
+    id: 'app_pinned', name: 'Pinned', repository: 'test/pinned', manifest: { id: 'pinned', name: 'Pinned' },
+    created_at: '2026-12-01T10:00:00Z',
+    latest_revision: { id: `rev_${revision}`, manifest_url: at(revision), raw_base: at(revision).replace('/mobius.json', '') },
+  })
+  const searches = []
+  const checks = []
+  const previews = []
+  const view = await mount(async (path, options) => {
+    if (path === '/api/apps/') return json([source])
+    if (path.includes('/update-candidate-preview')) { previews.push(path); return preview(79) }
+    if (path === '/api/apps/install') return json({ id: 79, slug: 'pinned', name: 'Pinned', version: '2.0', mode: 'update' })
+    checks.push(path)
+    const candidate = decodeURIComponent(path.split('manifest_url=')[1] || '')
+    return json({ update_available: candidate === at('b'), upstream_version: candidate === at('b') ? '2.0' : '1.0', pending_update_state: 'none' })
+  }, {
+    // Discover's pages never list it; only the direct lookup by its manifest
+    // id finds the listing, which the repository then ties to this install.
+    communityFetch: path => {
+      const query = new URL(path, 'https://store.test').searchParams.get('q')
+      if (query === 'pinned') { searches.push(path); return json({ items: [listing()], has_more: false }) }
+      return json({ items: [], has_more: false })
+    },
+    location: { tab: 'library', category: 'update', query: '' },
+  })
+  const doc = view.dom.window.document
+  const updates = () => doc.querySelector('[data-library-tab="update"] .st-libtab-count')?.textContent || '0'
+  try {
+    assert.ok(searches.length >= 1, 'the listing is looked up directly')
+    assert.deepEqual(checks, [`/api/apps/79/update-check?manifest_url=${encodeURIComponent(at('a'))}`])
+    assert.equal(updates(), '0')
+
+    revision = 'b'
+    await view.message({ appId: 79 })
+    assert.equal(checks.at(-1), `/api/apps/79/update-check?manifest_url=${encodeURIComponent(at('b'))}`,
+      'the next check follows the listing to its new commit, not the installed pin')
+    assert.equal(updates(), '1')
+
+    await view.library('update')
+    const update = doc.querySelector('button[aria-label="Update Pinned"]')
+    assert.ok(update)
+    await act(async () => update.click())
+    assert.deepEqual(previews, [`/api/apps/79/update-candidate-preview?manifest_url=${encodeURIComponent(at('b'))}`],
+      'the update previews the listing\'s new commit')
+    const confirm = doc.querySelector('.st-update-review-actions button.st-btn-primary')
+    assert.ok(confirm)
+    await act(async () => confirm.click())
+    assert.equal(view.batchPayloads.at(-1)?.updates?.[0]?.manifest_url, at('b'), 'and applies that same commit')
   } finally { await view.close() }
 })
 
