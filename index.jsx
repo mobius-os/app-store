@@ -148,7 +148,7 @@ import { ResolveAllButton, UpdateAllButton } from './ui/LibraryActions.jsx'
 import { LibraryPanel, LibraryTabs, libraryTabFor } from './ui/LibraryTabs.jsx'
 import { CatalogSkeleton } from './ui/CatalogSkeleton.jsx'
 import { DetailView } from './ui/DetailView.jsx'
-import { PublisherTab, publishStepHeading, publishedEntries } from './ui/PublisherTab.jsx'
+import { PublisherTab, publishStepHeading, publishedEntries, publishedOverview } from './ui/PublisherTab.jsx'
 import { SelfUpdateSheet, useSelfUpdate } from './ui/SelfUpdate.jsx'
 import { UninstallConfirmModal } from './ui/UninstallConfirmModal.jsx'
 import { UpdateReviewModal, UpdateAgentChooser } from './ui/UpdateReviewModal.jsx'
@@ -3389,6 +3389,7 @@ export default function App({ appId, token }) {
   const libraryAppOpen = libraryHomeOpen && !!libraryPickItem
   const showLibraryTabs = tab === 'library' && !query.trim()
   const yourAppsOpen = tab === 'library' && libraryTab === 'yours'
+  const desktopPublishOverview = !phone && publishView === 'home'
   // A creator page is opened from an app page and sits above it, so it looks
   // like one: its own Back link, without the Store's tabs above or below.
   const creatorOpen = !detail && discoveryTab && String(activeCollection || '').startsWith('dev:')
@@ -3518,10 +3519,9 @@ export default function App({ appId, token }) {
             }} />
         ) : null}
         <LibraryPanel active={showLibraryTabs ? libraryTab : null}>
-        {tab === 'library' && !query.trim() && libraryTab === 'yours' ? (
+        {yourAppsOpen && showLibraryTabs ? (
           <div className="st-libbar st-lib-yoursbar">
-            <p>Apps you publish to the Store.</p>
-            {/* Publishing lives in Library: Your apps, and Home's Your apps section. */}
+            <p>{desktopPublishOverview ? publishedOverview(libraryPublished.length) : 'Apps you publish to the Store.'}</p>
             <button type="button" className="st-upload-btn" onClick={() => openYourApps('choose')} data-focus-return="publish">Publish an app</button>
           </div>
         ) : null}
@@ -3564,11 +3564,6 @@ export default function App({ appId, token }) {
                   ) : null}
                   {showLibraryTabs && libraryTab === 'update' ? (
                     <LibraryJustUpdated items={justUpdatedItems} lifecycleById={lifecycleById} token={token} />
-                  ) : null}
-                  {showLibraryTabs && libraryTab === 'installed' ? (
-                    <div className="st-libbar">
-                      <p>{libraryInstalledItems.length === 1 ? '1 app' : `${libraryInstalledItems.length} apps`} from the Store.</p>
-                    </div>
                   ) : null}
                   {showLibraryTabs && libraryTab === 'saved' ? (
                     <div className="st-libbar"><p>Apps you saved from the Store to try later.</p></div>
@@ -3729,6 +3724,7 @@ export default function App({ appId, token }) {
         {yourAppsOpen && (
           <PublisherTab
             view={publishView}
+            showHomeOverview={!desktopPublishOverview}
             onViewChange={showPublishStep}
             installed={installed}
             identity={communityIdentity}
