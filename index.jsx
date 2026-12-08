@@ -3483,14 +3483,14 @@ export default function App({ appId, token }) {
            aria-labelledby={storePanel ? `st-tab-${tab}` : undefined}
            aria-label={phone && !creatorOpen ? PHONE_TABS.find((entry) => entry.id === tab)?.label : undefined}>
         {(((discoveryTab || tab === 'library') && !activeCollection && !query.trim()) || (phone && tab === 'search' && !creatorOpen))
-          && (!inCategory || phone) ? (
+          && (!inCategory || phone) && (phone || !libraryAppOpen) ? (
           <div className="st-pagehead">
             {phone ? (
               <>
                 {inCategory ? null : <h1 className="st-sr-only">{PHONE_TABS.find((entry) => entry.id === tab)?.label}</h1>}
               </>
             ) : inCategory ? null : tab === 'library' ? (
-              libraryAppOpen ? null : <div className="st-pagehead-row">
+              <div className="st-pagehead-row">
                 <h1 className="st-pagehead-title">Library</h1>
               </div>
             ) : (
@@ -3635,7 +3635,7 @@ export default function App({ appId, token }) {
               <LibraryHome items={libraryInstalledItems} lifecycleById={lifecycleById} routeFor={libraryRouteFor} token={token}
                 needs={libraryNeedsEntries} collections={libraryAllCollections}
                 onCreateCollection={name => libraryOwnCollections.create(name)} onOpenCollection={pickLibraryCollection}
-                onSelect={pickLibraryApp} onOpenInstalled={handleOpenInstalled} onOpenRoute={openLibraryRoute}
+                onOpenInstalled={handleOpenInstalled} onOpenRoute={openLibraryRoute}
                 onPublish={() => openYourApps('choose')}
                 allSet={libraryAllSet}
                 yours={libraryPublished.length

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowUpRight, Check, ChevronLeft, ChevronRight, DotsVertical, Folder, Plus,
   TriangleExclamationErrorWarning, X,
@@ -6,6 +6,7 @@ import {
 import { catalogCardDescription, catalogCategory, catalogPublisher as catalogPublisherName, needsYouReason, storeCategory, storeDisplayName } from '../domain.js'
 import { IconBox, installedIconUrl } from './IconBox.jsx'
 import { CatalogStoreImage, StoreImage } from './StoreImage.jsx'
+import { libraryStatusAria } from './LibraryStatus.jsx'
 import { SectionHead } from './StoreSections.jsx'
 import { useStoredList } from '../stored-list.js'
 
@@ -54,21 +55,13 @@ const longDate = value => {
   return Number.isFinite(time) ? new Date(time).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : ''
 }
 
-// Recently opened apps, newest first, grouped the way people talk about them.
-export function recentGroups(items, lifecycleById, now = Date.now()) {
-  const opened = items
-    .map(item => ({ item, at: parseStamp(appOf(item, lifecycleById)?.last_opened_at) }))
+function recentApps(items, lifecycleById) {
+  return items
+    .map(item => ({ item, app: appOf(item, lifecycleById) }))
+    .map(entry => ({ ...entry, at: parseStamp(entry.app?.last_opened_at) }))
     .filter(entry => Number.isFinite(entry.at))
     .sort((a, b) => b.at - a.at)
-  const [lead, ...rest] = opened
-  const groups = []
-  for (const entry of rest.slice(0, 9)) {
-    const days = dayIndex(now) - dayIndex(entry.at)
-    const label = days <= 0 ? 'Today' : days === 1 ? 'Yesterday' : days < 7 ? 'This week' : 'Earlier'
-    const group = groups.find(g => g.label === label) || groups[groups.push({ label, items: [] }) - 1]
-    group.items.push(entry.item)
-  }
-  return { lead: lead?.item || null, groups }
+    .slice(0, 10)
 }
 
 // Suggested collections follow the Store's own categories; apps without one
@@ -187,21 +180,31 @@ function useIconTone(url) {
   return tone
 }
 
-function Poster({ item, app, token, className = '', children }) {
+function Poster({ item, app, token, children }) {
   const tone = useIconTone(installedIconUrl(app))
   return (
-    <div className={`st-lib-poster ${className}`} style={tone ? { '--lib-tone': tone } : undefined}>
+    <div className="st-lib-poster" style={tone ? { '--lib-tone': tone } : undefined}>
       <div className="st-lib-poster-icon"><IconBox item={iconItem(item, app)} token={token} /></div>
       {children}
     </div>
   )
 }
 
-function StatusFlag({ route }) {
+function StatusFlag({ route, name, selected, onOpenRoute }) {
   if (!route) return null
-  return route.category === 'needs'
-    ? <span className="st-lib-flag"><TriangleExclamationErrorWarning width={12} height={12} aria-hidden="true" /> Needs you</span>
-    : <span className="st-lib-flag"><i className="st-lib-dot" aria-hidden="true" /> Update</span>
+  const label = route.category === 'needs'
+    ? <><TriangleExclamationErrorWarning width={12} height={12} aria-hidden="true" /> Needs you</>
+    : <><i className="st-lib-dot" aria-hidden="true" /> Update</>
+  if (!onOpenRoute) return <span className="st-lib-flag">{label}</span>
+  return (
+    <button type="button" className="st-lib-flag st-lib-cover-status" aria-label={libraryStatusAria(name, route)}
+      tabIndex={selected ? 0 : -1} aria-hidden={!selected || undefined}
+      data-focus-return={selected ? `recent-status:${route.itemId}` : undefined}
+      onMouseDown={event => { if (!selected) event.preventDefault() }}
+      onClick={event => onOpenRoute(route, event.currentTarget)}>
+      {label}
+    </button>
+  )
 }
 
 function Capsule({ item, lifecycleById, routeFor, token, sub, onSelect }) {
@@ -217,20 +220,112 @@ function Capsule({ item, lifecycleById, routeFor, token, sub, onSelect }) {
   )
 }
 
-function LeadCapsule({ item, lifecycleById, token, onSelect, onOpenInstalled }) {
-  const app = appOf(item, lifecycleById)
-  const name = nameOf(item)
+function coverOffset(rail, cover) {
+  return cover.offsetLeft - (rail.clientWidth - cover.offsetWidth) / 2
+}
+
+function nearestCover(rail) {
+  let nearest = 0
+  let distance = Infinity
+  Array.from(rail.children).forEach((cover, i) => {
+    const gap = Math.abs(coverOffset(rail, cover) - rail.scrollLeft)
+    if (gap < distance) { nearest = i; distance = gap }
+  })
+  return nearest
+}
+
+function RecentCoverflow({ entries, routeFor, token, onOpenInstalled, onOpenRoute }) {
+  const railRef = useRef(null)
+  const count = entries.length
+  const repeats = count > 1
+  const middle = repeats ? count : 0
+  const [position, setPosition] = useState(middle)
+  const recent = position % count
+  const lastOpened = Math.round(position / count) * count
+
+  useLayoutEffect(() => {
+    const rail = railRef.current
+    rail.scrollLeft = coverOffset(rail, rail.children[middle])
+    setPosition(middle)
+    if (!repeats) return undefined
+
+    // Let native swipes and scroll snapping finish before jumping from an
+    // outer copy to the identical position in the middle of the rail.
+    const rebase = () => {
+      const current = nearestCover(rail)
+      const canonical = middle + current % count
+      if (current === canonical) return
+      rail.scrollLeft = coverOffset(rail, rail.children[canonical])
+      setPosition(canonical)
+    }
+    rail.addEventListener('scrollend', rebase)
+    return () => rail.removeEventListener('scrollend', rebase)
+  }, [count, middle, repeats])
+
+  useLayoutEffect(() => {
+    const rail = railRef.current
+    if (rail.contains(document.activeElement)) {
+      rail.children[position]?.querySelector('.st-lib-cover-open')?.focus({ preventScroll: true })
+    }
+  }, [position])
+
+  const show = next => {
+    const rail = railRef.current
+    rail.scrollLeft = coverOffset(rail, rail.children[next])
+    setPosition(next)
+  }
+  const step = direction => {
+    if (!repeats) return
+    const rail = railRef.current
+    const at = nearestCover(rail)
+    const next = at + direction
+    // The arrows also wrap if the browser did not deliver scrollend.
+    show(next >= 0 && next < rail.children.length ? next : middle + at % count + direction)
+  }
+
   return (
-    <div className="st-lib-lead">
-      <button type="button" className="st-lib-lead-hit" onClick={() => onSelect(item)} aria-label={`${name} — open in Library`} />
-      <Poster item={item} app={app} token={token} className="is-wide">
-        <div className="st-lib-lead-copy">
-          <span className="st-lib-eyebrow">{relativeDay(app?.last_opened_at)} · {clockTime(app?.last_opened_at)}</span>
-          <span className="st-lib-lead-name">{name}</span>
-          {app ? <button type="button" className="st-btn st-btn-primary st-lib-open" onClick={() => onOpenInstalled(app.id)}>Open</button> : null}
-        </div>
-      </Poster>
-    </div>
+    <section className="st-lib-sec st-lib-coverflow" aria-labelledby="st-lib-recent">
+      <div className="st-lib-sech"><h2 id="st-lib-recent">Jump back in</h2>
+        {repeats ? <div className="st-lib-cover-nav">
+          <button type="button" className="st-icon-btn" onClick={() => step(-1)}
+            aria-label="Previous recent app"><ChevronLeft width={18} height={18} aria-hidden="true" /></button>
+          <button type="button" className="st-icon-btn" onClick={() => step(1)}
+            aria-label="Next recent app"><ChevronRight width={18} height={18} aria-hidden="true" /></button>
+        </div> : null}
+      </div>
+      <span className="st-sr-only" aria-live="polite">
+        {nameOf(entries[recent].item)}{recent === 0 ? ', last opened' : ''}
+      </span>
+      <div className="st-lib-cover-rail" ref={railRef} role="group" aria-label="Recent apps"
+        onScroll={event => setPosition(nearestCover(event.currentTarget))} onKeyDown={event => {
+          if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+          event.preventDefault()
+          step(event.key === 'ArrowLeft' ? -1 : 1)
+        }}>
+        {(repeats ? [...entries, ...entries, ...entries] : entries).map(({ item, app }, i) => {
+          const selected = i === position
+          const name = nameOf(item)
+          return (
+            <div key={`${Math.floor(i / count)}:${item.id}`} className="st-lib-cover"
+              data-side={selected ? 'center' : i < position ? 'left' : 'right'}>
+              <div className="st-lib-cover-face">
+                <button type="button" className="st-lib-cover-open" tabIndex={selected ? 0 : -1}
+                  aria-current={selected || undefined} aria-hidden={!selected || undefined} aria-label={`Open ${name}`}
+                  aria-describedby={i === lastOpened ? 'st-lib-last-opened' : undefined}
+                  onMouseDown={event => { if (!selected) event.preventDefault() }}
+                  onClick={() => selected ? onOpenInstalled(app.id) : show(i)}>
+                  <Poster item={item} app={app} token={token}>
+                    {i === lastOpened ? <span id="st-lib-last-opened" className="st-lib-flag st-lib-cover-last">Last opened</span> : null}
+                    <span className="st-lib-cover-name">{name}</span>
+                  </Poster>
+                </button>
+                <StatusFlag route={routeFor(item.id)} name={name} selected={selected} onOpenRoute={onOpenRoute} />
+              </div>
+            </div>
+          )
+        })}
+      </div>
+    </section>
   )
 }
 
@@ -273,10 +368,10 @@ function CollectionTiles({ collections, itemsById, lifecycleById, token, onOpenC
 
 export function LibraryHome({
   items, lifecycleById, routeFor, token, needs, collections, onCreateCollection, onOpenCollection,
-  onSelect, onOpenInstalled, onOpenRoute, onPublish, publishRef, yours, allSet = null,
+  onOpenInstalled, onOpenRoute, onPublish, publishRef, yours, allSet = null,
 }) {
   const itemsById = useMemo(() => new Map(items.map(item => [item.id, item])), [items])
-  const { lead, groups } = useMemo(() => recentGroups(items, lifecycleById), [items, lifecycleById])
+  const recents = useMemo(() => recentApps(items, lifecycleById), [items, lifecycleById])
   const [adding, setAdding] = useState(false)
   return (
     <div className="st-lib-home">
@@ -297,26 +392,8 @@ export function LibraryHome({
         </section>
       ) : null}
 
-      {lead ? (
-        <section className="st-lib-sec" aria-labelledby="st-lib-recent">
-          <div className="st-lib-sech"><h2 id="st-lib-recent">Jump back in</h2></div>
-          <div className="st-lib-shelf">
-            <LeadCapsule item={lead} lifecycleById={lifecycleById} token={token} onSelect={onSelect} onOpenInstalled={onOpenInstalled} />
-            {groups.map(group => (
-              <div key={group.label} className="st-lib-when">
-                <span className="st-lib-when-label">{group.label}</span>
-                <div className="st-lib-when-row">
-                  {group.items.map(item => {
-                    const at = appOf(item, lifecycleById)?.last_opened_at
-                    return <Capsule key={item.id} item={item} lifecycleById={lifecycleById} routeFor={routeFor} token={token} onSelect={onSelect}
-                      sub={group.label === 'Today' || group.label === 'Yesterday' ? clockTime(at) : relativeDay(at)} />
-                  })}
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-      ) : null}
+      {recents.length ? <RecentCoverflow key={recents[0].item.id} entries={recents} routeFor={routeFor}
+        token={token} onOpenInstalled={onOpenInstalled} onOpenRoute={onOpenRoute} /> : null}
 
       <section className="st-lib-sec" aria-labelledby="st-lib-cols">
         <div className="st-lib-sech"><h2 id="st-lib-cols">Collections</h2>

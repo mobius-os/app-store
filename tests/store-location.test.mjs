@@ -960,6 +960,110 @@ test('a creator portfolio keeps its Games filter across app details and host Bac
   } finally { await view.close() }
 })
 
+test('Jump back in wraps in both directions and opens only the centered cover', async () => {
+  const view = await mountStore(fakeNav({ tab: 'library', category: 'home' }), path => {
+    if (path === '/api/apps/') return json([
+      { ...routedInstalled[0], last_opened_at: '2026-03-10T10:00:00Z' },
+      { ...routedInstalled[1], last_opened_at: '2026-03-10T11:00:00Z' },
+    ])
+    return undefined
+  })
+  const window = view.dom.window
+  const parent = window.parent
+  try {
+    const doc = window.document
+    const rail = () => doc.querySelector('[aria-label="Recent apps"]')
+    await until(rail, 'recent app coverflow')
+    const covers = rail().children
+    Object.defineProperty(rail(), 'clientWidth', { value: 300 })
+    Array.from(covers).forEach((cover, i) => Object.defineProperties(cover, {
+      offsetLeft: { value: 50 + i * 210 }, offsetWidth: { value: 200 },
+    }))
+    rail().scrollLeft = 420
+    const currentCover = () => rail().querySelector('[aria-current="true"]')
+    const button = direction => doc.querySelector(`[aria-label="${direction} recent app"]`)
+    const lastOpened = () => doc.getElementById('st-lib-last-opened')?.closest('button')?.getAttribute('aria-label')
+    assert.equal(currentCover().getAttribute('aria-label'), 'Open Maps')
+    assert.equal(lastOpened(), 'Open Maps')
+    assert.equal(rail().querySelectorAll('.st-lib-cover-open:not([aria-hidden])').length, 1, 'copies are not exposed as repeated controls')
+    assert.equal(!!doc.querySelector('.st-lib-cover-footer'), false)
+
+    await act(async () => button('Previous').click())
+    assert.equal(currentCover().getAttribute('aria-label'), 'Open Voice', 'Previous wraps from newest to oldest')
+    assert.equal(lastOpened(), 'Open Maps')
+    await act(async () => rail().dispatchEvent(new window.Event('scrollend')))
+    assert.equal(rail().scrollLeft, 630, 'settling puts the same cover back in the middle copy')
+    assert.equal(currentCover().getAttribute('aria-label'), 'Open Voice')
+    await act(async () => button('Next').click())
+    assert.equal(currentCover().getAttribute('aria-label'), 'Open Maps', 'Next wraps from oldest to newest')
+    await act(async () => rail().dispatchEvent(new window.Event('scrollend')))
+    assert.equal(rail().scrollLeft, 420)
+
+    await act(async () => {
+      rail().scrollLeft = 210
+      rail().dispatchEvent(new window.Event('scroll'))
+      rail().dispatchEvent(new window.Event('scrollend'))
+    })
+    assert.equal(currentCover().getAttribute('aria-label'), 'Open Voice', 'native scrolling can cross the wrap')
+    assert.equal(rail().scrollLeft, 630)
+
+    const opens = []
+    window.parent = { postMessage: message => { if (message.type === 'moebius:open-app') opens.push(message.appId) } }
+    await act(async () => covers[2].querySelector('.st-lib-cover-open').click())
+    assert.deepEqual(opens, [], 'selecting an adjacent cover never opens it')
+    assert.equal(currentCover().getAttribute('aria-label'), 'Open Maps')
+    await act(async () => currentCover().click())
+    assert.deepEqual(opens, [12])
+    currentCover().focus()
+    await act(async () => currentCover().dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })))
+    assert.equal(currentCover().getAttribute('aria-label'), 'Open Voice')
+    assert.equal(doc.activeElement?.getAttribute('aria-label'), 'Open Voice')
+    window.parent = parent
+
+    await act(async () => doc.querySelector('[data-library-tab="installed"]').click())
+    await act(async () => doc.querySelector('[data-lib-capsule="voice"]').click())
+    assert.equal(doc.querySelector('.st-lib-app .st-dh-name')?.textContent, 'Voice')
+    assert.equal(!!doc.querySelector('.st-scroll.is-library > .st-pagehead'), false, 'the nested app page does not reserve a second title row')
+    await act(async () => doc.querySelector('.st-lib-app .st-backlink').click())
+    assert.equal(doc.querySelector('.st-scroll.is-library > .st-pagehead h1')?.textContent, 'Library')
+  } finally { window.parent = parent; await view.close() }
+})
+
+test('a carousel Update badge opens and flashes the matching Updates row without launching the app', async () => {
+  const nav = fakeNav({ tab: 'library', category: 'home' }, { delayed: true })
+  const respond = routedResponses()
+  const view = await mountStore(nav, (path, options) => {
+    if (path === '/api/apps/') return json([
+      { ...routedInstalled[0], last_opened_at: '2026-03-10T10:00:00Z' },
+      { ...routedInstalled[1], last_opened_at: '2026-03-10T11:00:00Z' },
+    ])
+    return respond(path, options)
+  })
+  const window = view.dom.window
+  const parent = window.parent
+  try {
+    const doc = window.document
+    const rail = () => doc.querySelector('[aria-label="Recent apps"]')
+    await until(rail, 'recent app coverflow')
+    const center = rail().querySelector('[aria-current="true"]')
+    const side = center.closest('.st-lib-cover').nextElementSibling
+    const badge = side.querySelector('button[aria-label^="Voice — New Update Ready"]')
+    assert.ok(badge, 'the side cover has a separately clickable Update badge')
+    assert.equal(badge.closest('.st-lib-cover-open'), null, 'the badge is not inside the launch button')
+    const launches = []
+    window.parent = { postMessage: message => { if (message.type === 'moebius:open-app') launches.push(message.appId) } }
+    await act(async () => badge.click())
+    const route = nav.entries.at(-1)
+    assert.equal(route?.label, 'app-store-library-highlight')
+    assert.equal(selectedLibraryTab(doc), 'home', 'the Store waits for host ownership')
+    await act(async () => route.own())
+    await until(() => highlighted(doc) === 'voice', 'Voice highlighted in Library')
+    assert.equal(selectedLibraryTab(doc), 'update')
+    assert.equal(doc.activeElement.dataset.libraryItem, 'voice')
+    assert.deepEqual(launches, [], 'pressing the badge never opens an installed app')
+  } finally { window.parent = parent; await view.close() }
+})
+
 test('a personal collection adds installed apps and games together without losing its other members', async () => {
   const entries = [
     { id: 'brick-jump', name: 'Brick Jump', category: 'action' },
