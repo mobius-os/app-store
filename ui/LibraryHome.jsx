@@ -340,11 +340,16 @@ export function LibraryInstalledGrid({ items, lifecycleById, routeFor, token, on
   [items, lifecycleById, sort])
   return (
     <div className="st-lib-installed">
-      <div className="st-lib-sort" role="group" aria-label="Sort">
-        Sort:
-        <button type="button" aria-pressed={sort === 'recent'} onClick={() => setSort('recent')}>Recent</button>
-        <span aria-hidden="true">·</span>
-        <button type="button" aria-pressed={sort === 'az'} onClick={() => setSort('az')}>A–Z</button>
+      <div className="st-lib-installed-toolbar">
+        <div className="st-libbar">
+          <p>{items.length === 1 ? '1 app' : `${items.length} apps`} from the Store.</p>
+        </div>
+        <div className="st-lib-sort" role="group" aria-label="Sort">
+          Sort:
+          <button type="button" aria-pressed={sort === 'recent'} onClick={() => setSort('recent')}>Recent</button>
+          <span aria-hidden="true">·</span>
+          <button type="button" aria-pressed={sort === 'az'} onClick={() => setSort('az')}>A–Z</button>
+        </div>
       </div>
       <div className="st-lib-grid">
         {sorted.map(item => <Capsule key={item.id} item={item} lifecycleById={lifecycleById} routeFor={routeFor} token={token} onSelect={onSelect}

@@ -319,7 +319,9 @@ test('Contribute may need setup and an update but counts once in Library navigat
     assert.match(panel.textContent, /Contribute[\s\S]*Finish.*setup/i)
     await act(async () => tab('installed').click())
     assert.equal(panel.querySelectorAll('[data-lib-capsule]').length, 1, 'Installed shows each app once, as a poster')
-    assert.match(panel.textContent, /1 app from the Store/)
+    const toolbar = panel.querySelector('.st-lib-installed-toolbar')
+    assert.match(toolbar?.textContent || '', /1 app from the Store/)
+    assert.ok(toolbar.querySelector('button[aria-pressed="true"]'), 'the count and current sort share the Installed toolbar')
     assert.doesNotMatch(panel.textContent, /Built-in tool/)
   } finally {
     if (root) await act(async () => root.unmount())

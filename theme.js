@@ -2316,7 +2316,10 @@ export const CSS = `
 @keyframes st-fade { from { opacity: 0; } to { opacity: 1; } }
 .st-lnav { flex-shrink: 0; display: flex; align-items: center; min-height: 52px; padding: 0 max(16px, env(safe-area-inset-left)); border-bottom: 1px solid var(--border); background: var(--bg); }
 .st-lnav .st-backlink { margin: 0; }
-@media (min-width: 720px) { .st-lnav { padding-inline: max(16px, calc((100% - var(--st-rail)) / 2 + 16px)); } }
+@media (min-width: 720px) {
+  .st-lnav { padding-inline: max(16px, calc((100% - var(--st-rail)) / 2 + 16px)); }
+  .st-detail-v2 .st-lnav { padding-inline: max(16px, calc((100% - var(--st-rail)) / 2)); }
+}
 
 /* The icon sits level with the title rather than floating beside the middle of the block. */
 .st-dh { display: flex; gap: 22px; align-items: flex-start; margin-top: 12px; }
@@ -2880,7 +2883,11 @@ button.st-dh-dev:hover { text-decoration: underline; }
   .st-panels { margin-top: 32px; gap: 20px; }
   .st-panel { padding: 18px 20px 6px; }
   .st-panel-title { margin-bottom: 4px; font-size: 20px; }
-  .st-today { margin-top: 20px; gap: 20px; }
+  .st-today { margin-top: 0; }
+  .st-fcard { min-height: 300px; }
+  .st-lib-installed-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; }
+  .st-lib-installed-toolbar .st-libbar, .st-lib-installed-toolbar .st-lib-sort { margin: 0; }
+  .st-lib-installed > .st-lib-grid { margin-top: 12px; }
   .st-card.is-row { grid-template-columns: 56px minmax(0, 1fr) auto; min-height: 92px; padding: 10px 0; column-gap: 16px; }
   .st-card.is-row .st-icon-wrap { width: 56px; height: 56px; border-radius: 15px; }
   .st-catrow { min-height: 50px; }
@@ -2943,6 +2950,11 @@ button.st-dh-dev:hover { text-decoration: underline; }
 .st-card-update-summary .st-access-widening-icon { flex: none; }
 .st-fcard-copy > .st-status-badge { margin-top: 7px; }
 .st-access-badges:not(:empty) { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+@media (min-width: 681px) {
+  .st-access-sec .st-access-summary-text { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+  .st-access-sec .st-access-summary-text > .st-sh-title { flex-basis: 100%; }
+  .st-access-sec .st-sh-sub, .st-access-sec .st-access-badges:not(:empty) { margin-top: 0; }
+}
 .st-detail-v2 .st-access-sec { margin-top: 12px; }
 .st-detail-gallery[data-single] .st-shot { max-width: 100%; }
 .st-detail-gallery[data-single] .st-shot[data-state="ready"] .st-detail-gallery-image {

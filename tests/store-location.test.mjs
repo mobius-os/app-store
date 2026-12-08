@@ -982,6 +982,8 @@ test('Library › Your apps is where Publish starts, without submitting anything
     assert.equal(nav.reports.at(-1).category, 'yours')
     const publish = [...doc.querySelectorAll('button')].find(b => b.textContent.trim() === 'Publish an app')
     assert.ok(publish, 'publishing is reachable from Your apps')
+    assert.match(publish.closest('.st-libbar').textContent, /published apps? · Manage your listings/)
+    assert.doesNotMatch(doc.querySelector('#st-library-panel').textContent, /Apps you publish to the Store/)
     await act(async () => publish.click())
     assert.match(doc.querySelector('.st-publish-heading')?.textContent || '', /Publish an app/)
     await act(async () => [...doc.querySelectorAll('button')].find(b => b.textContent.trim() === 'Your apps' && b.closest('.st-publish-heading')).click())
