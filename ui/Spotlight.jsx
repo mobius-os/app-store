@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, PauseSm, PlaySm } from '@openai/apps-sdk-ui/components/Icon'
-import { catalogCategory, storeCategory } from '../domain.js'
+import { catalogCategory, storeCategory, storeDisplayName } from '../domain.js'
 import { IconBox } from './IconBox.jsx'
+import { InstalledSeal } from './InstalledSeal.jsx'
+import { LibraryStatus, libraryStatusAria } from './LibraryStatus.jsx'
 import { CatalogStoreImage, StoreImage } from './StoreImage.jsx'
 
 export function listingFor(item) {
@@ -25,22 +27,24 @@ export function listingHero(item) {
 // Swipe, the arrows, or a segment jump straight to an entry.
 const SWIPE_MIN_PX = 40
 
-export function Spotlight({ appId, token, spotlights, onPick, title = 'Spotlight', paused = false }) {
-  const [spotlightIndex, setSpotlightIndex] = useState(0)
+export function Spotlight({ appId, token, spotlights, onPick, title = 'Spotlight', paused = false, initialItemId = null,
+  libraryRouteFor = () => null, onOpenLibraryRoute, lifecycleById = new Map(), updateStages = {} }) {
+  const [{ index: spotlightIndex, previousId }, setSlide] = useState(() => ({ index: Math.max(0, spotlights.findIndex(item => item.id === initialItemId)), previousId: null }))
   const [hoverPaused, setHoverPaused] = useState(false)
   const [focusPaused, setFocusPaused] = useState(false)
   const [touchPaused, setTouchPaused] = useState(false)
   const [userPaused, setUserPaused] = useState(false)
   const [userResumed, setUserResumed] = useState(false)
-  const [reducedMotion, setReducedMotion] = useState(false)
+  const [reducedMotion, setReducedMotion] = useState(() => !!window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches)
   const [pageVisible, setPageVisible] = useState(true)
+  const [appVisible, setAppVisible] = useState(() => window.mobius?.visible !== false)
   const touchStart = useRef(null)
   const count = spotlights.length
   const activeIndex = count ? Math.min(spotlightIndex, count - 1) : 0
   const active = spotlights[activeIndex]
   const playing = count > 1 && !reducedMotion
   const presencePaused = hoverPaused || focusPaused || touchPaused
-  const autoPaused = paused || userPaused || !pageVisible || (presencePaused && !userResumed)
+  const autoPaused = paused || userPaused || !pageVisible || !appVisible || (presencePaused && !userResumed)
 
   // Once the pointer and focus have left, hovering pauses again as usual.
   useEffect(() => {
@@ -55,34 +59,34 @@ export function Spotlight({ appId, token, spotlights, onPick, title = 'Spotlight
     syncVisibility()
     media?.addEventListener?.('change', syncMotion)
     document.addEventListener('visibilitychange', syncVisibility)
+    const stopAppVisibility = window.mobius?.onVisibilityChange?.(setAppVisible)
     return () => {
       media?.removeEventListener?.('change', syncMotion)
       document.removeEventListener('visibilitychange', syncVisibility)
+      stopAppVisibility?.()
     }
   }, [])
 
   if (!active) return null
-  const go = (index) => setSpotlightIndex(((index % count) + count) % count)
+  const libraryRoute = libraryRouteFor(active.id)
+  const updateStage = updateStages[active.id]
+  const hasUpdateSeal = lifecycleById.get(active.id)?.cardVariant === 'update'
+  const go = (index) => {
+    const next = ((index % count) + count) % count
+    if (next !== activeIndex) setSlide({ index: next, previousId: active.id })
+  }
+  const previous = !reducedMotion && previousId !== active.id && spotlights.find(item => item.id === previousId)
   const headingId = title === 'Spotlight' ? 'st-spotlights-title' : `st-spotlights-title-${title.replace(/\W+/g, '-').toLowerCase()}`
   const category = storeCategory(catalogCategory(active))
-  const name = active.manifest?.name || active.name
-  const image = (item, path) => (item.community || item.editorial_artwork_url) ? (
-    <StoreImage item={item} path={path} token={token} alt="" className="st-spotlight-slide-image" loading="eager" />
-  ) : (
-    <CatalogStoreImage storeAppId={appId} path={path} alt="" className="st-spotlight-slide-image" loading="eager" />
-  )
+  const name = storeDisplayName(active.manifest?.name || active.name)
   return (
     <section
-      className="st-spotlights"
+      className={`st-spotlights${userResumed ? ' is-resumed' : ''}`}
       aria-labelledby={headingId}
       aria-roledescription="carousel"
       onMouseEnter={() => setHoverPaused(true)}
       onMouseLeave={() => setHoverPaused(false)}
-      onFocusCapture={(event) => {
-        // Only keyboard focus pauses; a mouse click on Explore or an arrow
-        // should not leave the carousel frozen after the pointer moves away.
-        if (event.target.matches(':focus-visible')) setFocusPaused(true)
-      }}
+      onFocusCapture={() => setFocusPaused(true)}
       onBlurCapture={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setFocusPaused(false)
       }}
@@ -97,6 +101,7 @@ export function Spotlight({ appId, token, spotlights, onPick, title = 'Spotlight
           touchStart.current = event.touches[0]?.clientX ?? null
           setTouchPaused(true)
         }}
+        onTouchCancel={() => { touchStart.current = null; setTouchPaused(false) }}
         onTouchEnd={(event) => {
           const start = touchStart.current
           const end = event.changedTouches[0]?.clientX
@@ -106,21 +111,27 @@ export function Spotlight({ appId, token, spotlights, onPick, title = 'Spotlight
           go(activeIndex + (end < start ? 1 : -1))
         }}
       >
-        <article className="st-spotlight-slide" key={active.id} aria-labelledby={`st-spotlight-${active.id}`}
-          aria-roledescription="slide">
-          {image(active, active.editorial_artwork_url || listingHero(active))}
+        {previous ? <SpotlightArt key={previous.id} item={previous} appId={appId} token={token} outgoing /> : null}
+        <SpotlightArt key={active.id} item={active} appId={appId} token={token} transition={!!previous} />
+        <article className="st-spotlight-slide" aria-labelledby={`st-spotlight-${active.id}`} aria-roledescription="slide">
           <div className="st-spotlight-slide-shade" />
+          {libraryRoute ? (
+            <button type="button" className="st-spotlight-route" data-focus-return={`spotlight:${active.id}`}
+              onClick={event => onOpenLibraryRoute(libraryRoute, event.currentTarget)}
+              aria-label={libraryStatusAria(name, libraryRoute, updateStage)} />
+          ) : null}
           <div className="st-spotlight-slide-copy">
-            <IconBox item={active} token={token} />
+            {hasUpdateSeal ? (
+              <span className="st-spotlight-icon-slot"><IconBox item={active} token={token} /><InstalledSeal update /></span>
+            ) : <IconBox item={active} token={token} />}
             <div className="st-spotlight-slide-text">
               <span className="st-spotlight-kicker">{category ? category.title : 'Featured story'}</span>
               <h3 id={`st-spotlight-${active.id}`}>{name}</h3>
               <p>{listingFor(active)?.tagline || active.summary || active.description}</p>
             </div>
-            <button type="button" className="st-spotlight-open" data-focus-return={`spotlight:${active.id}`} onClick={() => onPick(active)}
-              aria-label={`Explore ${name}`}>
-              Explore
-            </button>
+            {libraryRoute ? <LibraryStatus route={libraryRoute} updateStage={updateStage} />
+              : <button type="button" className="st-spotlight-open" data-focus-return={`spotlight:${active.id}`} onClick={() => onPick(active)}
+                  aria-label={`Explore ${name}`}>Explore</button>}
           </div>
         </article>
         {count > 1 ? (
@@ -148,13 +159,13 @@ export function Spotlight({ appId, token, spotlights, onPick, title = 'Spotlight
                       <span
                         key={`${item.id}-${activeIndex}`}
                         className={`st-spotlight-fill${autoPaused ? ' is-paused' : ''}`}
-                        onAnimationEnd={() => go(activeIndex + 1)}
+                        onAnimationEnd={() => { if (!autoPaused) go(activeIndex + 1) }}
                       />
                     ) : null}
                   </span>
                 </button>
               ))}
-              <button
+              {playing ? <button
                 type="button"
                 className="st-spotlight-toggle"
                 aria-label={userPaused ? `Resume ${title.toLowerCase()}` : `Pause ${title.toLowerCase()}`}
@@ -167,11 +178,26 @@ export function Spotlight({ appId, token, spotlights, onPick, title = 'Spotlight
                 {userPaused
                   ? <PlaySm width={18} height={18} aria-hidden="true" />
                   : <PauseSm width={18} height={18} aria-hidden="true" />}
-              </button>
+              </button> : null}
             </div>
           </>
         ) : null}
       </div>
     </section>
+  )
+}
+
+// Keep the last artwork fully opaque beneath the next until it has loaded;
+// fading the top layer alone blends the two without a dip to the page color.
+function SpotlightArt({ item, appId, token, outgoing = false, transition = false }) {
+  const [settled, setSettled] = useState(false)
+  const finish = useRef(() => setSettled(true)).current
+  const path = item.editorial_artwork_url || listingHero(item)
+  const Image = item.community || item.editorial_artwork_url ? StoreImage : CatalogStoreImage
+  return (
+    <div className={`st-spotlight-art${outgoing ? ' is-outgoing' : ''}${transition && !settled ? ' is-pending' : ''}`} aria-hidden="true">
+      <Image item={item} storeAppId={appId} path={path} token={token} alt="" className="st-spotlight-slide-image"
+        loading="eager" onLoad={finish} onFailure={finish} />
+    </div>
   )
 }

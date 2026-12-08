@@ -74,6 +74,7 @@ async function mountApp(dom, routes) {
       if (remote.endsWith('/catalog.json')) return json({ schema: 1, apps: [] })
       if (remote.includes('app-voice')) return json(MANIFEST_SNAPSHOTS.voice)
       if (remote.includes('app-memory')) return json(MANIFEST_SNAPSHOTS.memory)
+      if (remote.includes('app-contribute')) return json(MANIFEST_SNAPSHOTS.contribute)
     }
     return json({}, 404)
   }
@@ -95,7 +96,8 @@ test('each Library tab controls the same rendered panel and supplies its current
     root = await mountApp(dom, () => null)
     const strip = doc.querySelector('[role="tablist"][aria-label="Library"]')
     const tabs = [...strip.querySelectorAll('[role="tab"]')]
-    assert.equal(tabs.length, 5)
+    assert.equal(tabs.length, 6)
+    assert.equal(tabs[0].dataset.libraryTab, 'home', 'Library opens on Home')
     const panel = doc.getElementById(tabs[0].getAttribute('aria-controls'))
     assert.ok(panel, 'the controlled panel is rendered')
     assert.equal(panel.getAttribute('role'), 'tabpanel')
@@ -111,7 +113,7 @@ test('each Library tab controls the same rendered panel and supplies its current
 
     tabs.at(-1).focus()
     await act(async () => tabs.at(-1).dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })))
-    assert.equal(doc.activeElement, tabs[0], 'arrow navigation wraps from Your apps to Needs you')
+    assert.equal(doc.activeElement, tabs[0], 'arrow navigation wraps from Your apps to Home')
     assert.equal(panel.getAttribute('aria-labelledby'), tabs[0].id)
   } finally {
     if (root) await act(async () => root.unmount())
@@ -119,7 +121,7 @@ test('each Library tab controls the same rendered panel and supplies its current
   }
 })
 
-test('searching from Library keeps the mounted Library list instead of remounting it', async () => {
+test('searching from Library opens Store results without remounting the Store body', async () => {
   const { dom, restore } = useDom()
   const doc = dom.window.document
   let root
@@ -131,10 +133,11 @@ test('searching from Library keeps the mounted Library list instead of remountin
     })
     await act(async () => doc.querySelector('[data-library-tab="installed"]').click())
     const voiceCard = () => [...doc.querySelectorAll('.st-card')].find(node => node.querySelector('.st-card-open')?.textContent === 'Voice')
-    const card = voiceCard()
-    assert.ok(card, 'Installed lists Voice')
+    // Installed is a poster grid; each poster opens the app's Library page.
+    const poster = [...doc.querySelectorAll('[data-lib-capsule]')].find(node => node.querySelector('.st-lib-capsule-name')?.textContent === 'Voice')
+    assert.ok(poster, 'Installed lists Voice')
     const panel = doc.getElementById('st-library-panel')
-    assert.ok(panel.contains(card))
+    assert.ok(panel.contains(poster))
 
     const input = doc.getElementById('st-catalog-search')
     const setValue = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set
@@ -147,22 +150,23 @@ test('searching from Library keeps the mounted Library list instead of remountin
       input.dispatchEvent(new dom.window.KeyboardEvent('keyup', { key: value.at(-1) || 'Backspace', bubbles: true }))
     })
 
+    // The header field searches the whole Store, so its results replace Library.
     await type('v')
     assert.ok(!doc.querySelector('[role="tablist"][aria-label="Library"]'), 'search hides the Library tabs')
     assert.equal(panel.isConnected, true, 'the panel element stays mounted while searching')
     assert.equal(panel.hasAttribute('role') || panel.hasAttribute('id'), false, 'without tabs it is no longer a tab panel')
-    assert.ok(voiceCard() === card, 'the first keystroke keeps the same Voice row')
+    assert.ok(voiceCard(), 'the Store results list Voice')
 
     await type('')
-    assert.ok(voiceCard() === card, 'clearing the search keeps the same Voice row')
-    assert.ok(doc.getElementById('st-library-panel') === panel, 'the tabs control the same panel again')
-    assert.equal(panel.getAttribute('aria-labelledby'), 'st-libtab-installed')
+    assert.equal(panel.isConnected, true, 'clearing the search keeps the same body')
 
-    // Leaving Library for another Store tab and coming back keeps the body too.
+    // Leaving for another Store tab and coming back to Library keeps the body too.
     await act(async () => doc.querySelector('#st-tab-apps').click())
     assert.ok(panel.isConnected && !panel.hasAttribute('role'), 'Apps reuses the same, untabbed body')
     await act(async () => doc.querySelector('#st-tab-library').click())
     assert.ok(doc.getElementById('st-library-panel') === panel, 'Library returns to the same panel')
+    await act(async () => doc.querySelector('[data-library-tab="installed"]').click())
+    assert.equal(panel.getAttribute('aria-labelledby'), 'st-libtab-installed', 'the tabs control the same panel again')
   } finally {
     if (root) await act(async () => root.unmount())
     restore()
@@ -250,10 +254,11 @@ test('Library Resolve all opens agent chooser before starting any resolver', asy
   try {
     root = await mountApp(dom, async (path, options) => {
       if (options.method === 'POST') posts.push({ path, body: JSON.parse(options.body || '{}') })
-      if (path === '/api/apps/') return json([voiceRow])
+      // Fix all is for several changed apps; a single one keeps its own row Review.
+      if (path === '/api/apps/') return json([voiceRow, memoryRow])
       if (path === '/api/apps/update-batches') return json({ batches: [] })
-      if (/^\/api\/apps\/11\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'needs_resolution' })
-      if (path === '/api/apps/11/conflict-resolver-chat') return json({ chat_id: 'resolver-chat' })
+      if (/^\/api\/apps\/1[12]\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'needs_resolution' })
+      if (/^\/api\/apps\/1[12]\/conflict-resolver-chat$/.test(path)) return json({ chat_id: `resolver-${path}` })
       return null
     })
     const doc = dom.window.document
@@ -267,9 +272,55 @@ test('Library Resolve all opens agent chooser before starting any resolver', asy
     assert.ok(doc.querySelector('.st-agent-choice'), 'the click event must not become the agent choice')
     assert.deepEqual(posts, [], 'no resolver starts before agent confirmation')
     await act(async () => { doc.querySelector('.st-agent-choice-actions button.st-btn-primary').click(); await wait(5) })
-    assert.deepEqual(posts, [{ path: '/api/apps/11/conflict-resolver-chat', body: {
-      resolution_policy: 'preserve_local', agent: { provider: 'codex', model: 'test' },
-    } }])
+    const body = { resolution_policy: 'preserve_local', agent: { provider: 'codex', model: 'test' } }
+    assert.deepEqual([...posts].sort((a, b) => a.path.localeCompare(b.path)), [
+      { path: '/api/apps/11/conflict-resolver-chat', body },
+      { path: '/api/apps/12/conflict-resolver-chat', body },
+    ])
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+test('Contribute may need setup and an update but counts once in Library navigation', async () => {
+  const { dom, restore } = useDom()
+  const doc = dom.window.document
+  let root
+  try {
+    root = await mountApp(dom, path => {
+      if (path === '/api/apps/') return json([
+        { id: 13, slug: 'contribute', name: 'Contribute', version: '2.0.0',
+          source_manifest: { id: 'contribute', url: 'https://raw.githubusercontent.com/mobius-os/app-contribute/main/mobius.json' } },
+        { id: 14, slug: 'built-in', name: 'Built-in tool' },
+      ])
+      if (path === '/api/apps/update-batches') return json({ batches: [] })
+      if (path.startsWith('/api/apps/13/update-check')) return json({
+        update_available: true, pending_update_state: 'none', upstream_version: '2.0.0', access_change: 'widens',
+      })
+      return null
+    })
+    const panel = doc.querySelector('#st-library-panel')
+    const tab = id => doc.querySelector(`[data-library-tab="${id}"]`)
+    const count = id => tab(id).querySelector('.st-libtab-count').textContent
+    assert.deepEqual(['needs', 'update', 'installed'].map(count), ['1', '1', '1'])
+    // One app needs the owner, so the Library tab carries one quiet dot (no number).
+    assert.equal(doc.querySelectorAll('#st-tab-library .st-tab-dot').length, 1)
+    assert.equal(doc.querySelector('#st-tab-library .st-tab-dot').getAttribute('aria-label'), '1 app needs you in Library')
+    assert.match(panel.textContent, /Contribute/)
+    assert.match(panel.textContent, /Rebuilt/)
+    assert.doesNotMatch(panel.textContent, /same version label|Release notes unavailable/)
+    const accessBadge = panel.querySelector('.st-libpane.is-update .st-card-update-summary .st-status-badge.is-warning')
+    assert.equal(accessBadge?.textContent, 'Requests broader access')
+    assert.equal(accessBadge.querySelector('.st-access-widening-icon')?.getAttribute('aria-hidden'), 'true')
+    assert.ok(panel.querySelector('button[aria-label="Update Contribute"]'))
+    await act(async () => tab('needs').click())
+    assert.match(panel.textContent, /Contribute[\s\S]*Finish.*setup/i)
+    await act(async () => tab('installed').click())
+    assert.equal(panel.querySelectorAll('[data-lib-capsule]').length, 1, 'Installed shows each app once, as a poster')
+    assert.match(panel.textContent, /1 app from the Store/)
+    assert.doesNotMatch(panel.textContent, /Built-in tool/)
   } finally {
     if (root) await act(async () => root.unmount())
     restore()
@@ -702,8 +753,7 @@ test('a stale update-check meets a conflict-blocked preview: card and review bot
       return null
     })
     const doc = dom.window.document
-    // Installed lists every app with its live action, so a card can be followed as it changes.
-    await act(async () => doc.querySelector('[data-library-tab="installed"]').click())
+    await act(async () => doc.querySelector('[data-library-tab="update"]').click())
     const cardAction = () => doc.querySelector('.st-card-status-row button[aria-label$=" Voice"]')
     assert.equal(cardAction()?.getAttribute('aria-label'), 'Update Voice', 'the stale check offers an update')
     await act(async () => { cardAction().click(); await wait(20) })
@@ -714,7 +764,10 @@ test('a stale update-check meets a conflict-blocked preview: card and review bot
     assert.deepEqual(modalButtons, ['Fix in chat'], 'retrying would only meet the same conflict')
     assert.doesNotMatch(modal.textContent, /Access changes|Access review/)
     assert.equal(modal.querySelector('.st-update-review-actions button.st-btn-primary'), null, 'nothing can be confirmed')
-    assert.equal(cardAction()?.getAttribute('aria-label'), 'Fix Voice', 'the card behind the review flips too')
+    assert.ok(!cardAction(), 'the conflict no longer appears as an update action')
+    await act(async () => doc.querySelector('[data-library-tab="needs"]').click())
+    assert.equal(cardAction()?.getAttribute('aria-label'), 'Review Voice', 'the conflict now appears under Needs you')
+    assert.match(doc.querySelector('#st-library-panel').textContent, /Your edits are safe\. An update is waiting\./)
     await act(async () => { modal.querySelector('.st-update-review-section button').click(); await wait(20) })
     await act(async () => { doc.querySelector('.st-agent-choice-actions button.st-btn-primary').click(); await wait(20) })
     assert.deepEqual(posts, ['/api/apps/conflict-resolver-batch'], 'resolving starts the resolver and installs nothing')
@@ -741,20 +794,19 @@ test('a candidate the platform would not apply says why on the card and in the r
       return null
     })
     const doc = dom.window.document
-    // Installed lists every app with its live action, so a card can be followed as it changes.
-    await act(async () => doc.querySelector('[data-library-tab="installed"]').click())
+    await act(async () => doc.querySelector('[data-library-tab="needs"]').click())
     const card = name => [...doc.querySelectorAll('.st-card')].find(node => node.querySelector('.st-card-open')?.textContent === name)
-    assert.match(card('Voice').textContent, /Repository moved/)
     assert.match(card('Voice').textContent, /another repository/)
-    assert.equal(card('Voice').querySelector('.st-card-action'), null, 'a rejected candidate leaves no update action')
+    assert.ok(!card('Voice').querySelector('.st-card-action'), 'a rejected candidate leaves no update action')
     assert.equal(card('Voice').querySelector('.st-card-open').getAttribute('aria-label'), 'Voice — open app')
+    await act(async () => doc.querySelector('[data-library-tab="update"]').click())
     await act(async () => { card('Memory').querySelector('button[aria-label="Update Memory"]').click(); await wait(20) })
     const modal = doc.querySelector('.st-update-review')
     assert.match(modal.textContent, /different app than the one installed/)
     assert.deepEqual([...modal.querySelectorAll('.st-update-review-section button')].map(b => b.textContent), ['Ask agent'])
     assert.equal(doc.querySelector('.st-toast-msg'), null, 'the review shows the error once, without a toast')
     await act(async () => doc.querySelector('.st-update-review-actions .st-btn-ghost').click())
-    assert.match(card('Memory').textContent, /Update not offered/)
+    await act(async () => doc.querySelector('[data-library-tab="needs"]').click())
     assert.match(card('Memory').textContent, /different app than the one installed/)
   } finally {
     if (root) await act(async () => root.unmount())
@@ -805,7 +857,7 @@ test('a refusal after the dialog closed during Starting leaves no stuck placehol
     assert.ok(answer, 'the submission is in flight')
     await act(async () => doc.querySelector('.st-update-review-actions .st-btn-ghost').click())
     assert.match(doc.querySelector('.st-update-batch-list')?.textContent || '', /Check update status/)
-    assert.equal(doc.querySelector('button[aria-label$=" Voice"].st-card-action')?.disabled, true, 'possibly accepted: shown as updating')
+    assert.equal(doc.querySelector('.st-card-status-row button[aria-label$=" Voice"]')?.disabled, true, 'possibly accepted: shown as updating')
     await act(async () => { answer(json({ detail: { code: 'app_update_running', batch_id: 'other', message: 'Already running.' } }, 409)); await wait(20) })
     assert.equal(doc.querySelector('.st-update-batch-list'), null, 'a refused id leaves Library')
     await act(async () => { dom.window.dispatchEvent(new dom.window.Event('focus')); await wait(20) })
@@ -893,8 +945,7 @@ test('a Möbius without server batches still updates through the per-app reviewe
       return null
     })
     const doc = dom.window.document
-    // Installed lists every app with its live action, so a card can be followed as it changes.
-    await act(async () => doc.querySelector('[data-library-tab="installed"]').click())
+    await act(async () => doc.querySelector('[data-library-tab="update"]').click())
     assert.equal(doc.querySelector('[role="alert"]'), null, 'a missing batch list is not an error')
     await act(async () => doc.querySelector('button[aria-label="Update Voice"]').click())
     await act(async () => { doc.querySelector('.st-update-review-actions button.st-btn-primary').click(); await wait(20) })
@@ -912,7 +963,8 @@ test('a Möbius without server batches still updates through the per-app reviewe
     assert.match(doc.querySelector('.st-update-review').textContent, /1 updated · 0 need attention/)
     await act(async () => doc.querySelector('.st-update-review-actions .st-btn-ghost').click())
     assert.equal(doc.querySelector('.st-update-review'), null)
-    assert.ok(doc.querySelector('button[aria-label="Voice — open app"]'), 'the updated row launches the app again')
+    await act(async () => doc.querySelector('[data-library-tab="installed"]').click())
+    assert.ok(doc.querySelector('[data-lib-capsule="voice"][data-status="ready"]'), 'the updated app is ready again, with nothing waiting')
   } finally {
     if (root) await act(async () => root.unmount())
     restore()

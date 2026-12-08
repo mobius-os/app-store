@@ -67,3 +67,29 @@ test('a control that outlived the swap keeps focus', () => {
   assert.equal(document.activeElement, tab)
   dom.window.close()
 })
+
+test('Back skips a collapsed duplicate opener and a hidden surviving control', () => {
+  const { dom, document, root } = page(`<div class="st-scroll">
+    <h1>Apps</h1>
+    <div style="display: none"><button data-focus-return="category:tools">Hidden tools</button></div>
+    <button data-focus-return="category:tools">Tools</button>
+  </div>`)
+  const buttons = root.querySelectorAll('button')
+  const opener = { key: 'category:tools', scope: null }
+  assert.equal(findFocusReturn(root, opener), buttons[1])
+  buttons[0].focus()
+  assert.equal(focusTransition(root, { destination: viewHeading, returnTo: opener }), buttons[1])
+  assert.equal(document.activeElement, buttons[1])
+  dom.window.close()
+})
+
+test('local Library app and collection pages focus their own heading, not Library chrome', () => {
+  for (const body of [
+    '<div class="st-lib-app"><h2>Notes</h2></div>',
+    '<div class="st-lib-colhead"><h2>Work</h2></div>',
+  ]) {
+    const { dom, root } = page(`<div class="st-scroll"><h1>Library</h1>${body}</div>`)
+    assert.equal(viewHeading(root), root.querySelector('h2'))
+    dom.window.close()
+  }
+})

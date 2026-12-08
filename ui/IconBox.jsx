@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { proxyUrl } from '../api.js'
+import { catalogRepoIdentity } from '../domain.js'
 import { useNearView } from './nearView.js'
 
 // Process-lifetime cache of proxied external icons, keyed by the source
@@ -102,8 +103,33 @@ function isCutoutIcon(img) {
   }
 }
 
+// Store artwork drawn for these exact community listings. Their packages
+// and installed icons are unchanged.
+const EDITORIAL_ICONS = {
+  'irfancodecta/give-me-money': () => <svg className="st-icon-img" viewBox="0 0 64 64">
+    <rect width="64" height="64" rx="14" fill="#133b31" />
+    <circle cx="32" cy="33" r="21" fill="#197653" stroke="#50d399" strokeWidth="2" />
+    <circle cx="32" cy="30" r="17" fill="#77e6aa" />
+    <path d="M37 24c-1-2-9-3-9 2 0 4 9 2 9 7 0 5-9 5-11 2m6-15v20" fill="none" stroke="#144936" strokeWidth="3" strokeLinecap="round" />
+  </svg>,
+  'irfancodecta/pines-key-rush': () => <svg className="st-icon-img" viewBox="0 0 64 64">
+    <rect width="64" height="64" rx="14" fill="#1e3c3a" />
+    <circle cx="45" cy="17" r="6" fill="#ffd797" />
+    <path d="M20 11 11 25h5L9 34h25l-7-9h5L23 11Z" fill="#9ae2b0" />
+    <path d="M14 37h37v14H14z" fill="#fcf1d7" />
+    <path d="M23 37v14m9-14v14m9-14v14" stroke="#1e3c3a" strokeWidth="2" />
+    <path d="M23 37v8m9-8v8m9-8v8" stroke="#1e3c3a" strokeWidth="5" />
+  </svg>,
+}
+
 export function IconBox({ item, size = 'normal', token }) {
+  const Art = EDITORIAL_ICONS[catalogRepoIdentity(item)]
+  if (Art) return <span className={size === 'hero' ? 'st-hero-icon' : 'st-icon-wrap'} aria-hidden="true"><Art /></span>
   const { url, external } = appIcon(item)
+  return <IconTile key={url} item={item} size={size} token={token} url={url} external={external} />
+}
+
+function IconTile({ item, size, token, url, external }) {
   const [errored, setErrored] = useState(false)
   // For external icons, the blob: object URL the proxy fetch produced.
   // Same-origin icons render directly from `url`.
@@ -113,12 +139,6 @@ export function IconBox({ item, size = 'normal', token }) {
   // A remote icon already fetched this session paints at once; otherwise it
   // waits until its spot is about to scroll into view.
   const [viewRef, near] = useNearView(!!(external && url && !blobUrl))
-  // Letter-fallback variant: needs the surface tile so the letter reads
-  // on an opaque background. Real icons sit on transparent.
-  const isLetter = !((external ? blobUrl : url) && !errored)
-  const wrapClass = size === 'hero'
-    ? `st-hero-icon${isLetter ? ' is-letter' : ''}`
-    : `st-icon-wrap${isLetter ? ' st-icon-wrap--letter' : ''}`
   const letterClass = size === 'hero' ? 'st-hero-icon-letter' : 'st-icon-letter'
   const name = (item.manifest && item.manifest.name) || item.name || '?'
   const letter = name.charAt(0).toUpperCase()
@@ -142,11 +162,12 @@ export function IconBox({ item, size = 'normal', token }) {
   }, [url, external, token, near])
 
   const src = external ? blobUrl : url
+  const [painted, setPainted] = useState(false)
   const [cutout, setCutout] = useState(() => (src ? _cutoutCache.get(src) : undefined))
   useEffect(() => { setCutout(src ? _cutoutCache.get(src) : undefined) }, [src])
   if (src && !errored) {
     // wrapClass must be re-evaluated now that we know we have an image.
-    const imgWrapClass = `${size === 'hero' ? 'st-hero-icon' : 'st-icon-wrap'}${cutout ? ' is-cutout' : ''}`
+    const imgWrapClass = `${size === 'hero' ? 'st-hero-icon' : 'st-icon-wrap'}${cutout ? ' is-cutout' : ''}${painted ? '' : ' st-icon-loading'}`
     return (
       <div className={imgWrapClass}>
         <img src={src} alt="" className="st-icon-img" loading="lazy" decoding="async"
@@ -154,6 +175,7 @@ export function IconBox({ item, size = 'normal', token }) {
                // Every copy of an icon reads the shared answer, measured once.
                if (!_cutoutCache.has(src)) _cutoutCache.set(src, isCutoutIcon(event.currentTarget))
                setCutout(_cutoutCache.get(src))
+               setPainted(true)
              }}
              onError={() => setErrored(true)} />
       </div>

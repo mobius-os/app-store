@@ -420,6 +420,34 @@ test('saving an app for later writes storage and shows its toast once, even when
   }
 })
 
+test('saving for later keeps an app another device saved since this Store read the list', async () => {
+  let stored = { value: ['community:elsewhere'], version: '"v1"' }
+  const writes = []
+  const storage = {
+    get: async () => ['community:elsewhere'],
+    set: async () => { throw new Error('Saved is never written blindly') },
+    getWithVersion: async () => ({ value: stored.value, version: stored.version }),
+    durableWrite: async (path, value, opts) => {
+      writes.push([path, value, opts.ifMatch])
+      if (opts.ifMatch !== stored.version) throw Object.assign(new Error('412'), { code: 'conflict' })
+      stored = { value, version: `"v${writes.length + 1}"` }
+      return { durability: 'synced', version: stored.version }
+    },
+  }
+  const view = await mountStore({ linked: true, handle: 'example', strict: true, storage })
+  try {
+    await openSharedListing(view)
+    await until(() => view.doc.querySelector('[aria-label="Save for later"]'), 'the Save for later button')
+    // Another device saves an app after this Store's first read.
+    stored = { value: ['community:phone', 'community:elsewhere'], version: '"v9"' }
+    await act(async () => view.doc.querySelector('[aria-label="Save for later"]').click())
+    await until(() => writes.length === 1, 'the version-checked write')
+    assert.deepEqual(writes[0], ['saved.json', ['community:shared-notes', 'community:phone', 'community:elsewhere'], '"v9"'])
+  } finally {
+    await view.close()
+  }
+})
+
 // Library › Saved with these saved ids; the community window lists only
 // Shared Notes, so every other saved listing is read by id.
 async function openSaved(savedIds, listings) {

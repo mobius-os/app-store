@@ -1,14 +1,19 @@
-// Library is five tabs under the page title: what needs you, everything
-// installed, waiting updates, saved apps and the apps you publish. The strip
+import { useEffect, useRef } from 'react'
+
+// Library is a Home view plus five lists under the page title: what needs
+// you, everything installed, waiting updates, saved apps and the apps you
+// publish. The strip
 // is an underlined tab row that stays pinned under the Store header while the
 // list scrolls.
 
 export const LIBRARY_TABS = [
-  // Only tabs that ask for action show how many things are waiting.
+  // Home arranges your apps: what needs you, recent apps and collections.
+  { id: 'home', label: 'Home' },
+  // Counts describe the visible rows in each app list, including empty lists.
   { id: 'needs', label: 'Needs you', counted: true },
-  { id: 'installed', label: 'Installed' },
+  { id: 'installed', label: 'Installed', counted: true },
   { id: 'update', label: 'Updates', counted: true },
-  { id: 'saved', label: 'Saved' },
+  { id: 'saved', label: 'Saved', counted: true },
   // Publishing lives here: your published apps, and Publish an app.
   { id: 'yours', label: 'Your apps' },
 ]
@@ -29,18 +34,47 @@ export function LibraryPanel({ active, children }) {
 }
 
 // `category` is the Library place the Store remembers. 'all' (the default
-// when Library opens) lands on the first tab with something to act on: Needs
-// you, then Updates, otherwise Installed. Older saved places ('setup') map
-// onto the tab that now holds them.
-export function libraryTabFor(category, counts = {}) {
+// when Library opens) lands on Home, which leads with anything that needs
+// you. Older saved places ('setup') map onto the tab that now holds them.
+export function libraryTabFor(category) {
   if (TAB_IDS.has(category)) return category
   if (category === 'setup') return 'needs'
-  if (counts.needs > 0) return 'needs'
-  if (counts.update > 0) return 'update'
-  return 'installed'
+  return 'home'
 }
 
-export function LibraryTabs({ active, counts = {}, onChange }) {
+export function LibraryTabs({ active, counts, onChange }) {
+  const stripRef = useRef(null)
+  const frameRef = useRef(null)
+  const updateEdgesRef = useRef(null)
+  useEffect(() => {
+    const strip = stripRef.current
+    const frame = frameRef.current
+    const updateEdges = () => {
+      frame.toggleAttribute('data-overflow-before', strip.scrollLeft > 1)
+      frame.toggleAttribute('data-overflow-after', strip.scrollWidth - strip.clientWidth - strip.scrollLeft > 1)
+    }
+    updateEdgesRef.current = updateEdges
+    strip.addEventListener('scroll', updateEdges, { passive: true })
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(updateEdges) : null
+    observer?.observe(strip)
+    for (const tab of strip.children) observer?.observe(tab)
+    return () => {
+      strip.removeEventListener('scroll', updateEdges)
+      observer?.disconnect()
+      updateEdgesRef.current = null
+    }
+  }, [])
+  useEffect(() => {
+    const strip = stripRef.current
+    const selected = strip?.querySelector('[aria-selected="true"]')
+    if (!selected) return
+    // Reveal the active tab without scrolling the surrounding Library.
+    const edge = strip.getBoundingClientRect()
+    const tab = selected.getBoundingClientRect()
+    if (tab.left < edge.left) strip.scrollLeft += tab.left - edge.left
+    if (tab.right > edge.right) strip.scrollLeft += tab.right - edge.right
+    updateEdgesRef.current?.()
+  }, [active, counts?.needs, counts?.update, counts?.installed, counts?.saved])
   const onKeyDown = (event) => {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
     event.preventDefault()
@@ -48,22 +82,24 @@ export function LibraryTabs({ active, counts = {}, onChange }) {
     const step = event.key === 'ArrowRight' ? 1 : -1
     const next = LIBRARY_TABS[(i + step + LIBRARY_TABS.length) % LIBRARY_TABS.length].id
     onChange(next)
-    event.currentTarget.querySelector(`[data-library-tab="${next}"]`)?.focus()
+    event.currentTarget.querySelector(`[data-library-tab="${next}"]`)?.focus({ preventScroll: true })
   }
   return (
-    <div className="st-libtabs" role="tablist" aria-label="Library" onKeyDown={onKeyDown}>
-      {LIBRARY_TABS.map(({ id, label, counted }) => {
-        const selected = id === active
-        const count = counts[id] || 0
-        return (
-          <button key={id} type="button" role="tab" data-library-tab={id}
-            id={tabId(id)} aria-selected={selected} aria-controls={PANEL_ID}
-            tabIndex={selected ? 0 : -1} className="st-libtab" onClick={() => onChange(id)}>
-            {label}
-            {counted && count > 0 ? <span className="st-libtab-count" aria-label={`${count} waiting`}>{count}</span> : null}
-          </button>
-        )
-      })}
+    <div className="st-libtabs-frame" ref={frameRef}>
+      <div className="st-libtabs" role="tablist" aria-label="Library" ref={stripRef} onKeyDown={onKeyDown}>
+        {LIBRARY_TABS.map(({ id, label, counted }) => {
+          const selected = id === active
+          const count = counts?.[id]
+          return (
+            <button key={id} type="button" role="tab" data-library-tab={id}
+              id={tabId(id)} aria-selected={selected} aria-controls={PANEL_ID}
+              tabIndex={selected ? 0 : -1} className="st-libtab" onClick={() => onChange(id)}>
+              {label}
+              {counted && count != null ? <span className="st-libtab-count" aria-label={`${count} ${count === 1 ? 'app' : 'apps'}`}>{count}</span> : null}
+            </button>
+          )
+        })}
+      </div>
     </div>
   )
 }

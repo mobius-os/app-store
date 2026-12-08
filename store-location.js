@@ -1,5 +1,6 @@
 import { EDITORIAL_COLLECTIONS, STORE_CATEGORY_IDS } from './constants.js'
 import { utf8Length } from './domain.js'
+import { libraryHighlightId } from './store-library-route.js'
 
 // The Store's place (tab, filters, open collection or detail), reported to the
 // Möbius shell so a frame reload — a Store self-update, cache eviction or shell
@@ -10,7 +11,7 @@ const COLLECTION_IDS = new Set([...EDITORIAL_COLLECTIONS.map(({ id }) => id), ..
 const TABS = new Set(['browse', 'apps', 'games', 'search', 'library'])
 const DISCOVERY_TABS = new Set(['browse', 'apps', 'games', 'search'])
 const CATEGORY_IDS = new Set(STORE_CATEGORY_IDS)
-const FILTERS = new Set(['all', 'needs', 'installed', 'update', 'saved', 'yours', 'setup'])
+const FILTERS = new Set(['all', 'home', 'needs', 'installed', 'update', 'saved', 'yours', 'setup'])
 const QUERY_MAX = 200
 const ID = /^[a-z0-9][a-z0-9:._-]{0,127}$/i
 
@@ -19,7 +20,12 @@ const idOrNull = value => (
     ? value : null
 )
 
-export function storeLocation({ tab, category, query, activeCollection, detailId }) {
+const highlightFor = ({ tab, category, query, highlight }) => (
+  tab === 'library' && ['needs', 'update'].includes(category) && !String(query || '').trim()
+    ? libraryHighlightId(highlight) : null
+)
+
+export function storeLocation({ tab, category, query, activeCollection, detailId, highlight }) {
   const location = {
     tab,
     category,
@@ -27,6 +33,8 @@ export function storeLocation({ tab, category, query, activeCollection, detailId
     collection: DISCOVERY_TABS.has(tab) ? activeCollection || null : null,
     detail: detailId || null,
   }
+  const selected = highlightFor({ ...location, highlight })
+  if (selected) location.highlight = selected
   // Never replace a real target with a truncated ID, or exceed the host codec.
   return utf8Length(JSON.stringify(location)) <= 4096 ? location : null
 }
@@ -37,7 +45,7 @@ export function restoredStoreLocation(value) {
   // The old Publish page is now Library's Your apps tab.
   if (value?.tab === 'publish') value = { ...value, tab: 'library', category: 'yours', detail: null }
   if (!value || typeof value !== 'object' || !TABS.has(value.tab)) return null
-  return {
+  const location = {
     tab: value.tab,
     category: value.tab === 'library' && FILTERS.has(value.category) ? value.category
       : (value.tab === 'apps' || value.tab === 'games') && CATEGORY_IDS.has(value.category) ? value.category
@@ -47,4 +55,7 @@ export function restoredStoreLocation(value) {
       ? value.collection : null,
     detail: idOrNull(value.detail),
   }
+  const selected = highlightFor({ ...location, highlight: value.highlight })
+  if (selected) location.highlight = selected
+  return location
 }

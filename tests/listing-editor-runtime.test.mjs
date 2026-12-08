@@ -63,7 +63,7 @@ test('listing editor explains disabled Save for over-limit UTF-8 caption and alt
   }
 })
 
-test('the license picker offers the platform’s licenses, says what the app declares, and shows a refusal', async () => {
+test('the license picker offers the platform’s licenses, says what the app declares, and shows a refusal; the category picker records only deliberate choices', async () => {
   const require = createRequire(join(process.env.MOBIUS_FRONTEND_NODE_MODULES, 'package.json'))
   const { rolldown } = await import(pathToFileURL(require.resolve('rolldown')).href)
   const dir = `${buildDir}-license`
@@ -84,7 +84,7 @@ test('the license picker offers the platform’s licenses, says what the app dec
   const old = Object.fromEntries(keys.map(key => [key, globalThis[key]]))
   Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true })
   const root = createRoot(dom.window.document.getElementById('root'))
-  let draft = { tagline: 'T', description: 'D', icon: null, hero: null, screenshots: [], license: '' }
+  let draft = { tagline: 'T', description: 'D', category: 'utilities', icon: null, hero: null, screenshots: [], license: '' }
   let licensing = {
     ...listingLicensing({
       license_options: [{ spdx: 'MIT', name: 'MIT License' }, { spdx: 'Apache-2.0', name: 'Apache License 2.0' },
@@ -98,6 +98,7 @@ test('the license picker offers the platform’s licenses, says what the app dec
     setDraft(change) { draft = typeof change === 'function' ? change(draft) : change },
   })))
   const picker = () => dom.window.document.querySelector('.st-edit-license')
+  const doc = dom.window.document
   try {
     await render()
     const radios = [...picker().querySelectorAll('input[type="radio"]')]
@@ -145,6 +146,19 @@ test('the license picker offers the platform’s licenses, says what the app dec
     draft = { ...draft, license: null }
     await render()
     assert.equal(picker(), null)
+
+    const categories = doc.querySelector('.st-edit-category')
+    await act(async () => [...categories.querySelectorAll('button')].find(button => button.textContent === 'Game').click())
+    assert.equal(draft.category, 'utilities', 'browsing another group never clears the saved choice')
+    await act(async () => [...categories.querySelectorAll('button[role="radio"]')].find(button => button.textContent === 'Music').click())
+    assert.equal(draft.category, 'music')
+    await render()
+    assert.equal(categories.querySelector('button[aria-checked="true"]').textContent, 'Music')
+    await act(async () => [...categories.querySelectorAll('button')].find(button => button.textContent === 'Clear category').click())
+    assert.equal(draft.category, '')
+    await render()
+    assert.match(categories.textContent, /More apps/)
+    assert.equal(doc.querySelector('button[type="submit"]').disabled, false, 'category advice does not gate Save')
   } finally {
     await act(async () => root.unmount())
     dom.window.close()

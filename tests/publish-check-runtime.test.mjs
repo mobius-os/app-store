@@ -152,10 +152,20 @@ test('No matching apps is announced from a mounted status while focus stays in t
   }
 })
 
-test('without app storage the check is skipped and publishing stays available', async () => {
-  const view = await openReleasePanel({ storage: false })
+test('category guidance is visible but publishing still works without a category or app storage', async () => {
+  const preview = readyPreview()
+  const view = await openReleasePanel({
+    storage: false,
+    props: { onPreviewLocal: async () => ({
+      ...preview, icon_url: '/preview/icon.png', draft: { ...preview.draft, category: '' },
+    }) },
+  })
   try {
     assert.match(view.text(), /Agent checks aren’t available on this Möbius/)
+    assert.match(view.text(), /Without a category, your listing may only appear under More apps/)
+    await view.click('Choose category')
+    assert.ok(view.doc.querySelector('.st-edit-category'))
+    await view.click('Back to publishing')
     assert.equal(view.button('Check with agent'), undefined)
     await view.consent()
     await view.click('Publish…')

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {catalogPublisher, libraryCollections, mergeCatalogEntries, newestPublications, mergeOfficialCommunityFeedback, bundledSpotlights} from '../domain.js'
+import {catalogPublisher, libraryCollections, libraryTabCounts, mergeCatalogEntries, newestPublications, mergeOfficialCommunityFeedback, bundledSpotlights} from '../domain.js'
 import {MANIFEST_SNAPSHOTS} from '../manifest-snapshots.js'
 
 test('a curated repository owner is not replaced by the person submitting community feedback', () => {
@@ -47,18 +47,28 @@ test('renamed first-party apps use canonical identities and public names', () =>
   assert.equal(MANIFEST_SNAPSHOTS.pages.name,'Pages')
   assert.equal(pages.listing.screenshots[0].alt,'Standalone Pages app screen')
 })
-test('Library groups attention and updates first without duplicating or adding uninstalled apps', () => {
-  const rows=['ready','update','setup','conflict','not-installed'].map(id=>({id,name:id}))
-  const states=new Map([
-    ['ready',{key:'installed',installedApp:{id:1}}],
-    ['update',{key:'update',installedApp:{id:2}}],
-    ['setup',{key:'installed',setupNeedsAttention:true,installedApp:{id:3}}],
-    ['conflict',{key:'conflict',installedApp:{id:4}}],
+test('Library counts each installed app once across Needs you and Updates, even when both tabs contain it', () => {
+  const rows = ['fix', 'setup', 'setup-and-update', 'ready', 'alias', 'uninstalled',
+    ...Array.from({ length: 6 }, (_, index) => `update-${index}`)].map(id => ({ id, name: id }))
+  const states = new Map([
+    ['fix', { key: 'conflict', installedApp: { id: 1 }, hasUpdate: true, pendingUpdateState: 'needs_resolution' }],
+    ['setup', { key: 'installed', setupNeedsAttention: true, installedApp: { id: 2 } }],
+    ['setup-and-update', { key: 'update', setupNeedsAttention: true, installedApp: { id: 3 } }],
+    ['ready', { key: 'installed', installedApp: { id: 4 } }],
+    ['alias', { key: 'update', installedApp: { id: '3' } }],
+    ...Array.from({ length: 6 }, (_, index) => [`update-${index}`, { key: 'update', installedApp: { id: index + 5 } }]),
   ])
-  const groups=libraryCollections(rows,states)
-  assert.deepEqual(groups.map(g=>g.id),['attention','updates','installed'])
-  assert.deepEqual(groups.flatMap(g=>g.items.map(x=>x.id)),['conflict','setup','update','ready'])
-  assert.deepEqual(libraryCollections([],states),[])
+  const groups = libraryCollections(rows, states)
+  assert.deepEqual(groups.map(group => group.id), ['attention', 'updates', 'installed'])
+  const [attention, updates, installed] = groups.map(group => group.items.map(item => item.id))
+  assert.deepEqual(attention, ['fix', 'setup', 'setup-and-update'])
+  assert.deepEqual(updates.filter(id => attention.includes(id)), ['setup-and-update'])
+  assert.equal(installed.length, 10)
+  assert.equal(installed.includes('alias'), false)
+  assert.deepEqual(libraryTabCounts(groups, { selfTab: 'update', savedCount: 2 }), {
+    needs: 3, update: 8, installed: 10, saved: 2,
+  })
+  assert.deepEqual(libraryCollections([], states), [])
 })
 test('category and detail navigation require host ownership and support reversible back levels', () => {
   const source=readFileSync(new URL('../index.jsx',import.meta.url),'utf8')
@@ -106,7 +116,7 @@ test('categories show a colored icon on a soft tint of its hue, never dots or gl
   const { STORE_CATEGORIES } = await import('../constants.js')
   assert.ok(STORE_CATEGORIES.every((category) => /^#[0-9a-f]{6}$/.test(category.color)))
   const theme = readFileSync(new URL('../theme.js', import.meta.url), 'utf8')
-  assert.match(theme, /\.st-cat-icon \{[\s\S]*?background: color-mix\(in srgb, var\(--cat, var\(--accent\)\) 20%, transparent\)/)
+  assert.match(theme, /\.st-cat-icon \{[\s\S]*?background: color-mix\(in srgb, var\(--cat, var\(--muted\)\) 20%, transparent\)/)
   assert.doesNotMatch(theme, /st-cat-dot|st-shelf-badge/)
   // No glow halos (a frosted backdrop-filter bar is fine).
   assert.doesNotMatch(theme, /[^-]filter: blur\(/)
@@ -119,13 +129,13 @@ test('every Store category has its own icon, so a newly used category never show
   for (const {id} of STORE_CATEGORIES) assert.match(icons, new RegExp(`\\n  ${id}: [A-Z]`), id)
   assert.equal(new Set(STORE_CATEGORIES.map(({id}) => id)).size, STORE_CATEGORIES.length)
 })
-test('a creator page keeps the app page chrome: Back only, no Store tabs above or below', () => {
+test('a creator page keeps its Back control and the shell menu, not Store section tabs', () => {
   const source=readFileSync(new URL('../index.jsx',import.meta.url),'utf8')
-  assert.match(source,/const creatorOpen = discoveryTab && String\(activeCollection \|\| ''\)\.startsWith\('dev:'\)/)
-  assert.match(source,/\{phone && !creatorOpen \? \(\s*<div className=\{`st-phonebar/)
-  assert.match(source,/\{phone \|\| creatorOpen \? null : <div className="st-header">/)
+  assert.match(source,/const creatorOpen = !detail && discoveryTab && String\(activeCollection \|\| ''\)\.startsWith\('dev:'\)/)
+  assert.match(source,/\{phone && barsHidden \? \(\s*<div className=\{`st-phonebar/)
+  assert.match(source,/\{phone \|\| creatorOpen \? null : <div className="st-header" data-compact-menu=/)
   assert.match(source,/\{creatorOpen \? null : <nav className="st-bottombar"/)
-  assert.match(source,/role=\{creatorOpen \? undefined : 'tabpanel'\}/)
+  assert.match(source,/const storePanel = !creatorOpen && !searchResults && !phone/)
   // Opened from the phone Search tab, the search field and suggestions stay behind too.
   assert.match(source,/\(phone && tab === 'search' && !creatorOpen\)/)
   assert.match(source,/\{tab === 'search' && !query\.trim\(\) && !creatorOpen \? \(/)

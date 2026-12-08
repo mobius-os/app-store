@@ -240,8 +240,7 @@ test('a pending conflict names its receipt version, not a newer published releas
   })
   try {
     const text = view.dom.window.document.body.textContent
-    assert.match(text, /Update needs a hand/)
-    assert.match(text, /Version 1\.21\.4/)
+    assert.match(text, /v1\.21\.4 · Your edits are safe\. An update is waiting\./)
     assert.doesNotMatch(text, /1\.22\.0/)
     assert.ok(view.dom.window.document.querySelector('.st-selfupd-row.is-conflict'))
     assert.ok(view.dom.window.document.querySelector('button[aria-label="Fix the App Store update with an agent"]'))
@@ -293,7 +292,8 @@ test('a Store update is a Library row with a sheet, never a banner', async () =>
   const doc = view.dom.window.document
   try {
     assert.equal(doc.querySelector('.st-banner'), null)
-    assert.ok(doc.querySelector('.st-selfupd-row .st-card-state-line.is-update'))
+    assert.ok(doc.querySelector('.st-selfupd-row.is-update .st-card-update-line'))
+    assert.equal(doc.querySelector('.st-selfupd-row .st-card-state-line'), null, 'the version summary replaces the redundant status chip')
     assert.equal(doc.querySelector('.st-selfupd-sheet'), null, 'the sheet waits for a tap')
     // What's new (from the Library row menu) opens the update sheet.
     await view.click('More for App Store')
@@ -316,6 +316,35 @@ test('a Store update is a Library row with a sheet, never a banner', async () =>
     assert.equal(installs, 1)
     assert.match(doc.querySelector('.st-selfupd-sheet').textContent, /You're on version 1\.22\.0/)
     assert.equal(doc.querySelector('.st-selfupd-row'), null, 'the Library row leaves once it is done')
+  } finally {
+    await view.close()
+  }
+})
+
+test('known Store updates remain visible when the candidate preview is unavailable', async () => {
+  let installs = 0
+  const view = await mount(async url => {
+    const path = String(url)
+    if (path.includes('/update-check')) return json({
+      update_available: true, upstream_version: '1.22.0', local_version: '1.21.0', pending_update_state: 'none',
+    })
+    if (path.includes('/update-candidate-preview')) return json({ detail: 'offline' }, 503)
+    if (path === '/api/apps/install') { installs++; return json({ id: 1, mode: 'updated' }) }
+    throw new Error(`Unexpected request: ${url}`)
+  })
+  const doc = view.dom.window.document
+  try {
+    assert.match(doc.querySelector('.st-selfupd-row').textContent, /v1\.21\.0 → v1\.22\.0/)
+    assert.equal(doc.querySelector('.st-selfupd-row .st-status-badge.is-neutral')?.textContent, 'Access not verified')
+    // Unverified access is reviewed first: the row opens the sheet, and the
+    // sheet's Update installs, so it waits for a verified preview.
+    await view.click('Review App Store access', '.st-selfupd-row')
+    const sheetUpdate = () => doc.querySelector('.st-selfupd-sheet button[aria-label="Update App Store"]')
+    assert.ok(sheetUpdate().disabled)
+    assert.match(doc.querySelector('.st-selfupd-sheet').textContent, /Retry review/)
+    await view.click('Retry review')
+    assert.ok(sheetUpdate().disabled)
+    assert.equal(installs, 0)
   } finally {
     await view.close()
   }
