@@ -155,7 +155,7 @@ export function PrivateInvitesPanel({
             <strong>Couldn’t load invites</strong>
             <span>{problem.message}</span>
           </span>
-          <span className="st-pv-actions">
+          <span className="st-pv-notice-actions">
             {onRetry ? <Go label="Try again" onClick={onRetry} /> : null}
             {problem.settings ? <Go label="Open GitHub settings" onClick={onOpenGithubSettings} /> : null}
           </span>

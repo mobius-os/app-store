@@ -2920,7 +2920,7 @@ button.st-dh-dev:hover { text-decoration: underline; }
 /* ===== Private sharing (Library › Invites, Share privately) ==============
    Library-style row lists, quiet "Action ›" links, and the Store sheet with
    its one filled button. */
-.st-pv-go { display: inline-flex; align-items: center; gap: 2px; flex: none; min-height: 36px; padding: 0 2px; border: 0; background: none; color: var(--st-accent-text); font: 600 13.5px var(--font); white-space: nowrap; cursor: pointer; }
+.st-pv-go { display: inline-flex; align-items: center; gap: 2px; flex: none; min-height: 36px; padding: 0 2px; border: 0; background: none; color: var(--st-link); font: 600 13.5px var(--font); white-space: nowrap; cursor: pointer; }
 .st-pv-go:disabled { opacity: .55; cursor: default; }
 button.st-pv-go:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
 @media (hover: hover) { button.st-pv-go:hover:not(:disabled) { text-decoration: underline; } }
@@ -2933,6 +2933,9 @@ button.st-pv-go:focus-visible { outline: 2px solid var(--accent); outline-offset
 .st-pv-summary { color: var(--muted); font-size: 13px; line-height: 1.35; }
 .st-pv-warn { color: var(--st-warning-text); }
 .st-pv-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex: none; }
+/* The chevron's glyph stops short of its box: pull right-aligned links out so
+   the chevron lines up with the filled button's edge above it. */
+.st-pv-actions > .st-pv-go, .st-pv-notice-actions > .st-pv-go { margin-right: -6px; }
 .st-pv-act { min-height: 40px; padding: 8px 18px; border-radius: 999px; }
 .st-pv-icon { position: relative; flex: none; width: 52px; height: 52px; border-radius: 13px; display: grid; place-items: center; font: 750 20px var(--font); color: var(--text); background: var(--surface-2); border: 1px solid var(--border); }
 .st-pv-icon.is-unknown { color: var(--muted); border-style: dashed; }
@@ -2946,6 +2949,8 @@ button.st-pv-go:focus-visible { outline: 2px solid var(--accent); outline-offset
 .st-pv-notice-copy strong { color: var(--text); font-size: 14px; }
 .st-pv-notice-copy span { font-size: 13px; }
 .st-pv-notice.is-error > svg { color: var(--st-warning-text); }
+/* A notice's own links: one row on the right; on phones a row under the copy. */
+.st-pv-notice-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0 22px; flex: none; margin-left: auto; }
 .st-pv-removed { margin: 14px 0 0; }
 /* Phones lay the app page header out as a grid; the notice spans it. */
 .st-dh .st-pv-removed { grid-column: 1 / -1; }
@@ -2990,6 +2995,7 @@ button.st-pv-go:focus-visible { outline: 2px solid var(--accent); outline-offset
 .st-pv-description { color: var(--muted); font-size: 13px; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 520px) {
   .st-pv-row { align-items: flex-start; }
+  .st-pv-notice-actions { flex-basis: 100%; justify-content: flex-start; margin-left: 0; padding-left: 30px; }
   .st-pv-icon { width: 46px; height: 46px; border-radius: 12px; font-size: 18px; }
 }
 
