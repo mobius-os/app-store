@@ -29,3 +29,12 @@ test('Store intents accept only the mounted parent and current origin', () => {
   assert.equal(storeDestinationFromMessage(event, 'https://evil.test', source), null)
   assert.equal(storeDestinationFromMessage(event, 'https://mobius.test', {}), null)
 })
+
+test('the highlight intent names a bounded, exact listing identity', () => {
+  assert.deepEqual(storeDestinationFromIntent('highlight:community:app_42'), {
+    kind: 'library-highlight', itemId: 'community:app_42',
+  })
+  for (const id of ['', '../app', 'community:..', 'x'.repeat(129)]) {
+    assert.equal(storeDestinationFromIntent(`highlight:${id}`), null)
+  }
+})

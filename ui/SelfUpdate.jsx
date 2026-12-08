@@ -8,6 +8,7 @@ import { useSheetFocus } from './sheetFocus.js'
 import { CapabilityContract } from './CapabilityContract.jsx'
 import { UpdateAgentChooser } from './UpdateReviewModal.jsx'
 import { ProgressFill } from './ProgressFill.jsx'
+import { LibraryUpdateInfo } from './LibraryUpdateInfo.jsx'
 
 // The Store's own update. The store is bootstrapped separately from its
 // catalog grid, so it checks for its OWN updates here: preview the published
@@ -18,11 +19,13 @@ import { ProgressFill } from './ProgressFill.jsx'
 // conflict) and counts toward Update all. Nothing shows while the Store is
 // current or the check fails. The row's Update and its What's new open the
 // update sheet with the release details (version, date, changes, access); the
-// sheet's Update installs.
-export function useSelfUpdate({ appId, token }) {
+// sheet's Update installs. Library Updates may ask for the notes up front.
+export function useSelfUpdate({ appId, token, readLibraryNotes = false }) {
   const [review, setReview] = useState(null)
   const [showReview, setShowReview] = useState(false)
+  const [reviewLoading, setReviewLoading] = useState(true)
   const [updateCheck, setUpdateCheck] = useState(null)
+  const [initialCheckSettled, setInitialCheckSettled] = useState(false)
   const [phase, setPhase] = useState('idle')   // idle | updating | resolving | done | error
   const [msg, setMsg] = useState('')
   const [resolverChatId, setResolverChatId] = useState(null)
@@ -43,6 +46,7 @@ export function useSelfUpdate({ appId, token }) {
 
   useEffect(() => {
     let cancelled = false
+    setInitialCheckSettled(false)
     loadUpdateCandidatePreview(appId, STORE_SELF.manifest_url, token)
       .then(candidate => {
         if (!cancelled) {
@@ -51,9 +55,11 @@ export function useSelfUpdate({ appId, token }) {
           })
         }
       })
-      .catch(() => {})   // a failed self-check is silent — never block the grid
+      .catch(() => {})   // a failed preview never blocks the grid
+      .finally(() => { if (!cancelled) setReviewLoading(false) })
     fetchUpdateCheck(appId, token, STORE_SELF.manifest_url)
       .then(check => { if (!cancelled && check) applyCheck(check) })
+      .finally(() => { if (!cancelled) setInitialCheckSettled(true) })
     return () => { cancelled = true }
   }, [appId, token])
 
@@ -69,30 +75,36 @@ export function useSelfUpdate({ appId, token }) {
     return () => { cancelled = true; window.removeEventListener('focus', recheck) }
   }, [appId, token, needsResolution])
 
-  // The change list is read once, the first time the sheet opens: it is a
-  // courtesy from GitHub's public API, so it is never fetched on every load.
+  // Read notes on demand for the sheet or Library Updates, never just
+  // because the owner opened Browse.
   const upstreamCommit = review?.candidate?.upstream_commit || null
   const installedRevision = updateCheck?.installedSourceRevision || null
-  const notesStartedRef = useRef(false)
+  const notesKey = upstreamCommit && installedRevision && upstreamCommit !== installedRevision
+    && !needsResolution && (!updateCheck?.pendingUpdateState || updateCheck.pendingUpdateState === 'none')
+    ? `${installedRevision}|${upstreamCommit}` : null
+  const showNotes = panelOpen || (readLibraryNotes && updateCheck?.available === true)
   useEffect(() => {
-    if (!panelOpen || !upstreamCommit || notesStartedRef.current) return
-    notesStartedRef.current = true
-    setNotes({ status: 'loading', items: [], releasedAt: '' })
+    if (!showNotes || !notesKey || notes.key === notesKey) return
+    let live = true
     fetchReleaseNotes({ manifestUrl: STORE_SELF.manifest_url, fromCommit: installedRevision, toCommit: upstreamCommit, token })
       .then(result => {
-        setNotes(result ? { status: 'ready', items: result.notes, releasedAt: result.releasedAt } : { status: 'error', items: [], releasedAt: '' })
+        if (live) setNotes({ key: notesKey, status: result ? 'ready' : 'error', items: result?.notes || [], releasedAt: result?.releasedAt || '' })
       })
-  }, [panelOpen, upstreamCommit, installedRevision, token])
+    return () => { live = false }
+  }, [showNotes, notesKey, notes.key, upstreamCommit, installedRevision, token])
 
   const latest = review?.preview?.manifest
-  const hasUpdate = !!latest && updateCheck?.available === true
+  const hasUpdate = updateCheck?.available === true
   const releaseName = latest?.version || updateCheck?.upstreamVersion
+  const installedVersion = updateCheck?.localVersion
+  const reviewUnavailable = !review?.preview
   // A pending conflict belongs to its receipt's version, which can be older
   // than the newest published release.
-  const conflictVersion = updateCheck?.upstreamVersion || latest?.version
+  const conflictVersion = updateCheck?.upstreamVersion
   const accessDiff = review?.preview?.capability_diff
   const accessRowsMissing = review?.preview ? !hasAccessRows(review.preview) : false
-  const needsAccessReview = capabilityDiffNeedsReview(accessDiff) || accessRowsMissing
+  const accessChanged = ['added', 'removed', 'changed'].some(key => accessDiff?.[key]?.length > 0)
+  const needsAccessReview = capabilityDiffNeedsReview(accessDiff) || accessChanged || accessRowsMissing
   const kind = phase === 'done' ? 'done' : needsResolution ? 'conflict' : hasUpdate ? 'update' : null
 
   // The owner chooses the agent first; the chooser calls back with it.
@@ -116,6 +128,19 @@ export function useSelfUpdate({ appId, token }) {
   // opening it counts as the review.
   const openPanel = () => { setPanelOpen(true); if (needsAccessReview) setShowReview(true) }
 
+  const retryReview = async () => {
+    if (reviewLoading) return
+    setReviewLoading(true)
+    try {
+      const candidate = await loadUpdateCandidatePreview(appId, STORE_SELF.manifest_url, token)
+      setReview({ status: 'ready', preview: candidate.capability_preview, candidate, error: '' })
+    } catch {
+      // The update remains visible, but can’t be confirmed without a preview.
+    } finally {
+      setReviewLoading(false)
+    }
+  }
+
   // Every update is reviewed in the sheet first, wherever Update was pressed;
   // the press inside the sheet installs the reviewed contract.
   const update = async () => {
@@ -123,6 +148,8 @@ export function useSelfUpdate({ appId, token }) {
       openPanel()
       return
     }
+    // Without a verified preview there is no exact candidate to install.
+    if (reviewUnavailable || accessRowsMissing) return
     setPhase('updating'); setMsg('')
     try {
       const result = await installApp({
@@ -134,7 +161,10 @@ export function useSelfUpdate({ appId, token }) {
         reviewed_upstream_commit: review.candidate.upstream_commit,
       })
       if (result.mode === 'conflict') {
-        setUpdateCheck(current => ({ ...current, available: true, pendingUpdateState: 'needs_resolution' }))
+        setUpdateCheck(current => ({
+          ...current, available: true, pendingUpdateState: 'needs_resolution',
+          upstreamVersion: latest?.version || review.candidate.upstream_version || null,
+        }))
         setPhase('idle')
         return
       }
@@ -159,12 +189,16 @@ export function useSelfUpdate({ appId, token }) {
   }
 
   return {
-    kind, phase, msg, review, releaseName, conflictVersion, resolverChatId,
-    needsAccessReview, accessRowsMissing, showReview,
+    kind, phase, msg, review, releaseName, installedVersion, conflictVersion, resolverChatId,
+    initialCheckSettled, accessChange: updateCheck?.accessChange,
+    needsAccessReview, accessChanged, accessRowsMissing, showReview, reviewLoading, reviewUnavailable, retryReview,
     previousAccessUnrecorded: accessDiff?.unknown_previous === true,
     // Counted with the other Library updates while it still needs a tap.
     pending: kind === 'update' || kind === 'conflict',
-    notes, panelOpen, setPanelOpen, openPanel, update, resolve, choosingAgent, setChoosingAgent, token,
+    notes: notesKey && notes.key === notesKey ? notes : {
+      status: notesKey ? (showNotes ? 'loading' : 'idle') : 'error', items: [], releasedAt: '',
+    },
+    panelOpen, setPanelOpen, openPanel, update, resolve, choosingAgent, setChoosingAgent, token,
   }
 }
 
@@ -181,7 +215,10 @@ function selfAction(self) {
   const updating = self.phase === 'updating'
   const reviewFirst = self.needsAccessReview && !self.showReview
   return {
-    run: self.update, busy: updating, disabled: updating || self.accessRowsMissing,
+    run: self.update, busy: updating,
+    // Inside the sheet the button installs, so it needs a verified preview;
+    // on the row it opens the sheet, where Retry review lives.
+    disabled: updating || self.accessRowsMissing || (self.panelOpen && self.reviewUnavailable),
     label: reviewFirst ? 'Review access' : 'Update',
     ariaLabel: updating ? 'Updating App Store' : reviewFirst ? 'Review App Store access' : 'Update App Store',
   }
@@ -190,8 +227,9 @@ function selfAction(self) {
 function SelfAction({ self, className }) {
   const action = selfAction(self)
   const conflict = self.kind === 'conflict'
+  const opensAgent = conflict && self.resolverChatId
   return (
-    <button type="button" className={className || `st-card-action ${conflict ? 'is-conflict' : 'is-update'}`}
+    <button type="button" className={className || (opensAgent ? 'st-btn st-btn-secondary st-btn-util' : 'st-btn st-btn-primary st-lib-action')}
       disabled={action.disabled} onClick={() => action.run()} aria-label={action.ariaLabel}>
       {conflict ? action.label : <ProgressFill busy={action.busy} label="Updating">{action.label}</ProgressFill>}
     </button>
@@ -203,31 +241,28 @@ export function SelfUpdateRow({ self, appId }) {
   if (!self.pending) return null
   const conflict = self.kind === 'conflict'
   return (
-    <div className={`st-card is-list ${conflict ? 'is-conflict' : 'is-update'} st-selfupd-row`}>
+    <div className={`st-card is-list ${conflict ? 'is-conflict' : 'is-update'} st-selfupd-row`}
+      data-library-item="store" tabIndex={-1}>
       <div className="st-icon-slot"><div className="st-icon-wrap">
         <img className="st-icon-img" src={`/api/apps/${appId}/icon?size=128`} alt="" />
       </div></div>
       <span className="st-card-open">App Store</span>
-      <div className="st-card-state-row">
-        <div className={`st-card-state-line is-${conflict ? 'conflict' : 'update'}`}>
-          {conflict ? 'Update needs a hand' : 'Update available'}
-        </div>
-        {self.msg ? <div className="st-card-state-detail">{self.msg}</div> : null}
-      </div>
-      <div className="st-card-desc">
-        {conflict
-          ? 'The update overlaps your changes. Your current version stays available.'
-          : 'Discover, install, and update Möbius apps.'}
-      </div>
-      <div className="st-card-byline">
-        <span className="st-card-cat">Version {conflict ? self.conflictVersion : self.releaseName}</span>
-        <span className="st-card-publisher">mobius-os</span>
-      </div>
+      <div className="st-card-byline"><span className="st-card-publisher">mobius-os</span></div>
+      <LibraryUpdateInfo
+        from={self.installedVersion}
+        to={conflict ? self.conflictVersion : self.releaseName}
+        sourceDate={conflict ? undefined : self.notes.releasedAt}
+        note={conflict ? 'Your edits are safe. An update is waiting.'
+          : self.phase === 'updating' ? 'Updating' : self.notes.items[0]}
+        accessChange={self.accessChange}
+        showAccess={!conflict}
+      />
       <div className="st-card-status-row">
         <SelfAction self={self} />
         {/* Every Library row carries the same menu, so actions share one column. */}
         <RowMenu name="App Store" items={[{ label: "What's new", ariaLabel: "What's new in the App Store update", run: self.openPanel }]} />
       </div>
+      {self.msg ? <div className="st-card-inline-error" role="alert">{self.msg}</div> : null}
     </div>
   )
 }
@@ -276,7 +311,7 @@ function SelfUpdateSheetBody({ self, appId, close }) {
             <div className="st-update-app-line">
               <img className="st-update-app-icon" src={`/api/apps/${appId}/icon?size=128`} alt="" />
               <div><h3>App Store</h3>
-                <span className="st-update-version">{done ? `You're on version ${self.releaseName}` : `Version ${version} · mobius-os`}</span>
+                <span className="st-update-version">{done ? (self.releaseName ? `You're on version ${self.releaseName}` : 'Update installed') : `${version ? `Version ${version}` : 'New version unknown'} · mobius-os`}</span>
               </div>
             </div>
             {done ? (
@@ -289,13 +324,22 @@ function SelfUpdateSheetBody({ self, appId, close }) {
                   {released ? <div className="st-update-fact"><dt>Released</dt><dd>{released}</dd></div> : null}
                   <div className="st-update-fact"><dt>Access</dt>
                     {conflict ? <dd>Needs a decision</dd>
-                      : self.accessRowsMissing ? <dd>Unavailable</dd>
+                      : self.reviewUnavailable || self.accessRowsMissing ? <dd>Unavailable</dd>
                         : self.needsAccessReview ? <dd>Review changes below</dd>
                           : <dd className="st-update-access-ok"><Check width={16} height={16} aria-hidden="true" /> Same as now — no new access</dd>}
                   </div>
                 </dl>
                 {conflict ? (
                   <p className="st-update-review-notice">The update overlaps your changes. Your current version keeps working while Möbius combines the two.</p>
+                ) : self.reviewUnavailable ? (
+                  <div className="st-update-review-notice">
+                    {self.reviewLoading ? <p role="status">Checking update access…</p> : (
+                      <>
+                        <p>The update could not be verified. Try again before confirming.</p>
+                        <button type="button" className="st-btn st-btn-secondary" onClick={self.retryReview}>Retry review</button>
+                      </>
+                    )}
+                  </div>
                 ) : self.accessRowsMissing ? (
                   <p className="st-update-review-notice">{MISSING_ACCESS_ROWS}</p>
                 ) : self.needsAccessReview ? (

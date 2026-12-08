@@ -17,7 +17,7 @@ async function spotlightModule() {
   await writeFile(iconStub, [
     "import { createElement } from 'react'",
     "const icon = (name) => (props) => createElement('svg', { ...props, 'data-icon': name })",
-    ...['ChevronLeft', 'ChevronRight', 'PauseSm', 'PlaySm'].map((name) => `export const ${name} = icon('${name}')`),
+    ...['ChevronLeft', 'ChevronRight', 'PauseSm', 'PlaySm', 'Check'].map((name) => `export const ${name} = icon('${name}')`),
   ].join('\n'))
   const build = await rolldown({
     input: join(here, '..', 'ui', 'Spotlight.jsx'), platform: 'node', tsconfig: false,

@@ -12,6 +12,7 @@ import {
   mergeListingUpdate,
   observedListingAgentRun,
   startedListingAgentRun,
+  storeCategory,
   parsePublishCheck,
   PUBLISH_CHECK_POLL_MS,
   PUBLISH_CHECK_TIMEOUT_MS,
@@ -59,7 +60,7 @@ function publishableApps(installed) {
 }
 
 // Apps this owner has already published (or is publishing) from this Möbius.
-function publishedEntries(installed, publicationStates, publicationListings) {
+export function publishedEntries(installed, publicationStates, publicationListings) {
   return (installed || [])
     .filter((app) => app?.id && (publicationStates[app.id] || app.hosted_publication))
     .map((app) => {
@@ -67,6 +68,10 @@ function publishedEntries(installed, publicationStates, publicationListings) {
       return { app, state: publishedAppView(state, publicationListings[state?.community_app_id]) }
     })
     .sort((left, right) => String(left.app.name || '').localeCompare(String(right.app.name || '')))
+}
+
+export function publishedOverview(count) {
+  return `${count} ${count === 1 ? 'published app' : 'published apps'} · Manage your listings and prepare updates.`
 }
 
 // Why publishing without a passing verdict takes one more confirmation.
@@ -169,6 +174,7 @@ export function PublisherTab({
   // Share privately, where this Möbius supports it:
   // { available, sharesByAppId, onOpen(app) }.
   privateSharing = null,
+  showHomeOverview = true,
 }) {
   const apps = publishableApps(installed).sort((left, right) => (
     Date.parse(right.updated_at || '') - Date.parse(left.updated_at || '')
@@ -248,6 +254,10 @@ export function PublisherTab({
   const openLocal = !openEntry && canSharePrivately ? localApps.find((app) => app.id === openAppId) || null : null
   const localStatus = (app) => shareStatusLine(privateSharing?.sharesByAppId?.get(String(app.id)))
   const acceptedCommit = String(preview?.accepted_commit || '')
+  // The publish review describes accepted source, not the open editor's
+  // unsaved draft. An older host may not support a category picker at all.
+  const categoryEditable = typeof preview?.draft?.category === 'string'
+  const listingCategory = storeCategory(preview?.draft?.category)
   // Checks live in this Store's app storage; without it there is nothing to
   // check with, and publishing stays available.
   const checkStorage = typeof window !== 'undefined' ? window.mobius?.storage || null : null
@@ -794,6 +804,7 @@ export function PublisherTab({
                 <div className="st-listing-release-copy">
                   <h3>Publish this version</h3>
                   <p>The accepted source and this listing become public together. Later edits stay private until you publish again.</p>
+                  <p>Check that the icon is distinctive and easy to recognize at this size.</p>
                 </div>
                 <label className="st-publish-field">
                   <span>Public repository</span>
@@ -803,6 +814,21 @@ export function PublisherTab({
                            onChange={(event) => setLocalRepositoryName(event.target.value)} disabled={!!publishingId} />
                   </div>
                 </label>
+                {categoryEditable ? (
+                  <div>
+                    <div className="st-publish-license">
+                      <span>Category</span>
+                      <strong>{listingCategory?.title || 'None chosen'}</strong>
+                      <button type="button" className="st-link-btn" disabled={!!publishingId}
+                              onClick={() => { setConfirmed(false); setEditing(true) }}>
+                        {listingCategory ? 'Change category' : 'Choose category'}
+                      </button>
+                    </div>
+                    {!listingCategory ? (
+                      <p className="st-edit-hint is-needed">Without a category, your listing may only appear under More apps.</p>
+                    ) : null}
+                  </div>
+                ) : null}
                 {listing?.license ? (
                   <div className="st-publish-license">
                     <span>License</span>
@@ -897,15 +923,16 @@ export function PublisherTab({
         />
       ) : view !== 'choose' ? (
         <>
+          {showHomeOverview ? <div className="st-libbar"><p>{publishedOverview(published.length)}</p></div> : null}
           {published.length ? (
-            <YourAppsList entries={published}
-                          onOpen={(app) => { setOpenAppId(app.id); setView('app'); onNavigate?.() }} />
-          ) : (
-            <div className="st-empty">
-              <div className="st-empty-title">You haven’t published an app yet</div>
-              <p className="st-empty-text">Pick one of your apps and share it with everyone on Möbius.</p>
-              <button type="button" className="st-btn st-btn-primary" data-focus-return="publish-first" onClick={() => setView('choose')}>Publish an app</button>
-            </div>
+          <YourAppsList entries={published}
+                        onOpen={(app) => { setOpenAppId(app.id); setView('app'); onNavigate?.() }} />
+        ) : (
+          <div className="st-empty">
+            <div className="st-empty-title">You haven’t published an app yet</div>
+            <p className="st-empty-text">Pick one of your apps and share it with everyone on Möbius.</p>
+            <button type="button" className="st-btn st-btn-primary" data-focus-return="publish-first" onClick={() => setView('choose')}>Publish an app</button>
+          </div>
           )}
           {localApps.length ? (
             <section className="st-pv-local" aria-labelledby="st-pv-local-title">
@@ -934,6 +961,7 @@ export function PublisherTab({
           <summary>Already on GitHub? <span>Publish from a repository</span></summary>
           <section className="st-publish-review" aria-labelledby="st-register-release-title">
             <div><h3 id="st-register-release-title">List a GitHub release</h3><p>Choose a public repository with <code>mobius.json</code> at its root and an exact commit. Möbius adds a proof without moving your main branch.</p></div>
+            <p className="st-edit-hint">Before choosing the commit, set <code>store.category</code> so people can find the app, and preview a distinctive square icon at a small size.</p>
             <div className="st-publish-repository-grid">
               <label className="st-publish-field"><span>Repository</span><input value={repository} placeholder="owner/repository" autoCapitalize="none" autoCorrect="off" onChange={(event) => setRepository(event.target.value)} disabled={!!publishingId} /></label>
               <label className="st-publish-field"><span>Exact commit</span><input value={commitSha} placeholder="40-character Git commit" autoCapitalize="none" autoCorrect="off" onChange={(event) => setCommitSha(event.target.value)} disabled={!!publishingId} /></label>

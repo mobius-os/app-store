@@ -1009,6 +1009,10 @@
     "aishahodzic/tunekit": "agent",
     "aishahodzic/tuning-engine": "agent",
     "alenbrkic-cod/dobre-vijesti": "news",
+    "alenbrkic-cod/location-viewer": "travel",
+    "alenbrkic-cod/motion-lab": "utilities",
+    "alenbrkic-cod/slack-bot-maker": "agent",
+    "alenbrkic-cod/slack-bridge": "agent",
     "amina-glich/evidence-desk": "productivity",
     "arminkorajlic/inkwell": "productivity",
     "arminzimic9-gif/agent-marketplace": "agent",
@@ -1029,6 +1033,7 @@
     "ibrahimele/finance-desk": "money",
     "ibrahimele/rat-kingdom": "strategy",
     "ibrahimele/songio": "audio",
+    "irfancodecta/give-me-money": "money",
     "irfancodecta/hackaton-2026": "news",
     "irfancodecta/pines-key-rush": "music",
     "krehiclejla/four-seasons-gallery": "worlds",
@@ -1038,6 +1043,7 @@
     "krehiclejla/voice-conversation": "everyday",
     "mfehric/app-cv-builder": "money",
     "mfehric/blockstrike": "action",
+    "mobius-agent/slack-bridge": "agent",
     "pyrcan/telegram-bot-studio": "agent",
     "pyrcan/telegram-bridge": "agent",
     "ravennotcrow/stellar-drift": "adventure",
@@ -1047,6 +1053,7 @@
     "selverpepic/care-gap-observatory": "explore",
     "selverpepic/skygazer": "puzzle",
     "selverpepic/stone-sleeper": "explore",
-    "selverpepic/supply-chain-guesser": "puzzle"
+    "selverpepic/supply-chain-guesser": "puzzle",
+    "srooljo/sarajevo-alerts": "news"
   }
 }

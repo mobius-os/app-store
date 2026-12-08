@@ -70,7 +70,7 @@ async function until(condition, description = 'Store completion') {
   }
 }
 
-async function mountStore(nav, respond = () => undefined) {
+async function mountStore(nav, respond = () => undefined, storage) {
   const dom = new JSDOM('<div id="root"></div>', { url: 'https://store.test/', pretendToBeVisual: true })
   const old = {
     window: globalThis.window, document: globalThis.document, HTMLElement: globalThis.HTMLElement,
@@ -87,7 +87,7 @@ async function mountStore(nav, respond = () => undefined) {
   dom.window.matchMedia = () => ({
     matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {},
   })
-  dom.window.mobius = { signal() {}, nav }
+  dom.window.mobius = { signal() {}, nav, storage }
   const { MANIFEST_SNAPSHOTS } = await import('../manifest-snapshots.js')
   globalThis.fetch = async (url, options = {}) => {
     const path = String(url)
@@ -408,7 +408,7 @@ test('an app intent whose manifest is unavailable searches for the named app wit
     await until(() => nav.reports.at(-1)?.tab === 'library')
     await view.intent('app:network-app')
     await until(() => nav.reports.at(-1)?.query === 'Network app')
-    assert.equal(selectedTab(view.dom), 'st-tab-browse')
+    assert.equal(selectedTab(view.dom), undefined)
     assert.deepEqual(nav.opened, [])
     assert.equal(nav.reports.at(-1).detail, null)
   } finally { await view.close() }
@@ -447,6 +447,8 @@ test('owner tab selection cancels a destination waiting for the registry', async
   const nav = fakeNav({ tab: 'library', category: 'setup', detail: 'gone' })
   const view = await mountStore(nav, path => path.includes('catalog.json') ? registry.promise : undefined)
   try {
+    // Publish lives under Library's Your apps.
+    await act(async () => view.dom.window.document.querySelector('[data-library-tab="yours"]').click())
     await act(async () => view.dom.window.document.querySelector('.st-upload-btn').click())
     await act(async () => registry.resolve(json({ schema: 1, apps: [] })))
     await until(() => nav.reports.length > 0)
@@ -491,7 +493,8 @@ for (const restored of [false, true]) {
       await act(async () => apps.resolve(json([{ id: 12, slug: 'voice', source_manifest }])))
       await until(() => nav.reports.at(-1)?.detail === 'voice')
       assert.deepEqual(nav.opened, ['app-store-detail'])
-      assert.equal(view.dom.window.document.querySelector('.st-dh-acts .st-dbtn.is-primary')?.textContent.trim(), 'Open')
+      assert.ok(view.dom.window.document.querySelector('.st-detail-action-skeleton'),
+        'restoration is not blocked by startup checks, but the stale action is not shown')
     } finally { registry.resolve(json({ schema: 1, apps: [] })); apps.resolve(json([])); await view.close() }
   })
 }
@@ -957,6 +960,96 @@ test('a creator portfolio keeps its Games filter across app details and host Bac
   } finally { await view.close() }
 })
 
+test('a personal collection adds installed apps and games together without losing its other members', async () => {
+  const entries = [
+    { id: 'brick-jump', name: 'Brick Jump', category: 'action' },
+    { id: 'drift-city', name: 'Drift City', category: 'racing' },
+    { id: 'field-notes', name: 'Field Notes', category: 'productivity' },
+    { id: 'rune-trail', name: 'Rune Trail', category: 'adventure' },
+  ]
+  const url = id => `https://example.test/${id}/mobius.json`
+  const catalog = [...entries, { id: 'not-installed', name: 'Not Installed', category: 'action' }].map(game => ({ ...game, manifest_url: url(game.id), raw_base: `https://example.test/${game.id}/` }))
+  const installed = [routedInstalled[0], ...entries.map((game, i) => ({
+    id: 21 + i, slug: game.id, name: game.name, version: '1.0.0',
+    source_manifest: { id: game.id, url: url(game.id) },
+  }))]
+  let saved = [{ id: 'own:weekend', name: 'Weekend', items: ['voice', 'rune-trail'] }]
+  const otherCollection = { id: 'own:other', name: 'Other', items: ['voice'] }
+  const writes = []
+  const attempts = []
+  let version = 'v1'
+  const storage = {
+    get: async () => null,
+    getWithVersion: async key => key === 'library-collections.json' ? { value: saved, version } : null,
+    durableWrite: async (key, value, options) => {
+      if (key !== 'library-collections.json') return
+      assert.equal(options.ifMatch, version)
+      attempts.push(version)
+      if (version === 'v1') {
+        // Another device adds one of the selected games and a separate collection
+        // after the read. The retried edit must preserve both.
+        saved = [{ ...saved[0], items: [...saved[0].items, 'brick-jump'] }, otherCollection]
+        version = 'v2'
+        throw Object.assign(new Error('Collection changed'), { code: 'conflict' })
+      }
+      writes.push(value)
+      saved = value
+      version = 'v3'
+    },
+  }
+  const respond = path => {
+    if (path === '/api/apps/') return json(installed)
+    if (path.includes('catalog.json')) return json({ schema: 1, apps: catalog })
+    if (path.startsWith('/api/proxy?')) {
+      const game = catalog.find(item => decodeURIComponent(path).includes(url(item.id)))
+      if (game) return json({ ...game, version: '1.0.0' })
+    }
+    return undefined
+  }
+  const mountLibrary = () => mountStore(fakeNav({ tab: 'library', category: 'home' }), respond, storage)
+  let view = await mountLibrary()
+  try {
+    let doc = view.dom.window.document
+    const namedButton = name => [...doc.querySelectorAll('button')].find(button => button.textContent.trim() === name)
+    const openCollection = async name => {
+      const tile = () => [...doc.querySelectorAll('.st-lib-tile')].find(button => button.querySelector('.st-lib-tile-name').textContent === name)
+      await until(tile, name)
+      await act(async () => tile().click())
+    }
+    await openCollection('Weekend')
+    await act(async () => namedButton('Add apps').click())
+    const choices = () => [...doc.querySelectorAll('input[type="checkbox"]')].map(input => input.labels[0].textContent.trim())
+    assert.deepEqual(choices(), ['Brick Jump', 'Drift City', 'Field Notes'], 'only installed apps and games not already in this collection are offered')
+    assert.ok(namedButton('Add selected apps').disabled)
+    await act(async () => doc.querySelector('input[type="checkbox"]').click())
+    await act(async () => namedButton('Cancel').click())
+    assert.equal(doc.activeElement, namedButton('Add apps'))
+    assert.deepEqual(writes, [], 'cancelling never saves')
+    await act(async () => namedButton('Add apps').click())
+    assert.equal(doc.querySelectorAll('input[type="checkbox"]:checked').length, 0)
+    await act(async () => doc.querySelectorAll('input[type="checkbox"]').forEach(input => input.click()))
+    await act(async () => namedButton('Add 3 apps').click())
+    assert.deepEqual(attempts, ['v1', 'v2'])
+    assert.deepEqual(writes, [[
+      { id: 'own:weekend', name: 'Weekend', items: ['voice', 'rune-trail', 'brick-jump', 'drift-city', 'field-notes'] },
+      otherCollection,
+    ]])
+    assert.deepEqual([...doc.querySelectorAll('[data-lib-capsule]')].map(item => item.dataset.libCapsule), saved[0].items)
+
+    await act(async () => doc.querySelector('.st-lib-collection .st-backlink').click())
+    await openCollection('Action')
+    assert.equal(namedButton('Add apps'), undefined, 'suggested collections cannot be edited')
+
+    await view.close()
+    view = await mountLibrary()
+    doc = view.dom.window.document
+    await openCollection('Weekend')
+    assert.deepEqual([...doc.querySelectorAll('[data-lib-capsule]')].map(item => item.dataset.libCapsule), saved[0].items)
+    await act(async () => namedButton('Add apps').click())
+    assert.match(doc.querySelector('#st-lib-picker-form').textContent, /No other installed apps/)
+  } finally { await view.close() }
+})
+
 test('Library › Your apps is where Publish starts, without submitting anything', async () => {
   const nav = fakeNav(undefined)
   let publicWrites = 0
@@ -979,6 +1072,8 @@ test('Library › Your apps is where Publish starts, without submitting anything
     assert.equal(nav.reports.at(-1).category, 'yours')
     const publish = [...doc.querySelectorAll('button')].find(b => b.textContent.trim() === 'Publish an app')
     assert.ok(publish, 'publishing is reachable from Your apps')
+    assert.match(publish.closest('.st-libbar').textContent, /published apps? · Manage your listings/)
+    assert.doesNotMatch(doc.querySelector('#st-library-panel').textContent, /Apps you publish to the Store/)
     await act(async () => publish.click())
     assert.match(doc.querySelector('.st-publish-heading')?.textContent || '', /Publish an app/)
     await act(async () => [...doc.querySelectorAll('button')].find(b => b.textContent.trim() === 'Your apps' && b.closest('.st-publish-heading')).click())
@@ -1016,5 +1111,181 @@ test('a category replaces the tab title, and pressing the current tab returns to
     assert.equal(nav.reports.at(-1).tab, 'apps')
     assert.equal(nav.reports.at(-1).category, 'all', 'pressing Apps again leaves the category')
     assert.ok(titles().includes('Apps'), 'back on the Apps page')
+  } finally { await view.close() }
+})
+
+const routedInstalled = [
+  { id: 11, slug: 'voice', name: 'Voice', version: '1.0.0',
+    source_manifest: { id: 'voice', url: 'https://raw.githubusercontent.com/mobius-os/app-voice/main/mobius.json' } },
+  { id: 12, slug: 'maps', name: 'Maps', version: '1.0.0',
+    source_manifest: { id: 'maps', url: 'https://raw.githubusercontent.com/mobius-os/app-maps/main/mobius.json' } },
+]
+
+function routedResponses({ conflict = false, mapsConflict = false, picked = [] } = {}) {
+  return (path, options) => {
+    if (path === '/api/apps/') return json(routedInstalled)
+    if (path.startsWith('/api/apps/11/update-check')) return json({
+      update_available: true, upstream_version: '2.0.0',
+      pending_update_state: conflict ? 'needs_resolution' : 'none',
+    })
+    if (path.startsWith('/api/apps/12/update-check')) return json({
+      update_available: true, upstream_version: '2.0.0',
+      pending_update_state: mapsConflict ? 'needs_resolution' : 'none',
+    })
+    if (options.method === 'POST' && /install|conflict-resolver|update-batches/.test(path)) picked.push(path)
+    return undefined
+  }
+}
+
+const selectedLibraryTab = doc => doc.querySelector('[data-library-tab][aria-selected="true"]')?.dataset.libraryTab
+const highlighted = doc => doc.querySelector('[data-library-highlight]')?.dataset.libraryItem
+
+test('browsing shows no update line: an update-only app looks like any installed app and opens its page', async () => {
+  const nav = fakeNav({ tab: 'browse', query: 'Voice' })
+  const view = await mountStore(nav, routedResponses())
+  try {
+    const doc = view.dom.window.document
+    const open = () => doc.querySelector('.st-card-open[aria-label="Voice — open details"]')
+    await until(open, 'Voice browse row')
+    const card = open().closest('.st-card')
+    assert.equal(card.querySelector('.st-library-status'), null, 'no "New Update Ready" while browsing')
+    assert.ok(card.querySelector('.st-installed-dot'), 'the installed seal still shows')
+    assert.equal(card.querySelector('.st-card-action'), null)
+  } finally { await view.close() }
+})
+
+test('discovery attention status waits for host ownership and restores search on Back', async () => {
+  const nav = fakeNav({ tab: 'browse', query: 'Voice' }, { delayed: true })
+  const writes = []
+  const view = await mountStore(nav, routedResponses({ conflict: true, picked: writes }))
+  try {
+    const doc = view.dom.window.document
+    doc.hasFocus = () => true
+    const action = () => doc.querySelector('.st-card-open[aria-label^="Voice — Needs your attention"]')
+    await until(action, 'Voice discovery status')
+    const card = action().closest('.st-card')
+    assert.equal(card.querySelector('.st-library-status').textContent, 'Needs your attention')
+    assert.equal(card.querySelector('.st-card-action'), null)
+    action().focus()
+    await act(async () => action().click())
+    const route = nav.entries.at(-1)
+    assert.equal(route.label, 'app-store-library-highlight')
+    assert.equal(nav.reports.at(-1).query, 'Voice')
+    await act(async () => route.own())
+    assert.equal(selectedLibraryTab(doc), 'needs')
+    assert.equal(highlighted(doc), 'voice')
+    assert.equal(doc.activeElement.dataset.libraryItem, 'voice')
+    assert.equal(nav.reports.at(-1).highlight, 'voice')
+    assert.equal(nav.reports.at(-1).query, '')
+    await act(async () => route.callbacks.onBack())
+    assert.equal(nav.reports.at(-1).query, 'Voice')
+    assert.equal(nav.reports.at(-1).highlight, undefined)
+    assert.equal(doc.activeElement, action())
+    await act(async () => route.callbacks.onForward())
+    assert.equal(highlighted(doc), 'voice')
+    assert.deepEqual(writes, [], 'navigation does not submit or apply updates')
+  } finally { await view.close() }
+})
+
+test('detail maintenance is a status link; Back returns to the same app page', async () => {
+  const nav = fakeNav({ tab: 'browse', detail: 'voice' })
+  const view = await mountStore(nav, routedResponses({ conflict: true }))
+  try {
+    const doc = view.dom.window.document
+    const status = () => doc.querySelector('a.st-detail-status-link')
+    await until(status, 'Voice detail attention status')
+    assert.equal(status().textContent, 'Needs your attention')
+    assert.equal(doc.querySelector('.st-dh-acts button.is-primary'), null)
+    await act(async () => status().click())
+    assert.equal(selectedLibraryTab(doc), 'needs')
+    assert.equal(highlighted(doc), 'voice')
+    assert.equal(nav.entries[0].closed, false, 'the detail entry remains beneath Library')
+    await act(async () => doc.querySelector('.st-library-back').click())
+    assert.equal(doc.querySelector('#st-detail-name')?.textContent, 'Voice')
+    assert.equal(nav.reports.at(-1).detail, 'voice')
+    assert.equal(nav.reports.at(-1).highlight, undefined)
+  } finally { await view.close() }
+})
+
+test('an inbound highlight and its saved location land on the exact current row', async () => {
+  const nav = fakeNav({ tab: 'browse' })
+  const view = await mountStore(nav, routedResponses())
+  let saved
+  try {
+    await view.intent('highlight:voice')
+    await until(() => highlighted(view.dom.window.document) === 'voice', 'inbound highlight')
+    saved = nav.reports.at(-1)
+    assert.equal(saved.category, 'update')
+  } finally { await view.close() }
+
+  // The app may need to switch to the attention tab if the check changed
+  // while the frame was gone. Its row key, not its old index, is restored.
+  const restored = await mountStore(fakeNav(saved), routedResponses({ conflict: true }))
+  try {
+    const doc = restored.dom.window.document
+    await until(() => highlighted(doc) === 'voice', 'restored highlight')
+    assert.equal(selectedLibraryTab(doc), 'needs')
+  } finally { await restored.close() }
+})
+
+test('highlight is saved only for an unfiltered Library maintenance tab', () => {
+  const base = { tab: 'library', category: 'needs', highlight: 'community:app_42' }
+  assert.equal(restoredStoreLocation(storeLocation(base)).highlight, base.highlight)
+  for (const invalid of [{ tab: 'browse' }, { category: 'installed' }, { query: 'voice' }, { highlight: 'other/app' }]) {
+    const value = { ...base, ...invalid }
+    assert.equal(storeLocation(value).highlight, undefined)
+    assert.equal(restoredStoreLocation(value).highlight, undefined)
+  }
+})
+
+test('Spotlight keeps Explore for an update-only app', async () => {
+  const nav = fakeNav({ tab: 'browse' })
+  const view = await mountStore(nav, routedResponses())
+  try {
+    const doc = view.dom.window.document
+    await until(() => doc.querySelector('.st-spotlight-open[aria-label="Explore Voice"]'), 'Voice Explore')
+    const spotlight = doc.querySelector('.st-spotlight-slide')
+    assert.equal(spotlight.querySelector('.st-library-status'), null)
+    assert.equal(spotlight.querySelector('.st-spotlight-route'), null)
+  } finally { await view.close() }
+})
+
+test('Spotlight replaces Explore with clickable attention text and Back restores the selected slide', async () => {
+  const nav = fakeNav({ tab: 'browse' })
+  const view = await mountStore(nav, routedResponses({ mapsConflict: true }))
+  try {
+    const doc = view.dom.window.document
+    await until(() => doc.querySelector('.st-spotlight-pagination button[aria-label^="Show Maps"]'), 'Spotlight pagination')
+    const mapSlide = doc.querySelector('.st-spotlight-pagination button[aria-label^="Show Maps"]')
+    assert.ok(mapSlide, 'Maps is the non-first bundled slide')
+    await act(async () => mapSlide.click())
+    await until(() => doc.querySelector('.st-spotlight-route[aria-label^="Maps"]'), 'Maps attention route')
+    const spotlight = doc.querySelector('.st-spotlight-slide')
+    assert.equal(spotlight.querySelector('.st-library-status')?.textContent, 'Needs your attention')
+    assert.equal(spotlight.querySelector('.st-spotlight-open'), null)
+    await act(async () => spotlight.querySelector('.st-spotlight-route').click())
+    assert.equal(highlighted(doc), 'maps')
+    await act(async () => nav.entries.at(-1).callbacks.onBack())
+    assert.ok(doc.querySelector('.st-spotlight-route[aria-label^="Maps"]'))
+  } finally { await view.close() }
+})
+
+test('host Back cancels a Library highlight that still awaits ownership', async () => {
+  const nav = fakeNav({ tab: 'browse', detail: 'voice' }, { delayed: true })
+  const view = await mountStore(nav, routedResponses())
+  try {
+    const doc = view.dom.window.document
+    await until(() => nav.entries.length === 1)
+    await act(async () => nav.entries[0].own())
+    await until(() => doc.querySelector('.st-detail-status-link'))
+    await act(async () => doc.querySelector('.st-detail-status-link').click())
+    const route = nav.entries.at(-1)
+    assert.equal(route.label, 'app-store-library-highlight')
+    await act(async () => nav.entries[0].callbacks.onBack())
+    assert.equal(route.closed, true)
+    await act(async () => route.own())
+    assert.equal(highlighted(doc), undefined)
+    assert.equal(nav.reports.at(-1).tab, 'browse')
+    assert.equal(nav.reports.at(-1).detail, null)
   } finally { await view.close() }
 })
