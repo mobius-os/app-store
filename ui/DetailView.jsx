@@ -13,6 +13,8 @@ import { StatusBadge } from './StatusBadge.jsx'
 import { ProgressFill } from './ProgressFill.jsx'
 import { fetchRecentChanges } from '../api.js'
 import { useSheetFocus } from './sheetFocus.js'
+import { SharedAccessRemoved } from './PrivateInvites.jsx'
+import { sharedByText } from '../private-sharing.js'
 
 function setupMetaText(setup, storeInstalled) {
   if (setup.scope === 'system') {
@@ -38,7 +40,10 @@ function checkedAtText(value) {
   })
 }
 
-export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabilityReview, uninstalledApp, installed, updateChecks = {}, onBack, showBack = true, onInstall, installError, canRetryInstall, onUninstall, onOpenInstalled, onSetup, onRetryInstalled, busy, busyActionKind, libraryRoute, onOpenLibraryRoute, onCommunityFeedback, onCommunityWithdraw, onOpenMobiusAccount, canCommunityWithdraw = false, communityBusy = false, communityError = '', mobiusAccount = 'loading', token, installedUnavailable = false, setupCompletions = {}, systemSetupReady = false, actionsLoading = false, focusSection = '', related = null, renderRow = null, onOpenDeveloper = null, onOpenCategory = null, saved = false, onToggleSaved = null, onShare = null, updateStage = null }) {
+export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabilityReview, uninstalledApp, installed, updateChecks = {}, onBack, showBack = true, onInstall, installError, canRetryInstall, onUninstall, onOpenInstalled, onSetup, onRetryInstalled, busy, busyActionKind, libraryRoute, onOpenLibraryRoute, onCommunityFeedback, onCommunityWithdraw, onOpenMobiusAccount, canCommunityWithdraw = false, communityBusy = false, communityError = '', mobiusAccount = 'loading', token, installedUnavailable = false, setupCompletions = {}, systemSetupReady = false, actionsLoading = false, focusSection = '', related = null, renderRow = null, onOpenDeveloper = null, onOpenCategory = null, saved = false, onToggleSaved = null, onShare = null, updateStage = null, shared = null, sourceRemoved = false }) {
+  // `shared`: an app someone shared privately, { fromLogin, access }.
+  // `sourceRemoved`: its update check found the private source closed to
+  // this owner.
   const [confirmWithdraw, setConfirmWithdraw] = useState(false)
   // The recovery note must not outlive its deadline: re-read the clock whenever the deadline changes (the
   // list can arrive after the page opened) and again when it passes.
@@ -285,7 +290,8 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
           <div className="st-dh-text">
             <h1 id="st-detail-name" className="st-dh-name" tabIndex={-1}>{storeDisplayName(m.name)}</h1>
             <div className="st-dh-meta">
-              {onOpenDeveloper ? (
+              {shared ? <span className="st-dh-dev">{sharedByText(shared)}</span>
+                : onOpenDeveloper ? (
                 <button type="button" className="st-dh-dev" data-focus-return="developer" onClick={() => onOpenDeveloper(developer)}>{developer}</button>
               ) : <span className="st-dh-dev">{developer}</span>}
               {showCategoryInHeader ? (
@@ -342,6 +348,9 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
             {!storeInstalled && recovery && (
               <p className="st-detail-note is-recovery" role="status">{recovery.detail}</p>
             )}
+            {storeInstalled && (shared?.access === 'removed' || sourceRemoved) ? (
+              <SharedAccessRemoved shared={shared} onUninstall={() => onUninstall(storeInstalled)} />
+            ) : null}
             {isFreshInstall && !accessAutoOpen ? (
               <div className="st-detail-note is-install-access">
                 <strong role="status">{checkingInstall ? 'Checking this app’s access before installing.'

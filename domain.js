@@ -29,6 +29,8 @@ export function catalogItemIdFromMessage(event, expectedOrigin, expectedSource) 
 export function storeDestinationFromIntent(intent) {
   if (typeof intent !== 'string') return null
   if (intent.trim().toLowerCase() === 'updates') return { kind: 'updates' }
+  // The invite push opens Library › Invites.
+  if (intent.trim().toLowerCase() === 'invites') return { kind: 'invites' }
   const highlighted = /^highlight:(.+)$/i.exec(intent.trim())
   if (highlighted) {
     const itemId = libraryHighlightId(highlighted[1])

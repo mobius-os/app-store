@@ -2,7 +2,8 @@ import { useEffect, useRef } from 'react'
 
 // Library is a Home view plus five lists under the page title: what needs
 // you, everything installed, waiting updates, saved apps and the apps you
-// publish. The strip
+// publish. A Möbius that can share apps privately adds Invites after Needs
+// you. The strip
 // is an underlined tab row that stays pinned under the Store header while the
 // list scrolls.
 
@@ -17,7 +18,16 @@ export const LIBRARY_TABS = [
   // Publishing lives here: your published apps, and Publish an app.
   { id: 'yours', label: 'Your apps' },
 ]
-const TAB_IDS = new Set(LIBRARY_TABS.map((tab) => tab.id))
+// Apps people shared with you privately. Only on a Möbius with the
+// private-sharing routes; elsewhere the tab does not exist.
+const INVITES_TAB = { id: 'invites', label: 'Invites', counted: true }
+const TAB_IDS = new Set([...LIBRARY_TABS, INVITES_TAB].map((tab) => tab.id))
+
+export function libraryTabsFor({ invites = false } = {}) {
+  if (!invites) return LIBRARY_TABS
+  const after = LIBRARY_TABS.findIndex((tab) => tab.id === 'needs') + 1
+  return [...LIBRARY_TABS.slice(0, after), INVITES_TAB, ...LIBRARY_TABS.slice(after)]
+}
 const PANEL_ID = 'st-library-panel'
 const tabId = id => `st-libtab-${id}`
 
@@ -35,14 +45,15 @@ export function LibraryPanel({ active, children }) {
 
 // `category` is the Library place the Store remembers. 'all' (the default
 // when Library opens) lands on Home, which leads with anything that needs
-// you. Older saved places ('setup') map onto the tab that now holds them.
-export function libraryTabFor(category) {
-  if (TAB_IDS.has(category)) return category
+// you. Older saved places ('setup') map onto the tab that now holds them, and
+// Invites lands on Home where the tab is not shown.
+export function libraryTabFor(category, { invites = false } = {}) {
+  if (TAB_IDS.has(category) && (category !== 'invites' || invites)) return category
   if (category === 'setup') return 'needs'
   return 'home'
 }
 
-export function LibraryTabs({ active, counts, onChange }) {
+export function LibraryTabs({ active, counts, onChange, tabs = LIBRARY_TABS }) {
   const stripRef = useRef(null)
   const frameRef = useRef(null)
   const updateEdgesRef = useRef(null)
@@ -74,20 +85,20 @@ export function LibraryTabs({ active, counts, onChange }) {
     if (tab.left < edge.left) strip.scrollLeft += tab.left - edge.left
     if (tab.right > edge.right) strip.scrollLeft += tab.right - edge.right
     updateEdgesRef.current?.()
-  }, [active, counts?.needs, counts?.update, counts?.installed, counts?.saved])
+  }, [active, counts?.needs, counts?.update, counts?.installed, counts?.saved, counts?.invites, tabs])
   const onKeyDown = (event) => {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
     event.preventDefault()
-    const i = LIBRARY_TABS.findIndex((tab) => tab.id === active)
+    const i = tabs.findIndex((tab) => tab.id === active)
     const step = event.key === 'ArrowRight' ? 1 : -1
-    const next = LIBRARY_TABS[(i + step + LIBRARY_TABS.length) % LIBRARY_TABS.length].id
+    const next = tabs[(i + step + tabs.length) % tabs.length].id
     onChange(next)
     event.currentTarget.querySelector(`[data-library-tab="${next}"]`)?.focus({ preventScroll: true })
   }
   return (
     <div className="st-libtabs-frame" ref={frameRef}>
       <div className="st-libtabs" role="tablist" aria-label="Library" ref={stripRef} onKeyDown={onKeyDown}>
-        {LIBRARY_TABS.map(({ id, label, counted }) => {
+        {tabs.map(({ id, label, counted }) => {
           const selected = id === active
           const count = counts?.[id]
           return (
@@ -95,7 +106,10 @@ export function LibraryTabs({ active, counts, onChange }) {
               id={tabId(id)} aria-selected={selected} aria-controls={PANEL_ID}
               tabIndex={selected ? 0 : -1} className="st-libtab" onClick={() => onChange(id)}>
               {label}
-              {counted && count != null ? <span className="st-libtab-count" aria-label={`${count} ${count === 1 ? 'app' : 'apps'}`}>{count}</span> : null}
+              {/* Invites counts only what still waits for an answer. */}
+              {counted && count != null && (id !== 'invites' || count > 0) ? (
+                <span className="st-libtab-count" aria-label={id === 'invites' ? `${count} waiting` : `${count} ${count === 1 ? 'app' : 'apps'}`}>{count}</span>
+              ) : null}
             </button>
           )
         })}

@@ -41,6 +41,41 @@ offers **Resolve in chat**. A failure the platform marks `retryable` offers
 **Try again** (a fresh check, then a new confirmation); a permanent one offers
 **Ask agent**.
 
+## Private sharing
+
+An owner can share one of their own unpublished apps with chosen people
+instead of publishing it. Library › Your apps lists apps that are not in the
+Store; each app's page has **Share privately**, a sheet where the owner
+invites GitHub usernames, sees who joined or is still invited, sends an update
+when the app changed, and stops sharing. Möbius keeps the app in a private
+GitHub repository on the owner's account and invites each person as a
+collaborator (platform routes `/api/private-shares`). GitHub gives
+collaborators on a personal repository write access and refuses read-only, so
+the sheet says so; the next **Send update** replaces anything they pushed.
+
+People who were invited see **Library › Invites** (after Needs you).
+**Accept** answers the GitHub invitation, then the Store shows its usual
+access list and installs through the ordinary `/api/apps/install` path with
+the manifest URL the platform returns. **Not now — leave this app** gives the
+access back. An accepted app that is not installed yet stays in Invites with
+**Get** and **Leave**; the platform lists these (`/api/private-invites/received`),
+including apps accepted from GitHub's own email, so the Store keeps no copy.
+Expired invites stay visible with **Dismiss**. Invites counts what is still
+waiting, and the daily notifier sends one push per new invite
+(`invite-notifications.json` remembers which were announced). Installed shared
+apps read "Shared by @login" in Library and on their app page; if the sharer
+removes someone, the app page says it keeps working without updates. Shared
+apps never appear in Discover, Apps, Games or Search (platform routes
+`/api/private-invites`).
+
+On a Möbius without these routes (a generic 404/405), Invites and Share
+privately are not shown at all and every other flow is unchanged. Any other
+failed read (GitHub needs reconnecting, is rate-limiting, or did not answer)
+keeps Invites with "Couldn't load invites" and **Try again**, plus a link to
+Settings › GitHub when reconnecting would help, and keeps the last known
+shared apps so they never reappear in Discover. All calls
+and response shapes live in the private-sharing block of `api.js`.
+
 ## How it's installed
 
 The first time a Möbius container boots, the entrypoint script

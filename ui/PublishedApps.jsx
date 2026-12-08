@@ -1,6 +1,6 @@
 /* PublishedApps is the creator's view of apps they have already published:
    one simple list, then one page per app with its numbers and reviews. */
-import { ChevronLeft } from '@openai/apps-sdk-ui/components/Icon'
+import { ChevronLeft, ChevronRight } from '@openai/apps-sdk-ui/components/Icon'
 import React, { useEffect, useRef, useState } from 'react'
 import { formatCount, publishedStatusLine } from '../domain.js'
 import { StarIcon } from './CommunityFeedback.jsx'
@@ -219,6 +219,56 @@ export function PublishedAppPage({
             <p>{review.review_text}</p>
           </article>
         ))}
+      </div>
+    </section>
+  )
+}
+
+// Your apps that are not in the Store: shown only where this Möbius can share
+// privately, each opening its own page with Share privately.
+export function LocalAppsList({ apps, statusFor, onOpen }) {
+  return (
+    <ul className="st-mine-list" aria-label="Apps not in the Store">
+      {apps.map((app) => (
+        <li key={app.id}>
+          <button type="button" className="st-mine-row" data-focus-return={`local:${app.id}`} onClick={() => onOpen(app)}>
+            <AppIcon app={app} />
+            <span className="st-mine-copy">
+              <strong title={app.name}>{app.name}</strong>
+              {app.description ? <span className="st-pv-description">{app.description}</span> : null}
+              <span className="st-mine-status">{statusFor(app)}</span>
+            </span>
+            <span className="st-mine-view" aria-hidden="true">View</span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+// One of your apps that is not in the Store. Its actions are quiet rows.
+export function LocalAppPage({ app, status, onBack, onSharePrivately, onPublish, publishDisabled }) {
+  return (
+    <section className="st-mine-page" aria-label={app.name}>
+      <button type="button" className="st-back-btn" onClick={onBack}>
+        <ChevronLeft width="16" height="16" aria-hidden="true" />Your apps
+      </button>
+      <header className="st-mine-head">
+        <AppIcon app={app} size={64} />
+        <div className="st-mine-title">
+          <h2 data-publish-step-heading>{app.name}</h2>
+          <span className="st-mine-status">{status}</span>
+        </div>
+      </header>
+      <div className="st-pv-rows">
+        <button type="button" className="st-pv-actrow is-button" onClick={onSharePrivately} data-focus-return={`share:${app.id}`}>
+          <span><strong>Share privately</strong><span>Only people you invite by GitHub username can install it.</span></span>
+          <span className="st-pv-go" aria-hidden="true">Share privately<ChevronRight width={16} height={16} /></span>
+        </button>
+        <button type="button" className="st-pv-actrow is-button" onClick={onPublish} disabled={publishDisabled}>
+          <span><strong>Publish to the Store</strong><span>List it for everyone on Möbius. You’ll check its listing first.</span></span>
+          <span className="st-pv-go" aria-hidden="true">Publish<ChevronRight width={16} height={16} /></span>
+        </button>
       </div>
     </section>
   )

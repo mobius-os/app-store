@@ -18,6 +18,7 @@ export const PlaySm = icon
 export const ChevronLeft = icon
 export const ChevronDown = icon
 export const ChevronRight = icon
+export const Lock = icon
 export const CheckCircleFilled = icon
 export const Circle = icon
 export const ImageSquare = icon

@@ -1,0 +1,726 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { createRequire } from 'node:module'
+import { mkdir, rm } from 'node:fs/promises'
+import { join, dirname } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { JSDOM } from 'jsdom'
+import React, { act } from 'react'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const buildDir = join(here, '.build-private-sharing')
+const builds = {}
+function bundle(input, name) {
+  builds[name] ||= (async () => {
+    const require = createRequire(join(process.env.MOBIUS_FRONTEND_NODE_MODULES, 'package.json'))
+    const { rolldown } = await import(pathToFileURL(require.resolve('rolldown')).href)
+    await mkdir(buildDir, { recursive: true })
+    const build = await rolldown({ input: join(here, '..', input), platform: 'node', tsconfig: false,
+      external: ['react', 'react/jsx-runtime'],
+      resolve: { alias: { '@openai/apps-sdk-ui/components/Icon': join(here, 'runtime-icon-stub.mjs') } },
+      transform: { jsx: 'react-jsx' } })
+    const output = join(buildDir, `${name}.mjs`)
+    await build.write({ file: output, format: 'es' }); await build.close()
+    return import(pathToFileURL(output).href)
+  })()
+  return builds[name]
+}
+test.after(() => rm(buildDir, { recursive: true, force: true }))
+
+const json = (value, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } })
+const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 15)) })
+const DAY = 86_400_000
+const ago = days => new Date(Date.now() - days * DAY).toISOString()
+
+function useDom() {
+  const dom = new JSDOM('<div id="root"></div>', { url: 'https://store.test/' })
+  const keys = ['window', 'document', 'HTMLElement', 'IS_REACT_ACT_ENVIRONMENT', 'fetch', 'ResizeObserver']
+  const old = Object.fromEntries(keys.map(key => [key, globalThis[key]]))
+  const storage = new Map()
+  const posted = []
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true })
+  globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }
+  dom.window.ResizeObserver = globalThis.ResizeObserver
+  dom.window.HTMLElement.prototype.scrollIntoView = () => {}
+  Object.defineProperty(dom.window, 'parent', { value: { postMessage: message => posted.push(message) } })
+  dom.window.mobius = {
+    signal() {},
+    nav: { location: null, setLocation() {}, open: () => ({ outcome: Promise.resolve({ status: 'owned' }), close() {} }) },
+    storage: {
+      get: async key => (storage.has(key) ? structuredClone(storage.get(key)) : null),
+      set: async (key, value) => { storage.set(key, structuredClone(value)) },
+    },
+  }
+  dom.window.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} })
+  return { dom, doc: dom.window.document, storage, posted, restore() { Object.assign(globalThis, old); dom.window.close() } }
+}
+// React DOM is loaded only once a document exists, so it listens for real
+// typing (it checks for input-event support when it loads).
+const createRoot = async container => (await import('react-dom/client')).createRoot(container)
+
+const buttons = (root, label) => [...root.querySelectorAll('button')].filter(button => button.textContent.trim() === label)
+const button = (root, label) => buttons(root, label)[0]
+const click = node => act(async () => { node.click() })
+
+// ── Invites list ────────────────────────────────────────────────────────────
+
+const invite = (id, extra = {}) => ({
+  id, repository: `maya-dev/app-${id}`, from: { login: 'maya-dev', avatarUrl: '' },
+  appName: `App ${id}`, summary: 'Split costs on group trips.', invitedAt: ago(2), expired: false, ...extra,
+})
+
+test('Invites lists pending and expired invites, with one filled Accept and quiet links for the rest', async () => {
+  const { PrivateInvitesPanel } = await bundle('ui/PrivateInvites.jsx', 'invites')
+  const { doc, restore } = useDom()
+  const root = await createRoot(doc.getElementById('root'))
+  const calls = []
+  try {
+    await act(async () => root.render(React.createElement(PrivateInvitesPanel, {
+      invites: [invite('1'), invite('2'), invite('3', { expired: true, from: { login: 'jonas-k' } })],
+      pendingInstalls: [], privateAccess: true, busyId: null,
+      onAccept: item => calls.push(['accept', item.id]), onDecline: item => calls.push(['decline', item.id]),
+      onGet() {}, onLeave() {}, onOpenGithubSettings() {},
+    })))
+    const rows = [...doc.querySelectorAll('[data-private-invite]')]
+    assert.equal(rows.length, 3)
+    assert.match(rows[0].textContent, /From @maya-dev · 2 days ago/)
+    assert.equal(doc.querySelectorAll('.st-btn-primary').length, 1, 'at most one filled button on the screen')
+    assert.ok(rows[0].querySelector('.st-btn-primary'), 'the first invite gets the filled Accept')
+    assert.equal(rows[1].querySelector('.st-btn-primary'), null)
+    assert.ok(button(rows[1], 'Accept'), 'later invites accept through a quiet link')
+    assert.match(rows[2].textContent, /From @jonas-k · expired/)
+    assert.match(rows[2].textContent, /Ask @jonas-k to invite you again/)
+    assert.equal(button(rows[2], 'Accept'), undefined, 'an expired invite cannot be accepted')
+    await click(rows[0].querySelector('.st-btn-primary'))
+    await click(button(rows[1], 'Decline'))
+    await click(button(rows[2], 'Dismiss'))
+    assert.deepEqual(calls, [['accept', '1'], ['decline', '2'], ['decline', '3']])
+  } finally {
+    await act(async () => root.unmount())
+    restore()
+  }
+})
+
+test('Invites explains private GitHub access when it is missing, and an accepted app waits with Get and Leave', async () => {
+  const { PrivateInvitesPanel } = await bundle('ui/PrivateInvites.jsx', 'invites')
+  const { doc, restore } = useDom()
+  const root = await createRoot(doc.getElementById('root'))
+  const calls = []
+  try {
+    const entry = { repository: 'maya-dev/mobius-trip', manifestUrl: 'https://raw.githubusercontent.com/maya-dev/mobius-trip/main/mobius.json', appName: 'Trip Splitter', from: { login: 'maya-dev' } }
+    await act(async () => root.render(React.createElement(PrivateInvitesPanel, {
+      invites: [invite('1')], pendingInstalls: [entry], privateAccess: false, busyId: null,
+      onAccept() {}, onDecline() {}, onGet: item => calls.push(['get', item.repository]),
+      onLeave: item => calls.push(['leave', item.repository]), onOpenGithubSettings: () => calls.push(['settings']),
+    })))
+    assert.match(doc.body.textContent, /Turn on private GitHub access to see invites/)
+    const accepted = doc.querySelector('[data-private-accepted]')
+    assert.match(accepted.textContent, /From @maya-dev · accepted/)
+    assert.ok(accepted.querySelector('.st-btn-primary'), 'the accepted app takes the one filled button')
+    assert.equal(doc.querySelectorAll('.st-btn-primary').length, 1)
+    await click(accepted.querySelector('.st-btn-primary'))
+    await click(button(accepted, 'Leave'))
+    await click(button(doc, 'Open GitHub settings'))
+    assert.deepEqual(calls, [['get', 'maya-dev/mobius-trip'], ['leave', 'maya-dev/mobius-trip'], ['settings']])
+  } finally {
+    await act(async () => root.unmount())
+    restore()
+  }
+})
+
+// ── Share privately sheet ───────────────────────────────────────────────────
+
+function shareActions(failures = {}) {
+  const calls = []
+  const act = name => async (...args) => {
+    calls.push([name, ...args])
+    const failure = failures[name]
+    if (failure) throw Object.assign(new Error(failure.message || 'failed'), failure)
+    return null
+  }
+  return { calls, actions: { share: act('share'), invite: act('invite'), remove: act('remove'), stop: act('stop') } }
+}
+
+async function renderShareSheet(props) {
+  const { PrivateShareSheet } = await bundle('ui/PrivateShareSheet.jsx', 'share-sheet')
+  const env = useDom()
+  const root = await createRoot(env.doc.getElementById('root'))
+  const toasts = []
+  let changed = 0
+  let closed = 0
+  const render = extra => act(async () => root.render(React.createElement(PrivateShareSheet, {
+    app: { id: 5, name: 'Budget Buddy' }, share: null,
+    github: { connected: true, login: 'sam-sharer', privateAccess: true },
+    onChanged: () => { changed += 1 }, onToast: message => toasts.push(message),
+    onOpenGithubSettings() {}, onClose: () => { closed += 1 }, ...props, ...extra,
+  })))
+  await render()
+  const type = value => act(async () => {
+    const input = env.doc.querySelector('input[aria-label="GitHub username"]')
+    const setter = Object.getOwnPropertyDescriptor(env.dom.window.HTMLInputElement.prototype, 'value').set
+    setter.call(input, value)
+    input.dispatchEvent(new env.dom.window.Event('input', { bubbles: true }))
+  })
+  const submit = () => act(async () => {
+    env.doc.querySelector('.st-pv-field').dispatchEvent(new env.dom.window.Event('submit', { bubbles: true, cancelable: true }))
+  })
+  return {
+    ...env, root, toasts, render, type, submit,
+    get changed() { return changed }, get closed() { return closed },
+    async done() { await act(async () => root.unmount()); env.restore() },
+  }
+}
+
+test('the first invite creates the private copy, then invites; later invites only invite', async () => {
+  const { calls, actions } = shareActions()
+  const sheet = await renderShareSheet({ actions })
+  try {
+    const invite = button(sheet.doc, 'Invite')
+    assert.equal(invite.disabled, true, 'nothing to invite yet')
+    await sheet.type('@lena-codes')
+    assert.equal(invite.disabled, false)
+    await sheet.submit()
+    assert.deepEqual(calls, [['share', 5], ['invite', 5, 'lena-codes']])
+    assert.deepEqual(sheet.toasts, ['Invited @lena-codes · they’ll see it in Library › Invites'])
+    assert.ok(sheet.changed > 0, 'the Store re-reads the share')
+    assert.equal(sheet.doc.querySelector('input').value, '', 'the field clears for the next person')
+
+    calls.length = 0
+    await sheet.render({ share: { appId: '5', hasUnsentChanges: false, people: [] } })
+    await sheet.type('sara-p')
+    await sheet.submit()
+    assert.deepEqual(calls, [['invite', 5, 'sara-p']])
+  } finally {
+    await sheet.done()
+  }
+})
+
+test('people rows offer Remove, Cancel or Invite again; Send update only with unsent changes; Stop asks first', async () => {
+  const { calls, actions } = shareActions()
+  const share = {
+    appId: '5', hasUnsentChanges: true,
+    people: [
+      { login: 'maya-dev', avatarUrl: '', status: 'joined', invitedAt: ago(6) },
+      { login: 'jonas-k', avatarUrl: '', status: 'invited', invitedAt: ago(2) },
+      { login: 'sara-p', avatarUrl: '', status: 'expired', invitedAt: ago(9) },
+    ],
+  }
+  const sheet = await renderShareSheet({ actions, share })
+  try {
+    const people = [...sheet.doc.querySelectorAll('.st-pv-person')]
+    assert.deepEqual(people.map(row => row.querySelector('.st-pv-status').textContent), ['Joined', 'Invited · expires in 5 days', 'Invite expired'])
+    assert.deepEqual(people.map(row => row.querySelector('.st-pv-go').textContent), ['Remove', 'Cancel', 'Invite again'])
+    assert.equal(sheet.doc.querySelectorAll('.st-btn-primary').length, 1, 'Invite is the only filled button')
+    await click(people[0].querySelector('.st-pv-go'))
+    await click(people[1].querySelector('.st-pv-go'))
+    await click(people[2].querySelector('.st-pv-go'))
+    await click(sheet.doc.querySelector('[aria-label="Send update"]'))
+    assert.deepEqual(calls, [['remove', 5, 'maya-dev'], ['remove', 5, 'jonas-k'], ['invite', 5, 'sara-p'], ['share', 5]])
+    assert.deepEqual(sheet.toasts, ['@maya-dev removed', 'Invite cancelled', 'Invited @sara-p again', 'Update sent · they’ll see it in Updates'])
+
+    await click(sheet.doc.querySelector('[aria-label="Stop sharing"]'))
+    assert.equal(calls.length, 4, 'Stop asks before removing everyone')
+    assert.match(sheet.doc.body.textContent, /Stop sharing Budget Buddy\?/)
+    await click(button(sheet.doc, 'Stop sharing'))
+    assert.deepEqual(calls.at(-1), ['stop', 5])
+    assert.equal(sheet.closed, 1)
+
+    await sheet.render({ share: { ...share, hasUnsentChanges: false } })
+    assert.equal(sheet.doc.querySelector('[aria-label="Send update"]'), null)
+  } finally {
+    await sheet.done()
+  }
+})
+
+test('share errors read by code, with problems listed and GitHub settings where they help', async () => {
+  const cases = [
+    [{ share: { code: 'github_private_access_required' } }, /private GitHub repositories/, true],
+    [{ share: { code: 'app_published_publicly' } }, /already public in the Store/, false],
+    [{ share: { code: 'no_accepted_commit' } }, /no finished version/, false],
+    [{ share: { code: 'publication_check_failed', problems: ['License: choose one', 'Icon: add one'] } }, /can’t be shared until/, false],
+    [{ invite: { code: 'github_user_not_found', status: 404 } }, /no GitHub account called @ghost-user/, false],
+    [{ invite: { code: 'cannot_invite_self' } }, /your own GitHub account/, false],
+  ]
+  for (const [failures, message, settings] of cases) {
+    const { actions } = shareActions(failures)
+    const sheet = await renderShareSheet({ actions })
+    try {
+      await sheet.type('ghost-user')
+      await sheet.submit()
+      const alert = sheet.doc.querySelector('[role="alert"]')
+      assert.match(alert.textContent, message)
+      assert.equal(!!button(alert, 'Open GitHub settings'), settings, `settings link for ${Object.values(failures)[0].code}`)
+      if (failures.share?.problems) {
+        assert.deepEqual([...alert.querySelectorAll('li')].map(item => item.textContent), failures.share.problems)
+      }
+      assert.deepEqual(sheet.toasts, [])
+    } finally {
+      await sheet.done()
+    }
+  }
+})
+
+test('without private GitHub access the sheet points to Settings and cannot invite', async () => {
+  const { actions } = shareActions()
+  const sheet = await renderShareSheet({ actions, github: { connected: true, login: 'sam-sharer', privateAccess: false } })
+  try {
+    assert.match(sheet.doc.body.textContent, /Turn on private GitHub access/)
+    assert.equal(sheet.doc.querySelector('input').disabled, true)
+    assert.equal(button(sheet.doc, 'Invite').disabled, true)
+  } finally {
+    await sheet.done()
+  }
+})
+
+// ── The whole Store ─────────────────────────────────────────────────────────
+
+const tripRow = {
+  id: 21, slug: 'trip-splitter', name: 'Trip Splitter', version: '0.3.0', description: 'Split costs on group trips.',
+  manifest_url: 'https://raw.githubusercontent.com/maya-dev/mobius-trip/main#manifest-id=trip-splitter',
+  source_manifest: { id: 'trip-splitter', url: 'https://raw.githubusercontent.com/maya-dev/mobius-trip/main/mobius.json' },
+}
+const preview = {
+  manifest: { id: 'plant-diary', name: 'Plant Diary', version: '0.2.0' },
+  capability_digest: 'd'.repeat(64), capability_contract: { schema: 1 }, capability_diff: { unknown_previous: true, added: [], removed: [], changed: [] },
+  access_rows: [{ id: 'storage', title: 'Its own saved data', text: 'Keeps its own saved data.', level: 'write' }], installed_access_rows: [],
+}
+
+// `platform` answers the private-sharing routes (null: this Möbius has none).
+async function mountStore(env, platform) {
+  const requests = []
+  globalThis.fetch = async (url, options = {}) => {
+    const path = String(url)
+    const method = options.method || 'GET'
+    requests.push([method, path, options.body ? JSON.parse(options.body) : undefined])
+    if (path === '/api/auth/providers/status') return json({ codex: { configured: true } })
+    if (path === '/api/apps/') return json(platform?.installed || [])
+    if (path.startsWith('/api/private-')) {
+      const answer = platform?.routes?.(method, path)
+      if (answer) return answer
+      return json({ detail: 'Not Found' }, 404)
+    }
+    if (/^\/api\/apps\/\d+\/update-check/.test(path) && platform?.updateCheck) return platform.updateCheck(path)
+    if (path === '/api/apps/preview') return json(preview)
+    if (path === '/api/apps/install') return json({ id: 30, slug: 'plant-diary', name: 'Plant Diary', version: '0.2.0', mode: 'install' })
+    if (path.startsWith('/api/proxy?') && decodeURIComponent(path).endsWith('/catalog.json')) return json({ schema: 1, apps: [] })
+    return json({}, 404)
+  }
+  const { default: App } = await bundle('index.jsx', 'store')
+  const root = await createRoot(env.doc.getElementById('root'))
+  await act(async () => root.render(React.createElement(App, { appId: 999, token: 'tok' })))
+  await settle()
+  await click(env.doc.querySelector('#st-tab-library'))
+  await settle()
+  return { root, requests }
+}
+const libraryTabs = doc => [...doc.querySelectorAll('[role="tablist"][aria-label="Library"] [role="tab"]')].map(tab => tab.dataset.libraryTab)
+const invitesCount = doc => doc.querySelector('[data-library-tab="invites"] .st-libtab-count')?.textContent || null
+// Library's own tab badge counts updates only; invites wait on the Invites tab.
+const libraryBadge = doc => doc.querySelector('#st-tab-library .st-tab-count')
+// Library › Installed is a grid; an app opens its Library page in place.
+async function openLibraryApp(doc, name) {
+  await click(doc.querySelector('[data-library-tab="installed"]'))
+  await settle()
+  await click(doc.querySelector(`[aria-label="${name} — open in Library"]`))
+  await settle()
+  return doc.querySelector('.st-lib-app')
+}
+// The Library page's More menu leads to the app's full Store page.
+async function openStorePage(doc, name) {
+  await click(doc.querySelector(`.st-lib-app [aria-label="More for ${name}"]`))
+  await click([...doc.querySelectorAll('[role=menuitem]')].find(item => item.textContent.trim() === 'Store page'))
+  await settle()
+  return doc.querySelector('.st-detail-v2')
+}
+async function search(env, text) {
+  await click(env.doc.querySelector('#st-tab-browse'))
+  const input = env.doc.querySelector('#st-catalog-search')
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(env.dom.window.HTMLInputElement.prototype, 'value').set
+    setter.call(input, text)
+    input.dispatchEvent(new env.dom.window.Event('input', { bubbles: true }))
+  })
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 300)) })
+  return env.doc.querySelector('.st-scroll').textContent
+}
+// Coming back to the Store a while later re-reads invites and shared apps.
+async function returnLater(env) {
+  const realNow = Date.now
+  Date.now = () => realNow() + 120_000
+  try {
+    await act(async () => { env.dom.window.dispatchEvent(new env.dom.window.Event('focus')) })
+    await settle()
+  } finally {
+    Date.now = realNow
+  }
+}
+
+test('on a Möbius without the routes there is no Invites tab and no Share privately', async () => {
+  const env = useDom()
+  let store
+  try {
+    store = await mountStore(env, { installed: [] })
+    assert.deepEqual(libraryTabs(env.doc), ['home', 'needs', 'installed', 'update', 'saved', 'yours'])
+    assert.equal(libraryBadge(env.doc), null)
+    await click(env.doc.querySelector('[data-library-tab="yours"]'))
+    await settle()
+    assert.doesNotMatch(env.doc.querySelector('.st-scroll').textContent, /Not in the Store|Share privately/)
+    assert.ok(store.requests.some(([, path]) => path === '/api/private-invites'), 'the Store asked once')
+    assert.equal(store.requests.filter(([method, path]) => method !== 'GET' && path.startsWith('/api/private-')).length, 0)
+  } finally {
+    if (store) await act(async () => store.root.unmount())
+    env.restore()
+  }
+})
+
+test('a waiting invite adds a counted Invites tab after Needs you; Accept reviews access, then Get installs it', async () => {
+  const env = useDom()
+  let store
+  let invites = [{ id: 7, repository: 'jonas-k/mobius-plants', from: { login: 'jonas-k', avatar_url: '' }, app_name: 'Plant Diary', summary: 'Water reminders.', invited_at: ago(1), expired: false }]
+  const manifestUrl = 'https://raw.githubusercontent.com/jonas-k/mobius-plants/main/mobius.json'
+  try {
+    store = await mountStore(env, {
+      installed: [],
+      routes(method, path) {
+        if (path === '/api/private-invites') return json({ invites })
+        if (path === '/api/private-invites/received') return json([])
+        if (path === '/api/private-invites/7/accept') { invites = []; return json({ repository: 'jonas-k/mobius-plants', manifest_url: manifestUrl }) }
+        return null
+      },
+    })
+    assert.deepEqual(libraryTabs(env.doc), ['home', 'needs', 'invites', 'installed', 'update', 'saved', 'yours'])
+    assert.equal(env.doc.querySelector('[data-library-tab="home"]').getAttribute('aria-selected'), 'true',
+      'Library still opens on Home')
+    assert.equal(invitesCount(env.doc), '1')
+    await click(env.doc.querySelector('[data-library-tab="invites"]'))
+    assert.equal(libraryBadge(env.doc), null, 'the Library badge still counts updates only')
+    assert.match(env.doc.querySelector('[data-private-invite="7"]').textContent, /Plant Diary/)
+
+    await click(env.doc.querySelector('[data-private-invite="7"] .st-btn-primary'))
+    await settle()
+    const sheet = env.doc.querySelector('.st-pv-sheet')
+    assert.ok(sheet, 'accepting opens the install sheet')
+    assert.match(sheet.textContent, /Shared privately by @jonas-k/)
+    assert.match(sheet.textContent, /Private · version 0\.2\.0/)
+    assert.match(sheet.textContent, /Its own saved data/)
+    assert.deepEqual(store.requests.find(([, path]) => path === '/api/apps/preview')?.[2], { manifest_url: manifestUrl })
+
+    await click(button(sheet, 'Get'))
+    await settle()
+    const install = store.requests.find(([, path]) => path === '/api/apps/install')
+    assert.deepEqual(install[2], { manifest_url: manifestUrl, reviewed_capability_digest: 'd'.repeat(64) })
+    assert.equal(env.doc.querySelector('.st-pv-sheet'), null, 'the sheet closes once installed')
+    assert.match(env.doc.querySelector('.st-toast').textContent, /Plant Diary installed/)
+    assert.equal(invitesCount(env.doc), null, 'nothing is waiting any more')
+  } finally {
+    if (store) await act(async () => store.root.unmount())
+    env.restore()
+  }
+})
+
+test('backing out after Accept leaves the app; closing the sheet keeps it waiting in Invites', async () => {
+  const env = useDom()
+  let store
+  const manifestUrl = 'https://raw.githubusercontent.com/jonas-k/mobius-plants/main/mobius.json'
+  let invites = [{ id: 7, repository: 'jonas-k/mobius-plants', from: { login: 'jonas-k' }, app_name: 'Plant Diary', invited_at: ago(1), expired: false }]
+  // The platform records the accept and lists it until it is installed or left.
+  let pending = []
+  try {
+    store = await mountStore(env, {
+      routes(method, path) {
+        if (path === '/api/private-invites') return json({ invites })
+        if (path === '/api/private-invites/received') return json({ apps: [], pending })
+        if (path === '/api/private-invites/7/accept') {
+          invites = []
+          pending = [{ repository: 'jonas-k/mobius-plants', from_login: 'jonas-k', app_name: 'Plant Diary', manifest_url: manifestUrl, access: 'ok' }]
+          return json({ repository: 'jonas-k/mobius-plants', manifest_url: manifestUrl })
+        }
+        if (path === '/api/private-invites/leave') { pending = []; return new Response(null, { status: 204 }) }
+        return null
+      },
+    })
+    await click(env.doc.querySelector('[data-library-tab="invites"]'))
+    await click(env.doc.querySelector('[data-private-invite="7"] .st-btn-primary'))
+    await settle()
+    await click(button(env.doc.querySelector('.st-pv-sheet'), 'Close'))
+    const waiting = env.doc.querySelector('[data-private-accepted="jonas-k/mobius-plants"]')
+    assert.ok(waiting, 'the accepted app waits in Invites')
+    assert.equal(env.storage.has('private-accepted.json'), false, 'the platform keeps the accepted app, not the Store')
+    assert.equal(invitesCount(env.doc), '1', 'it still waits for the owner')
+
+    await click(waiting.querySelector('.st-btn-primary'))
+    await settle()
+    await click(button(env.doc.querySelector('.st-pv-sheet'), 'Not now — leave this app'))
+    await settle()
+    assert.deepEqual(store.requests.find(([, path]) => path === '/api/private-invites/leave')?.[2], { repository: 'jonas-k/mobius-plants' })
+    assert.equal(env.doc.querySelector('.st-pv-sheet'), null)
+    assert.equal(env.doc.querySelector('[data-private-accepted]'), null)
+    assert.match(env.doc.querySelector('.st-toast').textContent, /You left Plant Diary\. @jonas-k can invite you again/)
+    assert.equal(store.requests.some(([, path]) => path === '/api/apps/install'), false)
+  } finally {
+    if (store) await act(async () => store.root.unmount())
+    env.restore()
+  }
+})
+
+test('declining an invite, and dismissing an expired one, answers GitHub and clears the row', async () => {
+  const env = useDom()
+  let store
+  try {
+    store = await mountStore(env, {
+      routes(method, path) {
+        if (path === '/api/private-invites') return json({ invites: [
+          { id: 7, repository: 'a/b', from: { login: 'jonas-k' }, app_name: 'Plant Diary', invited_at: ago(1), expired: false },
+          { id: 8, repository: 'a/c', from: { login: 'sara-p' }, app_name: 'Old Thing', invited_at: ago(9), expired: true },
+        ] })
+        if (path === '/api/private-invites/received') return json([])
+        if (path.endsWith('/decline')) return new Response(null, { status: 204 })
+        return null
+      },
+    })
+    await click(env.doc.querySelector('[data-library-tab="invites"]'))
+    await click(button(env.doc.querySelector('[data-private-invite="7"]'), 'Decline'))
+    await settle()
+    assert.match(env.doc.querySelector('.st-toast').textContent, /Invite declined/)
+    assert.equal(invitesCount(env.doc), null, 'an expired invite is not counted as waiting')
+    await click(button(env.doc.querySelector('[data-private-invite="8"]'), 'Dismiss'))
+    await settle()
+    assert.deepEqual(store.requests.filter(([method]) => method === 'POST').map(([, path]) => path),
+      ['/api/private-invites/7/decline', '/api/private-invites/8/decline'])
+    assert.equal(env.doc.querySelector('[data-private-invite]'), null)
+    assert.match(env.doc.body.textContent, /No invites right now/)
+  } finally {
+    if (store) await act(async () => store.root.unmount())
+    env.restore()
+  }
+})
+
+test('a shared app reads Shared by in Library, shows Access removed on its page, and never appears in Search', async () => {
+  const env = useDom()
+  let store
+  try {
+    store = await mountStore(env, {
+      installed: [tripRow],
+      routes(method, path) {
+        if (path === '/api/private-invites') return json({ invites: [] })
+        if (path === '/api/private-invites/received') return json([{ app_id: 21, repository: 'maya-dev/mobius-trip', from_login: 'maya-dev', access: 'removed' }])
+        return null
+      },
+    })
+    const libraryPage = await openLibraryApp(env.doc, 'Trip Splitter')
+    assert.ok(libraryPage, 'the shared app is in Installed')
+    assert.equal(libraryPage.querySelector('.st-dh-dev').textContent, 'Shared by @maya-dev')
+    assert.match(libraryPage.querySelector('.st-pv-removed').textContent, /@maya-dev stopped sharing this app\./)
+    const page = await openStorePage(env.doc, 'Trip Splitter')
+    assert.equal(page.querySelector('.st-dh-dev').textContent, 'Shared by @maya-dev')
+    assert.equal(page.querySelector('button.st-dh-dev'), null, 'a sharer is not a Store creator page')
+    const removed = page.querySelector('.st-pv-removed')
+    assert.match(removed.textContent, /@maya-dev stopped sharing this app\./)
+    assert.match(removed.textContent, /keeps working, with all your data, but it won’t get updates/)
+    await click(button(removed, 'Uninstall'))
+    assert.match(env.doc.querySelector('#st-uninstall-title').textContent, /Uninstall Trip Splitter\?/)
+    await click(button(env.doc, 'Cancel'))
+
+    // Discovery search covers every other installed app, never a shared one.
+    assert.doesNotMatch(await search(env, 'Trip'), /Trip Splitter/)
+  } finally {
+    if (store) await act(async () => store.root.unmount())
+    env.restore()
+  }
+})
+
+test('an update check reporting the source removed shows Access removed even before the received list knows', async () => {
+  const env = useDom()
+  let store
+  try {
+    store = await mountStore(env, {
+      installed: [tripRow],
+      routes(method, path) {
+        if (path === '/api/private-invites') return json({ invites: [] })
+        if (path === '/api/private-invites/received') return json([{ app_id: 21, repository: 'maya-dev/mobius-trip', from_login: 'maya-dev', access: 'ok' }])
+        return null
+      },
+      updateCheck: () => json({ update_available: null, source_access: 'removed', pending_update_state: 'none' }),
+    })
+    const page = await openLibraryApp(env.doc, 'Trip Splitter')
+    assert.match(page.querySelector('.st-pv-removed').textContent, /@maya-dev stopped sharing this app\./)
+    assert.match((await openStorePage(env.doc, 'Trip Splitter')).querySelector('.st-pv-removed').textContent, /stopped sharing/)
+  } finally {
+    if (store) await act(async () => store.root.unmount())
+    env.restore()
+  }
+})
+
+test('the same installed app is searchable when nobody shared it privately', async () => {
+  const env = useDom()
+  let store
+  try {
+    store = await mountStore(env, { installed: [tripRow] })
+    assert.match(await search(env, 'Trip'), /Trip Splitter/)
+  } finally {
+    if (store) await act(async () => store.root.unmount())
+    env.restore()
+  }
+})
+
+test('Your apps lists apps not in the Store with Share privately, which opens the sheet', async () => {
+  const env = useDom()
+  let store
+  const budget = { id: 5, slug: 'budget-buddy', name: 'Budget Buddy', source_dir: '/data/apps/budget-buddy', updated_at: ago(1) }
+  try {
+    store = await mountStore(env, {
+      installed: [budget],
+      routes(method, path) {
+        if (path === '/api/private-invites') return json({ invites: [] })
+        if (path === '/api/private-invites/received') return json([])
+        if (path === '/api/private-shares') return json({ github: { connected: true, login: 'sam-sharer', private_access: true }, shares: [
+          { app_id: 5, app_name: 'Budget Buddy', repository: 'sam-sharer/mobius-budget-buddy', has_unsent_changes: true,
+            people: [{ login: 'maya-dev', status: 'joined', invited_at: ago(3), expires_at: null }], people_available: true },
+        ] })
+        return null
+      },
+    })
+    await click(env.doc.querySelector('[data-library-tab="yours"]'))
+    await settle()
+    const row = env.doc.querySelector('[data-focus-return="local:5"]')
+    assert.ok(row, 'Budget Buddy is listed under Not in the Store')
+    assert.match(row.textContent, /Shared privately · 1 person/)
+    await click(row)
+    await settle()
+    await click(env.doc.querySelector('[data-focus-return="share:5"]'))
+    const sheet = env.doc.querySelector('.st-pv-sheet')
+    assert.match(sheet.textContent, /Only people you invite can see and install Budget Buddy/)
+    assert.match(sheet.textContent, /@maya-dev/)
+    assert.ok(sheet.querySelector('[aria-label="Send update"]'))
+  } finally {
+    if (store) await act(async () => store.root.unmount())
+    env.restore()
+  }
+})
+
+// ── Failed reads ────────────────────────────────────────────────────────────
+
+test('a GitHub failure at Store open keeps the Invites tab with Try again, and Settings for a reconnect', async () => {
+  const env = useDom()
+  let store
+  let answer = () => json({ detail: 'GitHub no longer accepts the connected account. Reconnect GitHub.', code: 'github_reconnect_required' }, 409)
+  try {
+    store = await mountStore(env, {
+      routes(method, path) {
+        if (path === '/api/private-invites') return answer()
+        if (path === '/api/private-invites/received') return json({ apps: [], pending: [] })
+        return null
+      },
+    })
+    assert.deepEqual(libraryTabs(env.doc), ['home', 'needs', 'invites', 'installed', 'update', 'saved', 'yours'],
+      'a failed read is not a Möbius without the routes')
+    await click(env.doc.querySelector('[data-library-tab="invites"]'))
+    const notice = env.doc.querySelector('.st-pv-invites [role="alert"]')
+    assert.match(notice.textContent, /Couldn’t load invites/)
+    assert.match(notice.textContent, /Reconnect it in Settings › GitHub/)
+    assert.ok(button(notice, 'Open GitHub settings'), 'a reconnect points to Settings › GitHub')
+    assert.doesNotMatch(env.doc.body.textContent, /No invites right now/, 'a failed read never claims there are none')
+
+    // Rate limited: Try again, but nothing in Settings would help.
+    answer = () => json({ detail: 'GitHub is rate-limiting requests.', code: 'github_rate_limited' }, 429)
+    await click(button(notice, 'Try again'))
+    await settle()
+    const limited = env.doc.querySelector('.st-pv-invites [role="alert"]')
+    assert.match(limited.textContent, /GitHub is busy right now/)
+    assert.equal(button(limited, 'Open GitHub settings'), undefined)
+
+    // Coming back later retries by itself, and the invite appears.
+    answer = () => json({ invites: [{ id: 7, repository: 'jonas-k/mobius-plants', from: { login: 'jonas-k' }, app_name: 'Plant Diary', invited_at: ago(1), expired: false }] })
+    await returnLater(env)
+    assert.equal(env.doc.querySelector('.st-pv-invites [role="alert"]'), null)
+    assert.ok(env.doc.querySelector('[data-private-invite="7"]'))
+    assert.equal(invitesCount(env.doc), '1')
+  } finally {
+    if (store) await act(async () => store.root.unmount())
+    env.restore()
+  }
+})
+
+test('the invite push lands on Invites even when the first read failed', async () => {
+  const env = useDom()
+  let store
+  try {
+    store = await mountStore(env, {
+      routes(method, path) {
+        if (path === '/api/private-invites') return json({ detail: 'GitHub could not be reached.', code: 'github_unavailable' }, 502)
+        if (path === '/api/private-invites/received') return json({ apps: [], pending: [] })
+        return null
+      },
+    })
+    await click(env.doc.querySelector('#st-tab-browse'))
+    await act(async () => {
+      const event = new env.dom.window.Event('message')
+      Object.defineProperties(event, {
+        data: { value: { type: 'moebius:app-intent', intent: 'invites' } },
+        origin: { value: env.dom.window.location.origin },
+        source: { value: env.dom.window.parent },
+      })
+      env.dom.window.dispatchEvent(event)
+    })
+    await settle()
+    assert.equal(env.doc.querySelector('[data-library-tab="invites"]')?.getAttribute('aria-selected'), 'true')
+    assert.match(env.doc.querySelector('.st-pv-invites [role="alert"]')?.textContent || '', /Couldn’t load invites/)
+  } finally {
+    if (store) await act(async () => store.root.unmount())
+    env.restore()
+  }
+})
+
+test('a failed shared-apps read keeps the last list, so an installed shared app never leaks into Search', async () => {
+  const env = useDom()
+  let store
+  let received = () => json({ apps: [{ app_id: 21, repository: 'maya-dev/mobius-trip', from_login: 'maya-dev', access: 'ok' }], pending: [] })
+  try {
+    store = await mountStore(env, {
+      installed: [tripRow],
+      routes(method, path) {
+        if (path === '/api/private-invites') return json({ invites: [] })
+        if (path === '/api/private-invites/received') return received()
+        return null
+      },
+    })
+    received = () => json({ detail: 'Shared apps could not be checked.' }, 500)
+    await returnLater(env)
+    assert.equal(store.requests.filter(([, path]) => path === '/api/private-invites/received').length, 2, 'the list was read again')
+    assert.equal((await openLibraryApp(env.doc, 'Trip Splitter')).querySelector('.st-dh-dev').textContent, 'Shared by @maya-dev')
+    assert.doesNotMatch(await search(env, 'Trip'), /Trip Splitter/)
+  } finally {
+    if (store) await act(async () => store.root.unmount())
+    env.restore()
+  }
+})
+
+test('an app accepted on github.com waits in Invites with Get and Leave, from the platform’s list', async () => {
+  const env = useDom()
+  let store
+  const manifestUrl = 'https://raw.githubusercontent.com/jonas-k/mobius-plants/main/mobius.json'
+  try {
+    store = await mountStore(env, {
+      routes(method, path) {
+        if (path === '/api/private-invites') return json({ invites: [] })
+        if (path === '/api/private-invites/received') return json({ apps: [], pending: [
+          { repository: 'jonas-k/mobius-plants', repository_id: 9, from_login: 'jonas-k', app_name: 'Plant Diary', manifest_url: manifestUrl, access: 'ok' },
+        ] })
+        return null
+      },
+    })
+    assert.equal(invitesCount(env.doc), '1')
+    await click(env.doc.querySelector('[data-library-tab="invites"]'))
+    const waiting = env.doc.querySelector('[data-private-accepted="jonas-k/mobius-plants"]')
+    assert.match(waiting.textContent, /Plant Diary/)
+    assert.match(waiting.textContent, /From @jonas-k · accepted/)
+    assert.ok(button(waiting, 'Leave'))
+    await click(button(waiting, 'Get'))
+    await settle()
+    assert.match(env.doc.querySelector('.st-pv-sheet').textContent, /Shared privately by @jonas-k/)
+    assert.deepEqual(store.requests.find(([, path]) => path === '/api/apps/preview')?.[2], { manifest_url: manifestUrl })
+  } finally {
+    if (store) await act(async () => store.root.unmount())
+    env.restore()
+  }
+})

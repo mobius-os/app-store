@@ -162,7 +162,7 @@ function cardVariantClass(variant) {
 // interactive lift (hover/focus) lives in CSS pseudo-classes via
 // .st-card:has(.st-card-open:hover/:focus-visible), not JS state, so the
 // grid no longer rerenders a tile on every pointer move.
-export function CatalogCard({ item, installed, updateChecks = {}, onPick, onRetry, onUpdate, onOpenInstalled, onRateApp, onUninstall, pickOpensApp = false, onRetryInstalled, busy, busyActionKind, blocked, error, onRetryError = null, onReviewUpdate, onAskAgentError, askingAgentAboutError = false, token, installedUnavailable = false, setupCompletions = {}, systemSetupReady = false, layout = 'grid', updateStage = null, showRatingCount = false, listNote = '', lifecycleState, libraryRoute, onOpenLibraryRoute }) {
+export function CatalogCard({ item, installed, updateChecks = {}, onPick, onRetry, onUpdate, onOpenInstalled, onRateApp, onUninstall, pickOpensApp = false, onRetryInstalled, busy, busyActionKind, blocked, error, onRetryError = null, onReviewUpdate, onAskAgentError, askingAgentAboutError = false, token, installedUnavailable = false, setupCompletions = {}, systemSetupReady = false, layout = 'grid', updateStage = null, showRatingCount = false, listNote = '', lifecycleState, libraryRoute, onOpenLibraryRoute, byline = '' }) {
   const m = item.manifest
 
   if (!m) {
@@ -317,7 +317,7 @@ export function CatalogCard({ item, installed, updateChecks = {}, onPick, onRetr
       {libraryRow ? (
         <>
           <div className="st-card-byline">
-            <span className="st-card-publisher">{catalogPublisher(item)}</span>
+            <span className="st-card-publisher">{byline || catalogPublisher(item)}</span>
             {m.embeds_agent ? <AgentBadge /> : null}
           </div>
           {showsUpdateInfo ? (
@@ -335,7 +335,7 @@ export function CatalogCard({ item, installed, updateChecks = {}, onPick, onRetr
             <div className="st-card-desc"><span className="st-card-when">{updatedLabel}</span>{description ? ` · ${description}` : null}</div>
           ) : description ? <div className="st-card-desc">{description}</div> : null}
           {(layout === 'compact' || layout === 'row') ? (
-            <CardByline item={item} showRatingCount={showRatingCount} state={lifecycle.cardVariant === 'installed' ? 'installed' : ''} />
+            <CardByline item={item} showRatingCount={showRatingCount} state={lifecycle.cardVariant === 'installed' ? 'installed' : ''} publisher={byline} />
           ) : null}
         </>
       )}
@@ -408,8 +408,9 @@ function AgentBadge() {
 }
 
 // One quiet line under a row: the app's category, its rating and installs when
-// there are real numbers, whether it is installed, and who publishes it.
-function CardByline({ item, state = '', showRatingCount }) {
+// there are real numbers, whether it is installed, and who publishes it
+// (`publisher` names it instead, e.g. "Shared by @login" for a shared app).
+function CardByline({ item, state = '', showRatingCount, publisher = '' }) {
   const category = storeCategory(catalogCategory(item))
   const feedback = communityFeedbackOf(item)
   const count = feedback?.rating_count || 0
@@ -426,7 +427,7 @@ function CardByline({ item, state = '', showRatingCount }) {
       ) : null}
       {installsLabel(item) ? <span className="st-card-installs">{installsLabel(item)}</span> : null}
       {state === 'installed' ? <span className="st-card-installed">Installed</span>
-        : <span className="st-card-publisher">{catalogPublisher(item)}</span>}
+        : <span className="st-card-publisher">{publisher || catalogPublisher(item)}</span>}
     </div>
   )
 }

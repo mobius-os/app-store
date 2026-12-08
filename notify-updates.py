@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""Notify once per distinct set of available App Store updates.
+"""Notify once per distinct set of available App Store updates, and once per
+new private-app invite.
 
 The supervised runner supplies APP_TOKEN and the Store's numeric app id. The
 job never guesses from version labels: it uses each app's git-native
 update-check result and stores only the last notified signature in Store-owned
-storage. ``--dry-run`` prints the would-be payload and never sends a push.
+storage. Invites come from the platform's /api/private-invites; the ids already
+announced are remembered so each invite notifies once. A Möbius without that
+route simply sends no invite push. ``--dry-run`` prints the would-be payloads
+and never sends a push or writes state.
 """
 
 from __future__ import annotations
@@ -109,6 +113,84 @@ def available_updates():
   return sorted(updates, key=lambda item: item["id"])
 
 
+INVITE_STATE = "invite-notifications.json"
+
+
+def pending_invites():
+  """Invites the owner can still accept, or None when they can't be read
+  (no such route on this Möbius, no private GitHub access, or offline)."""
+  try:
+    payload = request("GET", "/api/private-invites") or {}
+  except (OSError, ValueError, urllib.error.HTTPError):
+    return None
+  invites = payload.get("invites") if isinstance(payload, dict) else None
+  if not isinstance(invites, list):
+    return None
+  pending = []
+  for invite in invites:
+    if not isinstance(invite, dict) or invite.get("expired") is True:
+      continue
+    invite_id = str(invite.get("id") or "")
+    if not invite_id:
+      continue
+    sender = invite.get("from") if isinstance(invite.get("from"), dict) else {}
+    repository = str(invite.get("repository") or "")
+    pending.append({
+      "id": invite_id,
+      "login": str(sender.get("login") or ""),
+      "name": str(invite.get("app_name") or repository.rsplit("/", 1)[-1] or "an app"),
+    })
+  return pending
+
+
+def invite_payload(fresh):
+  target = f"/shell/?app={APP_ID}&intent=invites"
+  first = fresh[0]
+  who = f"@{first['login']}" if first["login"] else "Someone"
+  if len(fresh) == 1:
+    title = f"{who} shared {first['name']} with you"
+    body = "Open Library › Invites to accept or decline."
+  else:
+    title = f"{len(fresh)} apps were shared with you"
+    body = f"{who} shared {first['name']} and {len(fresh) - 1} more. Open Library › Invites to accept or decline."
+  return {
+    "title": title,
+    "body": body,
+    "source_id": str(APP_ID),
+    "target": target,
+    "actions": [{"action": "open_invites", "title": "See invites", "target": target}],
+  }
+
+
+def notify_invites(dry_run: bool) -> None:
+  """One push for invites not announced before; each invite id notifies once."""
+  pending = pending_invites()
+  if pending is None:
+    return
+  state_path = f"/api/storage/apps/{APP_ID}/store/{INVITE_STATE}"
+  try:
+    state = request("GET", state_path) or {}
+  except urllib.error.HTTPError as error:
+    if error.code != 404:
+      return
+    state = {}
+  except (OSError, ValueError):
+    return
+  remembered = state.get("notified") if isinstance(state, dict) else None
+  notified = {str(item) for item in remembered} if isinstance(remembered, list) else set()
+  fresh = [invite for invite in pending if invite["id"] not in notified]
+  if not fresh:
+    return
+  payload = invite_payload(fresh)
+  if dry_run:
+    print(json.dumps(payload, indent=2))
+    return
+  request("POST", "/api/notifications/send", payload)
+  # Only invites still pending are kept, so the record stays as small as the
+  # invite list. A fresh invitation after a decline or expiry has a new id.
+  request("PUT", state_path, {"notified": sorted(invite["id"] for invite in pending)})
+
+
 def main() -> int:
   global APP_ID
   parser = argparse.ArgumentParser()
@@ -118,6 +200,10 @@ def main() -> int:
   APP_ID = str(args.app_id or APP_ID)
   if not TOKEN or not APP_ID:
     return 0
+  try:
+    notify_invites(args.dry_run)
+  except (OSError, ValueError, urllib.error.HTTPError):
+    pass
   try:
     updates = available_updates()
   except (OSError, ValueError, urllib.error.HTTPError):

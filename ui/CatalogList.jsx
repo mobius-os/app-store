@@ -99,6 +99,8 @@ export function CatalogList({
   layout = 'grid',
   savedItems = [],
   savedStatus = 'ready',
+  // A Library row's own byline, when it has one ("Shared by @login").
+  bylineFor = null,
   updateStages = {},
   searchQuery = '',
   allItems = [],
@@ -187,6 +189,7 @@ export function CatalogList({
       systemSetupReady={systemSetupReady}
       layout={cardLayout}
       updateStage={updateStages[item.id] || null}
+      byline={bylineFor?.(item) || ''}
     />
   )
   // Every featured card and row shares the same action wiring as CatalogCard.
