@@ -2918,11 +2918,9 @@ export default function App({ appId, token }) {
     }
   }, [savedOpen, communityLoading, savedApps.toRead, token])
 
-  const libraryCounts = {
-    ...libraryTabCounts(libraryGroups, { selfTab: selfLibraryTab, savedCount: savedApps.items.length }),
-    // Invites the owner can still accept, or accepted apps not installed yet.
-    invites: privateSharing.waiting,
-  }
+  const libraryCounts = libraryTabCounts(libraryGroups, { selfTab: selfLibraryTab, savedCount: savedApps.items.length })
+  // Invites the owner can still accept, or accepted apps not installed yet.
+  libraryCounts.invites = privateSharing.waiting
   const libraryCountsReady = initialChecksSettled && initialProviderSettled && selfUpdate.initialCheckSettled && !installedLoadError
   const libraryTabList = libraryTabsFor({ invites: privateSharing.invitesAvailable })
   const libraryTab = query.trim() ? 'installed' : libraryTabFor(category, { invites: privateSharing.invitesAvailable })
