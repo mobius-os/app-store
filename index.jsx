@@ -3881,6 +3881,7 @@ export default function App({ appId, token }) {
           <PrivateInvitesPanel invites={privateSharing.invites} pendingInstalls={privateSharing.pendingInstalls}
             privateAccess={privateSharing.privateAccess} busyId={inviteBusy}
             error={privateSharing.invitesError} onRetry={privateSharing.retry}
+            sentShares={privateSharing.shares} onRefreshSent={privateSharing.refreshShares}
             onAccept={handleAcceptInvite} onDecline={handleDeclineInvite} onGet={openInviteInstall}
             onLeave={handleLeavePrivate} onOpenGithubSettings={openGithubSettings} token={token} />
         ) : null}

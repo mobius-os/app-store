@@ -2924,6 +2924,10 @@ button.st-dh-dev:hover { text-decoration: underline; }
 .st-pv-go:disabled { opacity: .55; cursor: default; }
 button.st-pv-go:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
 @media (hover: hover) { button.st-pv-go:hover:not(:disabled) { text-decoration: underline; } }
+.st-pv-switch { display: inline-flex; gap: 2px; padding: 2px; margin-bottom: 10px; border-radius: 12px; background: var(--surface-2); }
+.st-pv-switch button { min-height: 44px; padding: 0 16px; border: 0; border-radius: 10px; background: transparent; color: var(--muted); font: 650 14px var(--font); cursor: pointer; }
+.st-pv-switch button[aria-pressed="true"] { background: var(--bg); color: var(--text); box-shadow: inset 0 0 0 1px var(--border); }
+.st-pv-switch button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .st-pv-list { display: flex; flex-direction: column; margin-top: 4px; border: 1px solid var(--border); border-radius: 14px; overflow: hidden; background: var(--surface); }
 .st-pv-row { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border-bottom: 1px solid var(--border); min-height: 72px; }
 .st-pv-row:last-child { border-bottom: 0; }
@@ -2961,6 +2965,7 @@ button.st-pv-go:focus-visible { outline: 2px solid var(--accent); outline-offset
 .st-pv-sheet-head .st-sheet-title { margin: 0 0 2px; font-size: 20px; }
 .st-pv-muted { color: var(--muted); font-size: 14px; }
 .st-pv-pill { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; padding: 3px 10px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); font: 600 12.5px var(--font); }
+.st-pv-sent-row .st-pv-pill { flex: none; max-width: 42%; margin-top: 0; text-align: center; }
 .st-pv-label { margin: 16px 0 8px; color: var(--muted); font: 700 12px var(--font); letter-spacing: .06em; text-transform: uppercase; }
 .st-pv-note { margin: 12px 0 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
 .st-pv-hint { margin: 6px 0 0; color: var(--muted); font-size: 13.5px; }
@@ -2995,6 +3000,7 @@ button.st-pv-go:focus-visible { outline: 2px solid var(--accent); outline-offset
 .st-pv-description { color: var(--muted); font-size: 13px; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 520px) {
   .st-pv-row { align-items: flex-start; }
+  .st-pv-sent-row { align-items: center; gap: 10px; padding-inline: 10px; }
   .st-pv-notice-actions { flex-basis: 100%; justify-content: flex-start; margin-left: 0; padding-left: 30px; }
   .st-pv-icon { width: 46px; height: 46px; border-radius: 12px; font-size: 18px; }
 }

@@ -1435,6 +1435,7 @@ async function privateSharingRequest(token, path, { method = 'GET', body, fallba
 
 const trimmed = value => (typeof value === 'string' ? value.trim() : '')
 const PERSON_STATUSES = new Set(['invited', 'joined', 'expired'])
+const SENT_INVITE_STATUSES = new Set([...PERSON_STATUSES, 'closed', 'unknown'])
 const RECEIVED_ACCESS = new Set(['ok', 'removed', 'unknown'])
 
 // GET /api/private-shares `github`: {connected, login, private_access}.
@@ -1466,6 +1467,14 @@ export function privatePerson(raw) {
 // GitHub could not list them (then `people` is empty, not "nobody").
 export function privateShare(raw) {
   if (raw?.app_id == null || raw.app_id === '') return null
+  const people = (Array.isArray(raw.people) ? raw.people : []).map(privatePerson).filter(Boolean)
+  const sentInvites = Array.isArray(raw.sent_invites)
+    ? raw.sent_invites.flatMap(entry => {
+        const person = privatePerson(entry)
+        if (!person) return []
+        return [{ ...person, status: SENT_INVITE_STATUSES.has(entry.status) ? entry.status : 'unknown' }]
+      })
+    : people.filter(person => person.status !== 'joined' || person.invitedAt)
   return {
     appId: String(raw.app_id),
     appName: trimmed(raw.app_name),
@@ -1475,7 +1484,8 @@ export function privateShare(raw) {
     acceptedCommit: trimmed(raw.accepted_commit),
     hasUnsentChanges: raw.has_unsent_changes === true,
     sentAt: trimmed(raw.sent_at),
-    people: (Array.isArray(raw.people) ? raw.people : []).map(privatePerson).filter(Boolean),
+    people,
+    sentInvites,
     peopleAvailable: raw.people_available !== false,
   }
 }
