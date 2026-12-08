@@ -4,6 +4,7 @@ import { focusReturnOf, focusTransition, viewHeading } from './focus-return.js'
 import { restoredStoreLocation, storeLocation } from './store-location.js'
 import { highlightLibraryRow, libraryRoutesFor } from './store-library-route.js'
 import { watchCatalogFreshness, loadCommunityWindow } from './catalog-freshness.js'
+import { useStoredList } from './stored-list.js'
 // App Store — thin app shell. The module tree is declared in mobius.json's
 // source_files; the multi-file installer fetches each path and Rolldown bundles
 // from this entry, resolving the relative imports below at compile time.
@@ -278,6 +279,10 @@ const COMMUNITY_BROWSE_WINDOW = 96
 // waits up to 45 s a page) must not keep the landing page blank. After the cap
 // the bundled shelves show and shared listings join them when they arrive.
 const COMMUNITY_SETTLE_CAP_MS = 4_000
+const SAVED_KEY = 'saved.json'
+const cleanSavedIds = value => (Array.isArray(value)
+  ? [...new Set(value.filter(id => typeof id === 'string' && id))]
+  : [])
 // How long an update round waits for installed community apps' registry
 // listings before it checks with the listings it already knows.
 const COMMUNITY_LISTING_LOOKUP_MS = 8_000
@@ -574,24 +579,19 @@ export default function App({ appId, token }) {
   const [focusRequest, setFocusRequest] = useState(null)
   const enterViewFocus = useCallback(() => setFocusRequest({ destination: viewHeading }), [])
   const returnViewFocus = useCallback((returnTo) => setFocusRequest({ destination: viewHeading, returnTo }), [])
-  // Apps the owner saved for later, kept in this app's own storage.
-  const [savedIds, setSavedIds] = useState([])
-  useEffect(() => {
-    const store = window.mobius?.storage
-    if (!store?.get) return undefined
-    let live = true
-    store.get('saved.json').then((value) => { if (live && Array.isArray(value)) setSavedIds(value) }).catch(() => {})
-    return () => { live = false }
-  }, [])
+  // Apps the owner saved for later, kept in this app's own storage. Edits
+  // apply to a fresh, version-checked read, like Library collections.
+  const savedFailed = useCallback(() => setToast({ kind: 'error', message: 'Saved could not be updated. Try again.' }), [])
+  const { value: savedIds, update: updateSaved } = useStoredList(SAVED_KEY, cleanSavedIds, savedFailed)
   // Storage and the toast stay outside the state updater, which React may run
-  // twice.
+  // twice. The edit records what the owner chose, so a retry cannot flip it.
   const toggleSaved = useCallback((item) => {
     const saved = savedIds.includes(item.id)
-    const next = saved ? savedIds.filter((id) => id !== item.id) : [item.id, ...savedIds]
-    setSavedIds(next)
-    window.mobius?.storage?.set?.('saved.json', next)?.catch?.(() => {})
+    updateSaved(ids => saved
+      ? ids.filter((id) => id !== item.id)
+      : [item.id, ...ids.filter((id) => id !== item.id)])
     setToast({ kind: 'success', message: saved ? 'Removed from Saved' : 'Saved for later · find it in Library' })
-  }, [savedIds])
+  }, [savedIds, updateSaved])
   // iOS Safari applies :active press styles only once a touch listener exists.
   useEffect(() => {
     const noop = () => {}

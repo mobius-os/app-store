@@ -7,6 +7,7 @@ import { catalogCardDescription, catalogCategory, catalogPublisher as catalogPub
 import { IconBox, installedIconUrl } from './IconBox.jsx'
 import { CatalogStoreImage, StoreImage } from './StoreImage.jsx'
 import { SectionHead } from './StoreSections.jsx'
+import { useStoredList } from '../stored-list.js'
 
 // Library home: the owner's own collection of apps, in the spirit of a game
 // library. It only arranges what Library already knows. Every maintenance
@@ -94,41 +95,37 @@ export function cleanCollections(value) {
   })
 }
 
-// Owner collections live in the Store's own storage, beside Saved.
+// Owner collections live in the Store's own storage, beside Saved. Every edit
+// is applied to a fresh, version-checked read (see stored-list.js), so another
+// device's collections, a cold cache or an unsettled first read never lose one.
 export function useLibraryCollections(onError) {
-  const [own, setOwn] = useState([])
+  const failed = useCallback(() => onError?.('Your collections could not be saved. Try again.'), [onError])
+  const { value: own, status, update } = useStoredList(COLLECTIONS_KEY, cleanCollections, failed)
   const ownRef = useRef(own)
-  useEffect(() => {
-    const store = window.mobius?.storage
-    if (!store?.get) return undefined
-    let live = true
-    store.get(COLLECTIONS_KEY).then(value => {
-      if (!live) return
-      const clean = cleanCollections(value)
-      ownRef.current = clean
-      setOwn(clean)
-    }).catch(() => {})
-    return () => { live = false }
-  }, [])
-  const write = useCallback((next) => {
-    ownRef.current = next
-    setOwn(next)
-    const saving = window.mobius?.storage?.set?.(COLLECTIONS_KEY, next)
-    saving?.catch?.(() => onError?.('Your collections could not be saved. They will reset when the Store reloads.'))
-  }, [onError])
+  ownRef.current = own
   const create = useCallback((name, itemId) => {
     const clean = String(name || '').trim().slice(0, MAX_COLLECTION_NAME)
     if (!clean) return null
     const id = `own:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
-    write([...ownRef.current, { id, name: clean, items: itemId ? [itemId] : [] }])
+    update(list => [...list, { id, name: clean, items: itemId ? [itemId] : [] }])
     return id
-  }, [write])
+  }, [update])
+  // A toggle records the membership the owner chose from what they saw, so a
+  // retried write cannot flip it back.
   const toggle = useCallback((collectionId, itemId) => {
-    write(ownRef.current.map(c => c.id !== collectionId ? c
-      : { ...c, items: c.items.includes(itemId) ? c.items.filter(id => id !== itemId) : [...c.items, itemId] }))
-  }, [write])
-  const remove = useCallback((collectionId) => write(ownRef.current.filter(c => c.id !== collectionId)), [write])
-  return { own, create, toggle, remove }
+    const shown = ownRef.current.find(c => c.id === collectionId)
+    const include = !shown?.items.includes(itemId)
+    update(list => list.map(c => c.id !== collectionId ? c : {
+      ...c,
+      items: include
+        ? (c.items.includes(itemId) ? c.items : [...c.items, itemId])
+        : c.items.filter(id => id !== itemId),
+    }))
+  }, [update])
+  const remove = useCallback((collectionId) => {
+    update(list => list.filter(c => c.id !== collectionId))
+  }, [update])
+  return { own, status, create, toggle, remove }
 }
 
 // A poster colour sampled once from each icon, so every app gets its own

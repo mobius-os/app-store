@@ -87,6 +87,7 @@
     "update-batch.js",
     "sleep.js",
     "focus-return.js",
+    "stored-list.js",
     "ui/PublishCheck.jsx",
     "ui/PublishedApps.jsx"
   ],
