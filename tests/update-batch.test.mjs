@@ -473,24 +473,103 @@ test('when batch routes are already known missing, confirm goes straight to the 
   assert.deepEqual(status(batch), ['updated', 'updated'])
 })
 
-test('a lost submission the server never saw is released on a later read', async () => {
-  const refused = []
-  const { batch } = harness({
+// A read that does not find the id proves only that the request has not
+// arrived yet: a delayed original POST can still be admitted afterwards.
+function lostSubmission(options = {}) {
+  const refused = [], payloads = [], reads = []
+  let ids = 0
+  const result = harness({
     onRefused: id => refused.push(id),
-    submit: async () => { throw new TypeError('Failed to fetch') },
-    read: async () => { throw httpError(404, 'App update batch not found.') },
+    newId: () => `key-${++ids}`,
+    submit: async payload => { payloads.push(payload); throw new TypeError('Failed to fetch') },
+    read: async id => { reads.push(id); throw httpError(404, 'App update batch not found.') },
+    ...options,
   })
+  return { ...result, refused, payloads, reads, ids: () => ids }
+}
+
+test('later reads that do not find a lost submission keep its approval pending', async () => {
+  const { batch, refused, reads } = lostSubmission()
   await batch.check(items(1)); await batch.confirm()
   assert.equal(batch.uncertain, true)
-  assert.equal(batch.state.batchId, 'key-1')
-  await batch.check(items(1))
-  assert.match(batch.state.error, /may already be running/, 'Try again says why it waits')
   await batch.refreshSnapshot()
+  await batch.refreshSnapshot()
+  assert.deepEqual(reads, ['key-1', 'key-1', 'key-1'])
+  assert.equal(batch.uncertain, true, 'absence is not a refusal')
+  assert.equal(batch.state.batchId, 'key-1', 'the approved id is kept')
+  assert.equal(batch.state.phase, 'review')
+  assert.deepEqual(refused, [], 'Library keeps its placeholder')
+  assert.match(batch.state.error, /not received/)
+  assert.match(batch.state.error, /may still arrive/)
+  assert.match(batch.state.error, /same request/)
+})
+
+test('a pending approval cannot be replaced by a new review', async () => {
+  const { batch } = lostSubmission()
+  await batch.check(items(1)); await batch.confirm()
+  await batch.refreshSnapshot()
+  await batch.check(items(2))
+  assert.match(batch.state.error, /may already be running/, 'Try again says why it waits')
+  assert.deepEqual(batch.state.entries.map(entry => entry.item.id), [1], 'the approved selection is unchanged')
+  await batch.retry(2)
+  assert.deepEqual(batch.state.entries.map(entry => entry.item.id), [1])
+  assert.equal(batch.state.batchId, 'key-1')
+})
+
+test('confirming a pending approval resends the exact approved request once', async () => {
+  let attempt = 0
+  const { batch, payloads, ids } = lostSubmission({
+    submit: async payload => {
+      payloads.push(structuredClone(payload))
+      if (++attempt === 1) throw new TypeError('Failed to fetch')
+      return snapshot(payload.id, ['applying'], 'applying')
+    },
+  })
+  await batch.check(items(1)); await batch.confirm()
+  await batch.refreshSnapshot(); await batch.refreshSnapshot()
+  // Reopening from Library seeds catalog rows, and a resolver read reconciles;
+  // neither may change what was approved.
+  batch.seedEntries([{ item: { id: 1, manifest_url: 'https://example.test/moved/mobius.json' }, prepared: { installedApp: { id: 1 } } }])
+  batch.reconcile({ 1: { available: false, pendingUpdateState: 'none' } })
+  await batch.confirm()
+  assert.equal(payloads.length, 2, 'one resend per confirmation')
+  assert.deepEqual(payloads[1], payloads[0], 'same id and same reviewed updates')
+  assert.equal(ids(), 1, 'no new approval id')
+  assert.equal(batch.uncertain, false)
+  assert.equal(batch.state.phase, 'applying')
+  assert.equal(batch.state.batchId, 'key-1')
+  batch.dispose()
+})
+
+test('a delayed original request accepted after the server reported it missing is adopted', async () => {
+  const { batch, refused } = lostSubmission()
+  await batch.check(items(1)); await batch.confirm()
+  await batch.refreshSnapshot()
+  // The original POST reaches the server late; the batch list now shows it.
+  batch.offer(snapshot('key-1', ['applying'], 'applying'))
+  assert.equal(batch.uncertain, false)
+  assert.equal(batch.state.batchId, 'key-1')
+  assert.equal(batch.state.phase, 'applying')
+  assert.equal(batch.state.error, '')
+  assert.deepEqual(refused, [])
+  batch.dispose()
+})
+
+test('a definite refusal of the resent request still releases its id', async () => {
+  let attempt = 0
+  const { batch, refused } = lostSubmission({
+    submit: async () => {
+      if (++attempt === 1) throw new TypeError('Failed to fetch')
+      throw httpError(409, { code: 'app_update_running', batch_id: 'other', message: 'Already running.' })
+    },
+  })
+  await batch.check(items(1)); await batch.confirm()
+  await batch.refreshSnapshot()
+  await batch.confirm()
   assert.equal(batch.uncertain, false)
   assert.equal(batch.state.batchId, null)
+  assert.equal(batch.state.runningBatchId, 'other')
   assert.deepEqual(refused, ['key-1'])
-  await batch.check(items(1))
-  assert.deepEqual(status(batch), ['ready'], 'a new review can start')
 })
 
 test('batch ids are UUIDs even without crypto.randomUUID (plain HTTP)', () => {
