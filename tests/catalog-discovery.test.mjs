@@ -53,7 +53,7 @@ test('the category backfill is a repository default, not the creator choice', ()
 })
 
 test('installed community apps find their own listing by id or repository, never a fork or a curated app', async () => {
-  const { installedCommunityListingLookups, resolveInstalledCommunityListings, mergeInstalledCommunityListings } = await import('../domain.js')
+  const { installedCommunityListingLookups, resolveInstalledCommunityListings, mergeInstalledCommunityListings, communityListingForInstalled } = await import('../domain.js')
   const raw = (repo, sha) => `https://raw.githubusercontent.com/${repo}/${sha}/mobius.json`
   const installed = [
     // Installed from the Host's preserved source: the URL names the listing.
@@ -62,9 +62,18 @@ test('installed community apps find their own listing by id or repository, never
     { id: 2, manifest_url: `${raw('pub/timer', 'a'.repeat(40)).replace('/mobius.json', '')}#manifest-id=timer`, source_manifest: { id: 'timer', url: raw('pub/timer', 'a'.repeat(40)) } },
     // Represented by the curated catalog: its own locator stays in charge.
     { id: 3, manifest_url: 'https://raw.githubusercontent.com/mobius-os/app-voice/main#manifest-id=voice', source_manifest: { id: 'voice', url: 'https://raw.githubusercontent.com/mobius-os/app-voice/main/mobius.json' } },
+    // Tracking a branch: the platform's fallback follows the branch, and the
+    // listing may lag behind it, so it is never looked up.
+    { id: 4, manifest_url: 'https://raw.githubusercontent.com/pub/bridge/main#manifest-id=bridge', source_manifest: { id: 'bridge', url: raw('pub/bridge', 'main') } },
+    // The Host's mutable current source is likewise followed by the platform.
+    { id: 5, source_manifest: { id: 'clock', url: 'https://www.mobius.you/v1/community/source/app_clock/current/mobius.json' } },
   ]
   const curated = [{ id: 'voice', manifest_url: 'https://raw.githubusercontent.com/mobius-os/app-voice/main/mobius.json', manifest: { id: 'voice' } }]
-  const lookups = installedCommunityListingLookups(installed, curated, { storage: null })
+  // This device's install records name listings for the branch-tracking and
+  // current-source installs too; that alone does not make them pinned.
+  const records = JSON.stringify({ 4: { community_id: 'app_bridge' }, 5: { community_id: 'app_clock' } })
+  const storage = { getItem: () => records }
+  const lookups = installedCommunityListingLookups(installed, curated, { storage })
   assert.deepEqual(lookups, [
     { appId: 1, listingId: 'app_notes', repository: '', manifestId: 'notes' },
     { appId: 2, listingId: '', repository: 'pub/timer', manifestId: 'timer' },
@@ -91,4 +100,9 @@ test('installed community apps find their own listing by id or repository, never
   assert.deepEqual(Object.keys(merged), ['2'])
   assert.equal(merged[2], resolved[2])
   assert.equal(mergeInstalledCommunityListings(merged, { 2: { ...resolved[2] } }), merged, 'an unchanged listing keeps its identity')
+
+  // A listing remembered for an app that now tracks a branch is never used.
+  assert.equal(communityListingForInstalled({ 2: resolved[2] }, installed[1]), resolved[2])
+  assert.equal(communityListingForInstalled({ 4: resolved[2] }, installed[3]), null)
+  assert.equal(communityListingForInstalled({ 5: resolved[2] }, installed[4]), null)
 })

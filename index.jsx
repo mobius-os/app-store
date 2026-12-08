@@ -87,6 +87,7 @@ import {
   resolveInstalledCommunityListings,
   mergeInstalledCommunityListings,
   withCommunityUpdateSource,
+  communityListingForInstalled,
 } from './domain.js'
 import {
   createAppChat,
@@ -332,7 +333,7 @@ async function fetchUpdateChecksFor(rows, token, catalogItems = [], communityLis
   if (!rows.length) return {}
   const candidateUrls = updateCandidateUrlsByInstalledId(rows, catalogItems)
   for (const app of rows) {
-    const listing = communityListings[app.id]
+    const listing = communityListingForInstalled(communityListings, app)
     if (!candidateUrls[app.id] && listing?.manifest_url) candidateUrls[app.id] = listing.manifest_url
   }
   const results = await mapWithConcurrency(rows, MANIFEST_FETCH_CONCURRENCY, async (app) => ({
@@ -1427,7 +1428,7 @@ export default function App({ appId, token }) {
   // directly read registry listing, the same candidate its update check used.
   const otherInstalledCatalogSources = useMemo(
     () => otherInstalledCatalogItems(installed, catalog, { excludeAppIds: [appId] }).map(item => (
-      withCommunityUpdateSource(item, installedCommunityListings[findInstalled(installed, item)?.id])
+      withCommunityUpdateSource(item, communityListingForInstalled(installedCommunityListings, findInstalled(installed, item)))
     )),
     [appId, installed, catalog, installedCommunityListings],
   )

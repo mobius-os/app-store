@@ -599,15 +599,41 @@ export function updateCandidateUrlsByInstalledId(installed = [], catalog = []) {
   return urls
 }
 
-// Community installs are recorded at the exact commit they came from, so the
-// platform's own fallback (re-reading the stored source) can never find a newer
-// release. Their update source is the registry listing's latest revision,
-// looked up per installed app: by the listing id the install's Host source URL
-// or this device's install record names, otherwise by the repository the
-// install came from. A browse page, a search, or a partly loaded window never
-// decides it.
+// A community install pinned to one release (a 40-hex commit, or a Host
+// `rev_…` revision) is recorded at that exact source, so the platform's own
+// fallback (re-reading the stored source) can never find a newer release.
+// Its update source is the registry listing's latest revision, looked up per
+// installed app: by the listing id the install's Host source URL or this
+// device's install record names, otherwise by the repository the install came
+// from. A browse page, a search, or a partly loaded window never decides it.
+//
+// An install that tracks a branch is left to the platform's fallback, which
+// already follows that branch. Its listing can lag behind the branch, and the
+// platform compares content rather than versions, so the listing would read
+// as an update and offer a downgrade.
 const COMMUNITY_SOURCE_LISTING = /\/v1\/community\/source\/(app_[A-Za-z0-9_-]+)\/[^/]+(?:\/|$)/
+const PINNED_COMMUNITY_SOURCE = /\/v1\/community\/source\/app_[A-Za-z0-9_-]+\/rev_[A-Za-z0-9_-]+(?:\/|$)/
 const GITHUB_RAW_REPOSITORY = /^https:\/\/raw\.githubusercontent\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/[^#?]/i
+const PINNED_GITHUB_RAW = /^https:\/\/raw\.githubusercontent\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/[0-9a-f]{40}(?:[/#?]|$)/i
+
+// Whether the source the platform falls back to (the installed identity, or
+// the recorded source when there is none) is pinned to one release.
+export function installedSourceIsPinned(app) {
+  const source = String(app?.manifest_url || app?.source_manifest?.url || '').trim()
+  if (PINNED_GITHUB_RAW.test(source)) return true
+  try {
+    return PINNED_COMMUNITY_SOURCE.test(new URL(source).pathname)
+  } catch {
+    return false
+  }
+}
+
+// The listing an installed app checks, previews and applies updates from:
+// only a pinned install's, so a listing remembered from before a reinstall
+// from a branch is never used.
+export function communityListingForInstalled(listings, app) {
+  return app && installedSourceIsPinned(app) ? listings?.[app.id] || null : null
+}
 
 function communitySourceListingId(app) {
   for (const source of [app?.source_manifest?.url, app?.manifest_url]) {
@@ -651,7 +677,7 @@ export function installedCommunityListingLookups(
     if (app) represented.add(String(app.id))
   }
   return sourceBackedInstalledApps(installed, { excludeAppIds }).flatMap((app) => {
-    if (represented.has(String(app.id))) return []
+    if (represented.has(String(app.id)) || !installedSourceIsPinned(app)) return []
     const listingId = communitySourceListingId(app) || rememberedCommunityListingId(app, storage)
     const repository = installedGithubRepository(app)
     const manifestId = String(app.source_manifest?.id || '')

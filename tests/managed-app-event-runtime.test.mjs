@@ -635,8 +635,48 @@ test('an installed source has the same Library identity without a community disc
     await view.library('update')
     await view.message({ appId: 78 })
     verify()
-    assert.deepEqual(checkUrls, Array(2).fill(`/api/apps/78/update-check?manifest_url=${encodeURIComponent(registry.latest_revision.manifest_url)}`),
-      'every check uses the listing read directly for this install; browsing and hydration never redirect it')
+    assert.deepEqual(checkUrls, Array(2).fill('/api/apps/78/update-check'),
+      'neither scoped community results nor fallback hydration redirect the update check to a mutable browsed listing')
+  } finally { await view.close() }
+})
+
+test('a branch-tracking install is never offered its older registry listing', async () => {
+  const url = 'https://raw.githubusercontent.com/test/bridge/main/mobius.json'
+  const older = `https://raw.githubusercontent.com/test/bridge/${'d'.repeat(40)}/mobius.json`
+  const source = { id: 80, slug: 'bridge', name: 'Bridge', version: '0.17.0',
+    manifest_url: 'https://raw.githubusercontent.com/test/bridge/main#manifest-id=bridge', source_manifest: { id: 'bridge', url } }
+  // The registry lags behind the branch the app was installed from.
+  const registry = { id: 'app_bridge', name: 'Bridge', repository: 'test/bridge', manifest: { id: 'bridge', name: 'Bridge', version: '0.7.2' },
+    created_at: '2026-12-01T10:00:00Z',
+    latest_revision: { id: 'rev_old', manifest_url: older, raw_base: older.replace('/mobius.json', '') } }
+  const searches = []
+  const checks = []
+  const view = await mount(async path => {
+    if (path === '/api/apps/') return json([source])
+    checks.push(path)
+    // The platform compares content, so any other candidate reads as an update.
+    const candidate = path.includes('manifest_url=')
+    return json({ update_available: candidate, upstream_version: candidate ? '0.7.2' : '0.17.0', pending_update_state: 'none' })
+  }, {
+    communityFetch: path => {
+      if (new URL(path, 'https://store.test').searchParams.get('q') === 'bridge') searches.push(path)
+      return json({ items: [registry], has_more: false })
+    },
+    location: { tab: 'library', category: 'update', query: '' },
+  })
+  const doc = view.dom.window.document
+  const updates = () => doc.querySelector('[data-library-tab="update"] .st-libtab-count')?.textContent || '0'
+  try {
+    await act(async () => doc.querySelector('#st-tab-browse').click())
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
+    await view.library('update')
+    await view.message({ appId: 80 })
+    assert.deepEqual(searches, [], 'a branch-tracking install never looks up its listing')
+    assert.ok(checks.length >= 2)
+    assert.deepEqual(new Set(checks), new Set(['/api/apps/80/update-check']),
+      'every check leaves the branch to the platform\'s own fallback')
+    assert.equal(updates(), '0')
+    assert.equal(doc.querySelector('button[aria-label="Update Bridge"]'), null, 'and no downgrade is offered')
   } finally { await view.close() }
 })
 
