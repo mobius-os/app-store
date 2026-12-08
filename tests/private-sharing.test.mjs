@@ -89,12 +89,23 @@ test('a real answer from routes that exist is never read as absence', async () =
   const blocked = () => json({ detail: 'Private GitHub access is required.', code: 'github_private_access_required' }, 409)
   assert.deepEqual((await withFetch(blocked, () => loadPrivateInvites('tok'))).result,
     { available: true, privateAccess: false, invites: [] })
-  assert.deepEqual((await withFetch(blocked, () => loadReceivedPrivateApps('tok'))).result, { available: true, apps: [] })
+  // The received list is answered from the platform's own records whatever
+  // GitHub says, so a refusal there is a failed read: it throws and the Store
+  // keeps the shared apps it last knew (they never leak into Discover).
+  await assert.rejects(withFetch(blocked, () => loadReceivedPrivateApps('tok')), /Private GitHub access/)
   const shares = (await withFetch(blocked, () => loadPrivateShares('tok'))).result
   assert.equal(shares.available, true)
   assert.equal(shares.github.privateAccess, false)
   // A server failure keeps whatever the Store last knew: the read throws.
   await assert.rejects(withFetch(() => json({ detail: 'boom' }, 500), () => loadPrivateInvites('tok')), /boom/)
+  // So do GitHub's own failures, which the Invites tab shows with Try again.
+  for (const [status, code] of [[409, 'github_reconnect_required'], [429, 'github_rate_limited'], [502, 'github_unavailable']]) {
+    const failure = () => json({ detail: 'GitHub said no.', code }, status)
+    for (const load of [loadPrivateInvites, loadReceivedPrivateApps]) {
+      await assert.rejects(withFetch(failure, () => load('tok')), error => error.code === code && error.status === status,
+        `${load.name} throws ${code}`)
+    }
+  }
   assert.equal(privateRoutesMissing({ status: 404, code: 'github_user_not_found' }), false)
   assert.equal(privateRoutesMissing({ status: 409, code: null }), false)
   assert.equal(privateRoutesMissing({ status: 404, code: null }), true)
@@ -138,9 +149,30 @@ test('received apps read into Shared by entries keyed by installed app id', asyn
     { appId: '21', repository: 'maya-dev/mobius-trip', fromLogin: 'maya-dev', access: 'removed' },
     { appId: '22', repository: 'jonas-k/mobius-plants', fromLogin: 'jonas-k', access: 'unknown' },
   ])
+  assert.deepEqual(result.pending, [], 'an older bare list has no pending installs')
   const index = sharedByIndex(result.apps)
   assert.equal(sharedByText(index.get('21')), 'Shared by @maya-dev')
   assert.equal(sharedByText(index.get('99')), '')
+})
+
+test('accepted shares not installed yet come from the platform, including accepts made on GitHub', async () => {
+  const manifestUrl = 'https://raw.githubusercontent.com/jonas-k/mobius-plants/main/mobius.json'
+  const { result } = await withFetch(() => json({
+    apps: [{ app_id: 21, repository: 'maya-dev/mobius-trip', from_login: 'maya-dev', access: 'unknown' }],
+    pending: [
+      { repository: 'jonas-k/mobius-plants', repository_id: 9, from_login: 'jonas-k', from_avatar_url: '', app_name: 'Plant Diary',
+        accepted_at: daysAgo(1), manifest_url: manifestUrl, access: 'ok' },
+      { repository: 'sara-p/mobius-old', from_login: 'sara-p', app_name: '', manifest_url: 'javascript:alert(1)' },
+      { repository: 'sara-p/mobius-notes', from_login: 'sara-p', manifest_url: 'https://raw.githubusercontent.com/sara-p/mobius-notes/main/mobius.json' },
+    ],
+    github: 'ok',
+  }), () => loadReceivedPrivateApps('tok'))
+  assert.equal(result.apps[0].access, 'unknown')
+  assert.deepEqual(result.pending, [
+    { repository: 'jonas-k/mobius-plants', manifestUrl, appName: 'Plant Diary', from: { login: 'jonas-k', avatarUrl: '' }, acceptedAt: daysAgo(1), access: 'ok' },
+    { repository: 'sara-p/mobius-notes', manifestUrl: 'https://raw.githubusercontent.com/sara-p/mobius-notes/main/mobius.json',
+      appName: 'mobius-notes', from: { login: 'sara-p', avatarUrl: '' }, acceptedAt: '', access: 'unknown' },
+  ], 'an unusable manifest address is dropped before anything can install it')
 })
 
 test('shares read the sharer’s GitHub readiness and each person’s state', async () => {
@@ -242,14 +274,22 @@ test('only invites you can act on count as waiting; accepted apps leave once ins
   const invites = [{ id: '1', expired: false }, { id: '2', expired: true }]
   assert.equal(invitesWaiting(invites), 1)
   assert.equal(invitesWaiting([{ id: '2', expired: true }]), 0)
-  const accepted = [
-    { repository: 'maya-dev/mobius-trip', manifestUrl: 'https://raw.githubusercontent.com/maya-dev/mobius-trip/main/mobius.json' },
-    { repository: 'jonas-k/mobius-plants', manifestUrl: 'https://raw.githubusercontent.com/jonas-k/mobius-plants/main/mobius.json' },
+  const url = repository => `https://raw.githubusercontent.com/${repository}/main/mobius.json`
+  const pending = [
+    { repository: 'maya-dev/mobius-trip', manifestUrl: url('maya-dev/mobius-trip') },
+    { repository: 'jonas-k/mobius-plants', manifestUrl: url('jonas-k/mobius-plants'), access: 'ok' },
+    { repository: 'sara-p/mobius-gone', manifestUrl: url('sara-p/mobius-gone'), access: 'removed' },
     { repository: 'broken' },
   ]
-  const waiting = acceptedNotInstalled(accepted, [{ appId: '21', repository: 'Maya-Dev/mobius-trip' }])
-  assert.deepEqual(waiting.map(entry => entry.repository), ['jonas-k/mobius-plants'])
-  assert.equal(invitesWaiting(invites, waiting), 2)
+  // An accept from this session the platform has not listed yet still waits,
+  // once; one it already lists is not repeated.
+  const justAccepted = [
+    { repository: 'Jonas-K/mobius-plants', manifestUrl: url('jonas-k/mobius-plants') },
+    { repository: 'lee-r/mobius-new', manifestUrl: url('lee-r/mobius-new') },
+  ]
+  const waiting = acceptedNotInstalled(pending, [{ appId: '21', repository: 'Maya-Dev/mobius-trip' }], justAccepted)
+  assert.deepEqual(waiting.map(entry => entry.repository), ['jonas-k/mobius-plants', 'lee-r/mobius-new'])
+  assert.equal(invitesWaiting(invites, waiting), 3)
 })
 
 test('the invite push opens Library › Invites, and that place survives a reload', () => {

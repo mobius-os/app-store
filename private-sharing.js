@@ -96,14 +96,23 @@ export function privateSharingProblem(error, { login = '' } = {}) {
   }
 }
 
-// Accepted invites the owner has not installed yet (they closed the install
-// sheet). Installed ones, and ones they left, drop out.
-export function acceptedNotInstalled(accepted, receivedApps = []) {
-  const installed = new Set(receivedApps.map(app => app.repository.toLowerCase()).filter(Boolean))
-  return (Array.isArray(accepted) ? accepted : [])
-    .filter(entry => entry && typeof entry.repository === 'string' && entry.repository
-      && typeof entry.manifestUrl === 'string' && entry.manifestUrl
-      && !installed.has(entry.repository.toLowerCase()))
+// Accepted shares the owner has not installed yet. The platform's list is the
+// record (it covers apps accepted on github.com, or whose accept answer never
+// arrived); `justAccepted` bridges an accept this session until the platform
+// lists it. Installed ones, ones left, and ones whose access is gone drop out.
+export function acceptedNotInstalled(pending = [], receivedApps = [], justAccepted = []) {
+  const key = repository => String(repository || '').toLowerCase()
+  const installed = new Set(receivedApps.map(app => key(app.repository)).filter(Boolean))
+  const seen = new Set()
+  return [...(Array.isArray(pending) ? pending : []), ...(Array.isArray(justAccepted) ? justAccepted : [])]
+    .filter(entry => {
+      if (!entry || typeof entry.repository !== 'string' || !entry.repository
+        || typeof entry.manifestUrl !== 'string' || !entry.manifestUrl || entry.access === 'removed') return false
+      const id = key(entry.repository)
+      if (installed.has(id) || seen.has(id)) return false
+      seen.add(id)
+      return true
+    })
 }
 
 // The Library tab's quiet dot: an invite you can still accept, or an

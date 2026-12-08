@@ -1508,8 +1508,27 @@ export function receivedPrivateApp(raw) {
   }
 }
 
-// Reads resolve to `{ available: false }` on a Möbius without the routes and
-// throw on any other failure, so a caller keeps what it last knew.
+// One accepted share not installed yet, as the platform knows it (accepted
+// here or on github.com): {repository, from_login, from_avatar_url, app_name,
+// accepted_at, manifest_url, access}. Shaped like the entry Accept opens.
+export function pendingPrivateInstall(raw) {
+  const repository = trimmed(raw?.repository)
+  if (!repository) return null
+  let manifestUrl
+  try { manifestUrl = validateManifestUrl(raw.manifest_url) } catch { return null }
+  return {
+    repository,
+    manifestUrl,
+    appName: trimmed(raw.app_name) || repository.split('/').pop() || 'Shared app',
+    from: { login: trimmed(raw.from_login), avatarUrl: trimmed(raw.from_avatar_url) },
+    acceptedAt: trimmed(raw.accepted_at),
+    access: RECEIVED_ACCESS.has(raw.access) ? raw.access : 'unknown',
+  }
+}
+
+// Reads resolve to `{ available: false }` only on a Möbius without the routes
+// and throw on any other failure (a coded 409, 429, 502, or no answer), so a
+// caller keeps the feature with what it last knew and can try again.
 const UNAVAILABLE = Object.freeze({ available: false })
 
 export async function loadPrivateShares(token) {
@@ -1538,15 +1557,23 @@ export async function loadPrivateInvites(token) {
   }
 }
 
+// Installed shared apps and accepted shares still waiting to be installed.
+// The platform answers from its own records even when GitHub can't be asked
+// (then `access` is "unknown"), so any thrown error here is a failed read and
+// the caller keeps the list it last had.
 export async function loadReceivedPrivateApps(token) {
   try {
     const body = await privateSharingRequest(token, '/api/private-invites/received', { fallback: 'Shared apps could not be checked.' })
     const rows = Array.isArray(body) ? body : Array.isArray(body?.apps) ? body.apps : null
     if (!rows) return UNAVAILABLE
-    return { available: true, apps: rows.map(receivedPrivateApp).filter(Boolean) }
+    const pending = Array.isArray(body?.pending) ? body.pending : []
+    return {
+      available: true,
+      apps: rows.map(receivedPrivateApp).filter(Boolean),
+      pending: pending.map(pendingPrivateInstall).filter(Boolean),
+    }
   } catch (error) {
     if (privateRoutesMissing(error)) return UNAVAILABLE
-    if (error.code === 'github_private_access_required') return { available: true, apps: [] }
     throw error
   }
 }

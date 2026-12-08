@@ -2,29 +2,31 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { loadPrivateInvites, loadPrivateShares, loadReceivedPrivateApps } from '../api.js'
 import { acceptedNotInstalled, invitesWaiting, sharedByIndex } from '../private-sharing.js'
 
-// Accepted invites not installed yet, kept so closing the install sheet never
-// strands an accepted app: it stays in Invites with Get and Leave.
-export const ACCEPTED_KEY = 'private-accepted.json'
 // Returning to the Store re-reads invites at most this often; each read asks
 // GitHub on the server.
 const RETURN_REFRESH_MS = 60_000
 
+const repositoryKey = repository => String(repository || '').toLowerCase()
+
 // Private sharing state for the Store: invites waiting for the owner, the
-// installed apps someone shared with them, and (only while Your apps is open)
-// the apps they share. `available` is null until the first answer, then false
-// on a Möbius without the routes; callers show nothing new until it is true.
+// installed apps someone shared with them, accepted shares not installed yet,
+// and (only while Your apps is open) the apps they share. `available` is null
+// until the first answer, then false only on a Möbius without the routes;
+// callers show nothing new until it is true. Any other failed read keeps the
+// feature with what was last known and an `error` the Invites tab shows.
 export function usePrivateSharing({ token, sharesWanted = false }) {
-  const [invites, setInvites] = useState({ available: null, privateAccess: true, items: [] })
-  const [received, setReceived] = useState({ available: null, apps: [] })
+  const [invites, setInvites] = useState({ available: null, privateAccess: true, items: [], error: null })
+  const [received, setReceived] = useState({ available: null, apps: [], pending: [] })
   const [shares, setShares] = useState({ available: null, github: null, items: [], error: '' })
-  const [accepted, setAccepted] = useState([])
-  // Remember and forget run after awaits; they read the latest list here.
-  const acceptedRef = useRef([])
+  // Accepts made this session, until the platform's pending list names them.
+  // The platform's received records are the source of truth; nothing here is
+  // stored, so no accepted app depends on the Store having saved it.
+  const [justAccepted, setJustAccepted] = useState([])
   const turns = useRef({})
   const lastInvitesRead = useRef(0)
 
   // Newest read wins per resource; a failed read keeps what was last known.
-  const read = useCallback(async (resource, load, commit) => {
+  const read = useCallback(async (resource, load, commit, fail) => {
     const turn = {}
     turns.current[resource] = turn
     try {
@@ -32,6 +34,7 @@ export function usePrivateSharing({ token, sharesWanted = false }) {
       if (turns.current[resource] === turn) commit(result)
       return result
     } catch (error) {
+      if (turns.current[resource] === turn) fail?.(error)
       return { error }
     }
   }, [token])
@@ -39,11 +42,16 @@ export function usePrivateSharing({ token, sharesWanted = false }) {
   const refreshInvites = useCallback(() => {
     lastInvitesRead.current = Date.now()
     return read('invites', loadPrivateInvites, result => setInvites(result.available
-      ? { available: true, privateAccess: result.privateAccess, items: result.invites }
-      : { available: false, privateAccess: true, items: [] }))
+      ? { available: true, privateAccess: result.privateAccess, items: result.invites, error: null }
+      : { available: false, privateAccess: true, items: [], error: null }),
+    // The routes exist (a missing route resolves, never throws), so the tab
+    // stays with an error state instead of vanishing.
+    error => setInvites(current => ({ ...current, available: true, error })))
   }, [read])
   const refreshReceived = useCallback(() => read('received', loadReceivedPrivateApps,
-    result => setReceived(result.available ? { available: true, apps: result.apps } : { available: false, apps: [] })), [read])
+    result => setReceived(result.available
+      ? { available: true, apps: result.apps, pending: result.pending || [] }
+      : { available: false, apps: [], pending: [] })), [read])
   const refreshShares = useCallback(async () => {
     const result = await read('shares', loadPrivateShares, next => setShares(next.available
       ? { available: true, github: next.github, items: next.shares, error: '' }
@@ -55,14 +63,6 @@ export function usePrivateSharing({ token, sharesWanted = false }) {
   useEffect(() => {
     void refreshInvites()
     void refreshReceived()
-    const store = window.mobius?.storage
-    let live = true
-    store?.get?.(ACCEPTED_KEY)?.then?.(value => {
-      if (!live || !Array.isArray(value)) return
-      acceptedRef.current = value
-      setAccepted(value)
-    })?.catch?.(() => {})
-    return () => { live = false }
   }, [refreshInvites, refreshReceived])
 
   useEffect(() => {
@@ -70,7 +70,8 @@ export function usePrivateSharing({ token, sharesWanted = false }) {
   }, [sharesWanted, refreshShares])
 
   // Coming back to the Store (from GitHub, Settings or another app) picks up
-  // invites that arrived meanwhile. Only once routes are known to exist.
+  // invites that arrived meanwhile, and retries a read that failed. Only once
+  // routes are known to exist.
   useEffect(() => {
     if (invites.available !== true) return undefined
     const onReturn = () => {
@@ -86,31 +87,34 @@ export function usePrivateSharing({ token, sharesWanted = false }) {
     }
   }, [invites.available, refreshInvites, refreshReceived])
 
-  // Storage writes stay outside state updaters, which React may run twice.
-  const saveAccepted = useCallback((change) => {
-    const next = change(acceptedRef.current)
-    acceptedRef.current = next
-    setAccepted(next)
-    window.mobius?.storage?.set?.(ACCEPTED_KEY, next)?.catch?.(() => {})
-  }, [])
-  const other = repository => item => String(item?.repository || '').toLowerCase() !== String(repository || '').toLowerCase()
+  // "Try again" on the Invites tab: both lists, now.
+  const retry = useCallback(() => Promise.allSettled([refreshInvites(), refreshReceived()]), [refreshInvites, refreshReceived])
+
   const rememberAccepted = useCallback((entry) => {
-    saveAccepted(list => [entry, ...list.filter(other(entry.repository))].slice(0, 20))
-  }, [saveAccepted])
+    setJustAccepted(list => [entry, ...list.filter(item => repositoryKey(item.repository) !== repositoryKey(entry.repository))])
+  }, [])
+  // Leaving or installing takes the app out of the waiting list at once; the
+  // platform's next answer confirms it.
   const forgetAccepted = useCallback((repository) => {
-    saveAccepted(list => list.filter(other(repository)))
-  }, [saveAccepted])
+    const other = item => repositoryKey(item.repository) !== repositoryKey(repository)
+    setJustAccepted(list => list.filter(other))
+    setReceived(current => ({ ...current, pending: current.pending.filter(other) }))
+  }, [])
   const dropInvite = useCallback((id) => {
     setInvites(current => ({ ...current, items: current.items.filter(invite => invite.id !== id) }))
   }, [])
 
-  const pendingInstalls = useMemo(() => acceptedNotInstalled(accepted, received.apps), [accepted, received.apps])
+  const pendingInstalls = useMemo(
+    () => acceptedNotInstalled(received.pending, received.apps, justAccepted),
+    [received.pending, received.apps, justAccepted],
+  )
   const sharedBy = useMemo(() => sharedByIndex(received.apps), [received.apps])
   const sharesByAppId = useMemo(() => new Map(shares.items.map(share => [share.appId, share])), [shares.items])
   return {
     invitesAvailable: invites.available === true,
     privateAccess: invites.privateAccess,
     invites: invites.items,
+    invitesError: invites.error,
     pendingInstalls,
     waiting: invites.available === true ? invitesWaiting(invites.items, pendingInstalls) : 0,
     sharedBy,
@@ -120,6 +124,7 @@ export function usePrivateSharing({ token, sharesWanted = false }) {
     refreshInvites,
     refreshReceived,
     refreshShares,
+    retry,
     rememberAccepted,
     forgetAccepted,
     dropInvite,

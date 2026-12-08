@@ -8,6 +8,8 @@ import { IconBox, installedIconUrl } from './IconBox.jsx'
 import { CatalogStoreImage, StoreImage } from './StoreImage.jsx'
 import { SectionHead } from './StoreSections.jsx'
 import { useStoredList } from '../stored-list.js'
+import { sharedByText } from '../private-sharing.js'
+import { SharedAccessRemoved } from './PrivateInvites.jsx'
 
 // Library home: the owner's own collection of apps, in the spirit of a game
 // library. It only arranges what Library already knows. Every maintenance
@@ -440,8 +442,10 @@ export function LibraryCollectionPage({ collection, items, lifecycleById, routeF
 
 export function LibraryAppPage({
   item, lifecycleById, routeFor, token, storeAppId, action, ownCollections, suggested, onBack, onOpenInstalled, onOpenRoute,
-  onDetails, onUninstall, onToggleCollection, onCreateCollection, accessChange,
+  onDetails, onUninstall, onToggleCollection, onCreateCollection, accessChange, shared = null, sourceRemoved = false,
 }) {
+  // `shared`: an app someone shared privately ({ fromLogin, access });
+  // `sourceRemoved`: its update check found that private source closed.
   const app = appOf(item, lifecycleById)
   const lifecycle = lifecycleById.get(item.id)
   const name = nameOf(item)
@@ -475,7 +479,7 @@ export function LibraryAppPage({
         <div className="st-dh-text">
           <h2 className="st-dh-name">{name}</h2>
           <div className="st-dh-meta">
-            <span className="st-dh-dev">{catalogPublisherName(item)}</span>
+            <span className="st-dh-dev">{shared ? sharedByText(shared) : catalogPublisherName(item)}</span>
             <span className="st-dh-separator" aria-hidden="true">·</span>
             <span className="st-dh-category">{category}</span>
           </div>
@@ -496,6 +500,9 @@ export function LibraryAppPage({
           </div>
         </div>
       </div>
+      {app && (shared?.access === 'removed' || sourceRemoved) ? (
+        <SharedAccessRemoved shared={shared} onUninstall={onUninstall ? () => onUninstall(app) : null} />
+      ) : null}
       <div className="st-strip st-lib-strip">
         <div><span>Last opened</span><strong>{openedText}</strong></div>
         <div><span>Version</span><strong>{app?.version || item.manifest?.version || '—'}</strong></div>

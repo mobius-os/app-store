@@ -2945,6 +2945,7 @@ button.st-pv-go:focus-visible { outline: 2px solid var(--accent); outline-offset
 .st-pv-notice-copy { flex: 1 1 240px; display: flex; flex-direction: column; gap: 2px; }
 .st-pv-notice-copy strong { color: var(--text); font-size: 14px; }
 .st-pv-notice-copy span { font-size: 13px; }
+.st-pv-notice.is-error > svg { color: var(--st-warning-text); }
 .st-pv-removed { margin: 14px 0 0; }
 /* Phones lay the app page header out as a grid; the notice spans it. */
 .st-dh .st-pv-removed { grid-column: 1 / -1; }

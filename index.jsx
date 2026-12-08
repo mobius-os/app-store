@@ -2641,9 +2641,12 @@ export default function App({ appId, token }) {
       privateSharing.rememberAccepted(entry)
       privateSharing.dropInvite(invite.id)
       openInviteInstall(entry)
+      void privateSharing.refreshReceived()
     } catch (error) {
       setToast({ kind: 'error', message: privateSharingProblem(error).message })
-      void privateSharing.refreshInvites()
+      // GitHub may have taken the accept even though no answer came back;
+      // the platform then lists the app as accepted, with Get and Leave.
+      void privateSharing.retry()
     } finally {
       setInviteBusy(null)
     }
@@ -2670,6 +2673,7 @@ export default function App({ appId, token }) {
     try {
       await leavePrivateApp(token, entry.repository)
       privateSharing.forgetAccepted(entry.repository)
+      void privateSharing.refreshReceived()
       setInviteInstall(state => sheet(state) ? null : state)
       const who = entry.from?.login ? `@${entry.from.login}` : 'its owner'
       setToast({ kind: 'success', message: `You left ${entry.appName}. ${who} can invite you again.` })
@@ -3659,7 +3663,8 @@ export default function App({ appId, token }) {
         ) : null}
         {/* Phones: publishing in plain sight, at the top of Library. */}
         {showLibraryTabs && !libraryAppOpen ? (
-          <LibraryTabs active={libraryTab} counts={libraryCountsReady ? libraryCounts : undefined} tabs={libraryTabList}
+          <LibraryTabs active={libraryTab} tabs={libraryTabList}
+            counts={libraryCountsReady ? libraryCounts : libraryCounts.invites ? { invites: libraryCounts.invites } : undefined}
             onChange={(next) => {
               setLibraryHighlight(null)
               setLibraryPick(null)
@@ -3775,6 +3780,8 @@ export default function App({ appId, token }) {
                 ownCollections={libraryAllCollections.filter(c => !c.suggested)} suggested={librarySuggested}
                 onBack={leaveLibraryPick} onOpenInstalled={handleOpenInstalled} onOpenRoute={openLibraryRoute}
                 onDetails={item => openDetailFromPage(item)} onUninstall={handleUninstall}
+                shared={sharedFor(libraryPickItem)}
+                sourceRemoved={updateChecks[lifecycleById.get(libraryPickItem.id)?.installedApp?.id]?.sourceAccess === 'removed'}
                 onToggleCollection={libraryOwnCollections.toggle} onCreateCollection={libraryOwnCollections.create} />
             ) : libraryPickCollection ? (
               <LibraryCollectionPage key={libraryPickCollection.id} collection={libraryPickCollection} items={libraryInstalledItems} lifecycleById={lifecycleById}
@@ -3875,6 +3882,7 @@ export default function App({ appId, token }) {
         {invitesOpen ? (
           <PrivateInvitesPanel invites={privateSharing.invites} pendingInstalls={privateSharing.pendingInstalls}
             privateAccess={privateSharing.privateAccess} busyId={inviteBusy}
+            error={privateSharing.invitesError} onRetry={privateSharing.retry}
             onAccept={handleAcceptInvite} onDecline={handleDeclineInvite} onGet={openInviteInstall}
             onLeave={handleLeavePrivate} onOpenGithubSettings={openGithubSettings} token={token} />
         ) : null}

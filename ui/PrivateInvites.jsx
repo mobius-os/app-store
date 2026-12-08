@@ -1,10 +1,10 @@
 /* Library › Invites: apps people shared privately with this owner, and the
    install sheet an accepted invite opens. */
-import { ChevronRight, Lock } from '@openai/apps-sdk-ui/components/Icon'
+import { ChevronRight, Lock, TriangleExclamationErrorWarning } from '@openai/apps-sdk-ui/components/Icon'
 import { useEffect, useRef, useState } from 'react'
 import { proxyUrl } from '../api.js'
 import { checkedInstallDigest } from '../domain.js'
-import { inviteAgeText } from '../private-sharing.js'
+import { inviteAgeText, privateSharingProblem } from '../private-sharing.js'
 import { CapabilityContract } from './CapabilityContract.jsx'
 import { useSheetFocus } from './sheetFocus.js'
 
@@ -61,7 +61,11 @@ function InviteIcon({ name, from, token, known = false }) {
 
 export function PrivateInvitesPanel({
   invites, pendingInstalls, privateAccess, busyId, onAccept, onDecline, onGet, onLeave, onOpenGithubSettings, token,
+  error = null, onRetry = null,
 }) {
+  // A failed read keeps whatever was last listed, with a way to try again
+  // and, when the GitHub connection is the problem, a way to fix it.
+  const problem = error ? privateSharingProblem(error) : null
   // One filled button per screen: the first thing to act on gets it.
   let filledUsed = false
   const primary = () => {
@@ -144,9 +148,22 @@ export function PrivateInvitesPanel({
           <Go label="Open GitHub settings" onClick={onOpenGithubSettings} />
         </div>
       ) : null}
+      {problem ? (
+        <div className="st-pv-notice is-error" role="alert">
+          <TriangleExclamationErrorWarning width={18} height={18} aria-hidden="true" />
+          <span className="st-pv-notice-copy">
+            <strong>Couldn’t load invites</strong>
+            <span>{problem.message}</span>
+          </span>
+          <span className="st-pv-actions">
+            {onRetry ? <Go label="Try again" onClick={onRetry} /> : null}
+            {problem.settings ? <Go label="Open GitHub settings" onClick={onOpenGithubSettings} /> : null}
+          </span>
+        </div>
+      ) : null}
       {rows.length ? (
         <div className="st-pv-list" role="list" aria-label="Invites">{rows}</div>
-      ) : privateAccess ? (
+      ) : privateAccess && !problem ? (
         <div className="st-libempty"><b>No invites right now</b><span>When someone shares an app with you, it shows up here.</span></div>
       ) : null}
     </div>
