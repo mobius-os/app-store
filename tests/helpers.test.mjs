@@ -545,6 +545,25 @@ test('distributed publishing submits one immutable GitHub revision', async () =>
   assert.match(calls[0].options.headers['Idempotency-Key'], /^store:register:/)
 })
 
+test('a history-restart reason is sent trimmed, and only when given', async () => {
+  const { registerCommunityRevision } = await bundle()
+  const oldFetch = globalThis.fetch
+  const bodies = []
+  globalThis.fetch = async (url, options) => {
+    bodies.push(JSON.parse(options.body))
+    return new Response(JSON.stringify({ detail: { code: 'release_history_restarted', message: 'Not a continuation.', retryable: false } }), { status: 409 })
+  }
+  try {
+    await assert.rejects(registerCommunityRevision('owner-token', { repository: 'example/notes', commitSha: 'a'.repeat(40), historyRestartReason: '  ' }),
+      error => error.code === 'release_history_restarted' && error.retryable === false && error.status === 409)
+    await registerCommunityRevision('owner-token', { repository: 'example/notes', commitSha: 'a'.repeat(40), historyRestartReason: ' Removed private data. ' }).catch(() => {})
+  } finally {
+    globalThis.fetch = oldFetch
+  }
+  assert.equal('history_restart_reason' in bodies[0], false)
+  assert.equal(bodies[1].history_restart_reason, 'Removed private data.')
+})
+
 test('local publishing is one reviewed action through the inherited GitHub account', async () => {
   const { publishLocalAppToGithub } = await bundle()
   const publisherSource = await readFile(join(root, '..', 'ui', 'PublisherTab.jsx'), 'utf8')

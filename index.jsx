@@ -160,7 +160,7 @@ import { ResolveAllButton, UpdateAllButton } from './ui/LibraryActions.jsx'
 import { LibraryPanel, LibraryTabs, libraryTabFor, libraryTabsFor } from './ui/LibraryTabs.jsx'
 import { CatalogSkeleton } from './ui/CatalogSkeleton.jsx'
 import { DetailView } from './ui/DetailView.jsx'
-import { PublisherTab, publishStepHeading, publishedEntries, publishedOverview } from './ui/PublisherTab.jsx'
+import { PublisherTab, RELEASE_HISTORY_RESTARTED, publishStepHeading, publishedEntries, publishedOverview } from './ui/PublisherTab.jsx'
 import { SelfUpdateSheet, useSelfUpdate } from './ui/SelfUpdate.jsx'
 import { UninstallConfirmModal } from './ui/UninstallConfirmModal.jsx'
 import { UpdateReviewModal, UpdateAgentChooser } from './ui/UpdateReviewModal.jsx'
@@ -1208,8 +1208,10 @@ export default function App({ appId, token }) {
     setInstalledMatchViewer(githubIdentity?.login || '')
   }, [githubIdentity])
 
+  // Resolves { ok } and, on a refusal, its `code` and `retryable`, so the
+  // release form can offer the history-restart step or Try again.
   const handleRegisterCommunity = useCallback(async (release) => {
-    if (publishingId) return false
+    if (publishingId) return { ok: false, code: 'busy', retryable: false }
     setPublishingId('github-release')
     setPublication(null)
     setPublicationError('')
@@ -1225,10 +1227,12 @@ export default function App({ appId, token }) {
         ),
       })
       await Promise.allSettled([refreshCommunity(), refreshPublicationStates()])
-      return true
+      return { ok: true }
     } catch (error) {
-      setPublicationError(error?.message || 'This GitHub release could not be listed.')
-      return false
+      const code = typeof error?.code === 'string' ? error.code : null
+      // The release form explains a restarted history itself, in place.
+      if (code !== RELEASE_HISTORY_RESTARTED) setPublicationError(error?.message || 'This GitHub release could not be listed.')
+      return { ok: false, code, retryable: error?.retryable === true || !error?.status }
     } finally {
       setPublishingId(null)
     }
@@ -2012,7 +2016,9 @@ export default function App({ appId, token }) {
   // A Möbius without server batches (no mobius#1843) gets the per-app
   // reviewed update the Store used before: the same /install request, bound
   // to the reviewed source and access digests, one app at a time.
-  const applyReviewedUpdate = async (entry) => {
+  // It also applies an update whose restarted history the owner accepted:
+  // that never goes through a server batch.
+  const applyReviewedUpdate = async (entry, { acceptHistoryRestart = false } = {}) => {
     const { item, installedApp, preview, capabilityReview } = entry.prepared
     // A failure throws: the batch controller records it like any other.
     const result = await installApp({
@@ -2024,6 +2030,7 @@ export default function App({ appId, token }) {
       reviewed_source_digest: preview.source_digest,
       update_app_id: installedApp.id,
       reviewed_upstream_commit: preview.upstream_commit,
+      accept_history_restart: acceptHistoryRestart,
     })
     const conflict = result.mode === 'conflict'
     const id = result.id || installedApp.id
@@ -3973,6 +3980,7 @@ export default function App({ appId, token }) {
           onClose={closeUpdateTransaction}
           onConfirm={() => updateBatchRef.current?.confirm()}
           onRetry={itemId => updateBatchRef.current?.retry(itemId)}
+          onAcceptHistory={appId => updateBatchRef.current?.acceptHistoryRestart(appId)}
           onResolveAll={() => chooseUpdateAgent('Resolve update conflicts', agent => updateBatchRef.current?.resolveAll(agent))}
           onResolveOne={id => chooseUpdateAgent('Resolve update conflict', agent => updateBatchRef.current?.resolveOne(id, agent))}
           onOpenChat={openChat}

@@ -1,4 +1,4 @@
-import { hasAccessRows } from './domain.js'
+import { hasAccessRows, historyRestartOf } from './domain.js'
 import { sleep } from './sleep.js'
 
 // Reviewed "Update all" runs on the server. The Store checks every candidate,
@@ -32,6 +32,11 @@ export const FINISHED_ENTRY_STATUSES = ['updated', 'conflict', 'failed']
 // release (it changed, or never ran), not the app itself.
 const REVIEW_AGAIN_CODES = new Set(['update_not_applied', 'update_changed', 'capability_changed'])
 
+// The release does not continue the installed history (the publisher
+// rewrote it). Neither a retry nor an agent gets past that: only the owner's
+// explicit "Accept new history" does.
+export const HISTORY_RESTART_CODE = 'upstream_history_restarted'
+
 const NOT_UPDATED = 'This update could not be completed.'
 
 // One shape for every snapshot, whichever platform produced it. Missing
@@ -55,6 +60,7 @@ export function normalizeBatchSnapshot(raw) {
       error: status === 'failed' ? error || NOT_UPDATED : status === 'updated' ? '' : error,
       error_code: typeof row.error_code === 'string' && row.error_code ? row.error_code : null,
       retryable: typeof row.retryable === 'boolean' ? row.retryable : null,
+      history_restart: historyRestartOf(row.history_restart),
       warnings: Array.isArray(row.warnings) ? row.warnings : [],
       resolver_chat_id: row.resolver_chat_id || null,
       duration_ms: Number.isFinite(row.duration_ms) ? row.duration_ms : null,
@@ -80,14 +86,26 @@ export function updateBatchBusy(review) {
 
 // "Try again" re-checks a failed app (read-only) so the owner can confirm it
 // again. A permanent failure gets "Ask agent" instead. An older platform that
-// does not say which applies (retryable null) offers both.
+// does not say which applies (retryable null) offers both. A restarted
+// history offers only "Accept new history".
 export function failedEntryActions(entry) {
-  if (entry?.status !== 'failed') return { retry: false, askAgent: false }
+  if (entry?.status !== 'failed') return { retry: false, askAgent: false, acceptHistory: false }
+  if (entry.errorCode === HISTORY_RESTART_CODE) return { retry: false, askAgent: false, acceptHistory: true }
   const reviewAgain = REVIEW_AGAIN_CODES.has(entry.errorCode)
   return {
     retry: entry.retryable !== false || reviewAgain,
     askAgent: entry.retryable !== true && !reviewAgain,
+    acceptHistory: false,
   }
+}
+
+// Whether the owner can accept this entry's restarted history now: it was
+// offered (by the preview or by the refusal) and its reviewed release is
+// still in hand. Without that release, accepting starts with a fresh check.
+export function historyRestartReviewed(entry) {
+  const preview = entry?.prepared?.preview
+  return !!(preview?.upstream_commit && preview.source_digest && entry.prepared.item?.manifest_url
+    && entry.prepared.capabilityReview?.preview?.capability_digest)
 }
 
 export function batchProgress(entries = []) {
@@ -99,9 +117,11 @@ export function batchProgress(entries = []) {
 }
 
 function errorFields(error, fallback) {
+  const errorCode = typeof error?.code === 'string' ? error.code : null
   return {
     error: error?.message || fallback,
-    errorCode: typeof error?.code === 'string' ? error.code : null,
+    errorCode,
+    historyRestart: errorCode === HISTORY_RESTART_CODE ? historyRestartOf(error?.detail?.history_restart) : null,
     // No HTTP status means the request never got an answer: a network
     // failure is worth trying again.
     retryable: typeof error?.retryable === 'boolean' ? error.retryable : !error?.status,
@@ -161,6 +181,7 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
         error: row.error,
         errorCode: row.error_code,
         retryable: row.retryable,
+        historyRestart: row.history_restart,
         warnings: row.warnings,
         version: row.version,
         durationMs: row.duration_ms,
@@ -234,6 +255,10 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
           || !prepared.preview?.upstream_commit || !access?.capability_digest || !hasAccessRows(access)) {
           throw Object.assign(new Error('Source or access could not be verified. Check again before confirming.'), { retryable: true })
         }
+        // A restarted history is never part of an ordinary confirmation: it
+        // waits for the owner's explicit acceptance (acceptHistoryRestart).
+        const historyRestart = historyRestartOf(prepared.preview.history_restart)
+        if (historyRestart) return { item, prepared, status: 'history_restart', historyRestart, error: '' }
         return { item, prepared, status: 'ready', error: '' }
       } catch (error) {
         return { item, status: 'failed', ...errorFields(error, 'This update could not be checked.') }
@@ -305,7 +330,7 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
   }
   // The per-app reviewed update, in order, as the Store did before server
   // batches. It needs the Store open, so the dialog stays until it finishes.
-  async function applyEach(approved) {
+  async function applyEach(approved, options) {
     const ids = new Set(approved.map(appId))
     emit({ phase: 'applying', local: true, batchId: null, error: '',
       entries: state.entries.map(entry => ids.has(appId(entry)) ? { ...entry, status: 'queued' } : entry) })
@@ -314,11 +339,11 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
       replace(appId(entry), { status: 'applying' })
       let outcome
       try {
-        outcome = await applyOne(entry)
+        outcome = await applyOne(entry, options)
       } catch (error) {
         outcome = { status: 'failed', ...errorFields(error, NOT_UPDATED) }
       }
-      replace(appId(entry), { error: '', errorCode: null, retryable: null, warnings: [], ...outcome })
+      replace(appId(entry), { error: '', errorCode: null, retryable: null, historyRestart: null, warnings: [], ...outcome })
     }
     if (disposed) return
     emit({ phase: 'review', local: false, applied: true })
@@ -393,6 +418,25 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
       if (!idle()) return
       const entry = state.entries.find(entry => entry.item.id === id && entry.status === 'failed')
       if (entry?.item?.manifest_url) await check([entry.item])
+    },
+    // The owner accepts one app's restarted history. It applies through the
+    // per-app reviewed install, bound to the exact reviewed commit, never
+    // through a server batch. A refusal seen without its reviewed release
+    // (a batch recovered after reopening) checks the release again first.
+    async acceptHistoryRestart(id) {
+      if (!idle()) return
+      const entry = state.entries.find(entry => appId(entry) === Number(id)
+        && (entry.status === 'history_restart' || failedEntryActions(entry).acceptHistory))
+      if (!entry) return
+      if (!historyRestartReviewed(entry)) {
+        if (entry.item?.manifest_url) await check([entry.item])
+        return
+      }
+      if (!applyOne) {
+        replace(appId(entry), { error: 'This Möbius cannot accept a new history from the Store. Update Möbius and try again.' })
+        return
+      }
+      await applyEach([entry], { acceptHistoryRestart: true })
     },
     resolveOne(id, agent) { return resolveEntries([Number(id)], agent) },
     resolveAll(agent) { return resolveEntries(state.entries.filter(entry => entry.status === 'conflict' && !entry.resolver).map(appId), agent) },

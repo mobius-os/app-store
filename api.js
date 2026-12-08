@@ -294,8 +294,12 @@ export async function prepareListingImage(file) {
 
 export async function registerCommunityRevision(
   token,
-  { repository, commitSha, publicIdentity = 'github' },
+  { repository, commitSha, publicIdentity = 'github', historyRestartReason = '' },
 ) {
+  // The publisher's one-sentence reason for a release that does not follow
+  // on from the listing's previous one. Sent only when given: without it the
+  // platform refuses such a release (release_history_restarted).
+  const reason = String(historyRestartReason || '').trim()
   const response = await fetch('/api/community/apps', {
     method: 'POST',
     headers: {
@@ -306,6 +310,7 @@ export async function registerCommunityRevision(
       repository,
       commit_sha: commitSha,
       public_identity: publicIdentity,
+      ...(reason ? { history_restart_reason: reason } : {}),
     }),
   })
   return communityResponse(response, 'This GitHub release could not be listed.')
@@ -859,6 +864,7 @@ export async function fetchCatalog(url, token, opts = {}) {
 function installRequestBody({
   manifest_url, manifest, raw_base, reviewed_capability_digest,
   reviewed_source_digest, update_app_id, reviewed_upstream_commit,
+  accept_history_restart,
 }) {
   const body = {}
   if (manifest_url) {
@@ -878,6 +884,10 @@ function installRequestBody({
   if (update_app_id && reviewed_upstream_commit) {
     body.update_app_id = update_app_id
     body.reviewed_upstream_commit = reviewed_upstream_commit
+    // The owner's explicit acceptance of a release whose history the
+    // publisher restarted. The platform honours it only for this exact
+    // reviewed commit, so it is never sent without one.
+    if (accept_history_restart === true) body.accept_history_restart = true
   }
   return body
 }
@@ -923,10 +933,12 @@ export class UpdateChangedError extends Error {
 export async function installApp({
   manifest_url, manifest, raw_base, token, reviewed_capability_digest,
   reviewed_source_digest, update_app_id, reviewed_upstream_commit,
+  accept_history_restart,
 }) {
   const body = installRequestBody({
     manifest_url, manifest, raw_base, reviewed_capability_digest,
     reviewed_source_digest, update_app_id, reviewed_upstream_commit,
+    accept_history_restart,
   })
   const res = await fetch('/api/apps/install', {
     method: 'POST',
