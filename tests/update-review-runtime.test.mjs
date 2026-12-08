@@ -1073,6 +1073,51 @@ test('an update that keeps the same access still opens the review dialog; nothin
   }
 })
 
+test('Library Home has no update pop-up; Updates offers a reviewed shortcut for same-access apps only', async () => {
+  const { dom, restore } = useDom()
+  const checked = []
+  const submitted = []
+  let root
+  try {
+    root = await mountApp(dom, (path, options) => {
+      if (path === '/api/apps/') return json([voiceRow, memoryRow])
+      if (path === '/api/apps/update-batches' && options.method === 'POST') submitted.push(path)
+      if (path === '/api/apps/update-batches') return json({ batches: [] })
+      const id = Number(path.match(/^\/api\/apps\/(11|12)\//)?.[1])
+      if (id && path.includes('/update-check')) return json({
+        update_available: true, upstream_version: '2.0.0', pending_update_state: 'none',
+        access_change: id === 11 ? 'unchanged' : 'widens',
+      })
+      if (id && path.includes('/update-candidate-preview')) {
+        checked.push(id)
+        return json(candidate(id))
+      }
+      return null
+    })
+    const doc = dom.window.document
+    const tab = name => doc.querySelector(`[data-library-tab="${name}"]`)
+    const shortcut = 'button[aria-label="Review and update the app that keeps the same access"]'
+    await act(async () => tab('home').click())
+    assert.equal(doc.querySelector(shortcut), null, 'Home never shows the same-access update control')
+    assert.doesNotMatch(doc.querySelector('#st-library-panel').textContent, /Same access as now|Check each when you have a minute/)
+
+    await act(async () => tab('update').click())
+    const sameAccess = doc.querySelector('section[aria-label="Same access as now"]')
+    const updateSame = sameAccess?.querySelector(shortcut)
+    assert.ok(updateSame, 'the shortcut is on the same-access list')
+    assert.ok(doc.querySelector('button[aria-label="Update all 2 apps"]'))
+    assert.ok(doc.querySelector('button[aria-label="Update Memory"]'))
+    await act(async () => updateSame.click())
+    assert.deepEqual(checked, [11], 'the shortcut excludes the app asking for more access')
+    assert.ok(doc.querySelector('.st-update-review-actions button.st-btn-primary'), 'the selected update still requires review')
+    assert.deepEqual(submitted, [], 'opening the review does not install anything')
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
 test("Update all opens the App Store's own update sheet instead of installing it", async () => {
   const { dom, restore } = useDom()
   let installs = 0

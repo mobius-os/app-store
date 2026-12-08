@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  ArrowUpRight, Check, ChevronLeft, ChevronRight, ChevronUp, DotsVertical, Folder, Plus,
+  ArrowUpRight, Check, ChevronLeft, ChevronRight, DotsVertical, Folder, Plus,
   TriangleExclamationErrorWarning, X,
 } from '@openai/apps-sdk-ui/components/Icon'
 import { catalogCardDescription, catalogCategory, catalogPublisher as catalogPublisherName, needsYouReason, storeCategory, storeDisplayName } from '../domain.js'
@@ -122,10 +122,14 @@ export function useLibraryCollections(onError) {
         : c.items.filter(id => id !== itemId),
     }))
   }, [update])
+  const addItems = useCallback((collectionId, itemIds) => {
+    update(list => list.map(c => c.id !== collectionId ? c
+      : { ...c, items: [...new Set([...c.items, ...itemIds])] }))
+  }, [update])
   const remove = useCallback((collectionId) => {
     update(list => list.filter(c => c.id !== collectionId))
   }, [update])
-  return { own, status, create, toggle, remove }
+  return { own, status, create, toggle, addItems, remove }
 }
 
 // A poster colour sampled once from each icon, so every app gets its own
@@ -354,23 +358,77 @@ export function LibraryInstalledGrid({ items, lifecycleById, routeFor, token, on
   )
 }
 
-export function LibraryCollectionPage({ collection, items, lifecycleById, routeFor, token, onSelect, onBack, onRemove }) {
+function CollectionAppPicker({ apps, lifecycleById, token, onAdd, onCancel }) {
+  const [selected, setSelected] = useState([])
+  const picked = apps.filter(item => selected.includes(item.id))
+  const submit = (event) => {
+    event.preventDefault()
+    if (picked.length) onAdd(picked.map(item => item.id))
+  }
+  return (
+    <form id="st-lib-picker-form" className="st-lib-picker-form" onSubmit={submit}
+      onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onCancel() } }}>
+      {apps.length ? (
+        <fieldset>
+          <legend>Choose apps and games</legend>
+          {apps.map((item, index) => (
+            <div key={item.id} className="st-lib-picker-option">
+              <div aria-hidden="true"><IconBox item={iconItem(item, appOf(item, lifecycleById))} token={token} /></div>
+              <label>
+                <span>{nameOf(item)}</span>
+                <input type="checkbox" autoFocus={index === 0} checked={selected.includes(item.id)} onChange={event => {
+                  const checked = event.target.checked
+                  setSelected(ids => checked ? [...ids, item.id] : ids.filter(id => id !== item.id))
+                }} />
+              </label>
+            </div>
+          ))}
+        </fieldset>
+      ) : <p className="st-lib-note">No other installed apps in your Library to add.</p>}
+      <div className="st-lib-picker-actions">
+        {apps.length ? <button type="submit" className="st-btn st-btn-primary" disabled={!picked.length}>
+          {picked.length ? `Add ${picked.length} ${picked.length === 1 ? 'app' : 'apps'}` : 'Add selected apps'}
+        </button> : null}
+        <button type="button" className="st-see" autoFocus={!apps.length} onClick={onCancel}>{apps.length ? 'Cancel' : 'Close'}</button>
+      </div>
+    </form>
+  )
+}
+
+export function LibraryCollectionPage({ collection, items, lifecycleById, routeFor, token, onSelect, onBack, onAddItems, onRemove }) {
+  const [addingApps, setAddingApps] = useState(false)
+  const addButton = useRef(null)
   const itemsById = useMemo(() => new Map(items.map(item => [item.id, item])), [items])
   const members = collection.items.map(id => itemsById.get(id)).filter(Boolean)
+  const apps = addingApps ? items.filter(item => !collection.items.includes(item.id))
+    .sort((a, b) => nameOf(a).localeCompare(nameOf(b))) : []
+  const closePicker = () => {
+    setAddingApps(false)
+    addButton.current?.focus()
+  }
   return (
     <div className="st-lib-collection">
       <button type="button" className="st-backlink" onClick={onBack}><ChevronLeft width={18} height={18} aria-hidden="true" /> Library</button>
-      <div className="st-lib-colhead">
-        <h2>{collection.name}</h2>
-        {!collection.suggested ? <button type="button" className="st-see st-lib-quiet" onClick={() => onRemove(collection.id)}>Delete collection</button> : null}
-      </div>
-      <p className="st-lib-note">{collection.suggested ? 'Suggested from the Store’s categories.' : 'Add or remove apps from each app’s Library page.'}</p>
+      <div className="st-lib-sech"><h2>{collection.name}</h2></div>
+      {collection.suggested ? <p className="st-lib-note">Suggested from the Store’s categories.</p> : (
+        <>
+          <div className="st-lib-picker-actions">
+            <button type="button" className="st-see st-lib-addcol" ref={addButton} aria-expanded={addingApps}
+              aria-controls={addingApps ? 'st-lib-picker-form' : undefined} onClick={() => setAddingApps(open => !open)}>
+              <Plus width={16} height={16} aria-hidden="true" /> Add apps
+            </button>
+            <button type="button" className="st-see st-lib-quiet" onClick={() => onRemove(collection.id)}>Delete collection</button>
+          </div>
+          {addingApps ? <CollectionAppPicker apps={apps} lifecycleById={lifecycleById} token={token}
+            onCancel={closePicker} onAdd={ids => { onAddItems(collection.id, ids); closePicker() }} /> : null}
+        </>
+      )}
       {members.length ? (
         <div className="st-lib-grid">
           {members.map(item => <Capsule key={item.id} item={item} lifecycleById={lifecycleById} routeFor={routeFor} token={token}
             onSelect={onSelect} sub={relativeDay(appOf(item, lifecycleById)?.last_opened_at) || 'Not opened yet'} />)}
         </div>
-      ) : <p className="st-lib-note">No apps here yet. Open any app in Library and choose Add to collection.</p>}
+      ) : <p className="st-lib-note">No apps here yet. You can also add apps from their Library pages.</p>}
     </div>
   )
 }
@@ -492,55 +550,6 @@ export function LibraryAppPage({
         <p className="st-lib-about">{item.manifest?.description || item.description || catalogCardDescription(item, 300)}</p>
         <button type="button" className="st-see" onClick={() => onDetails(item)}>See the full Store page</button>
       </section>
-    </div>
-  )
-}
-
-// Library home's update summary leads with the easy part: updates that keep
-// the same access can go in one tap (still through the update review). The
-// rest wait in Updates, as a calm link rather than a warning.
-export function LibraryUpdatesBar({ items, sameItems = [], lifecycleById, token, count, widening, onOpen, onUpdateSame, updateSameDisabled }) {
-  if (!count) return null
-  const same = sameItems.length
-  const rest = items.filter(item => !sameItems.includes(item))
-  const others = count - same
-  const stack = list => (
-    <span className="st-lib-dl-stack" aria-hidden="true">
-      {list.slice(0, 3).map(item => <IconBox key={item.id} item={iconItem(item, appOf(item, lifecycleById))} token={token} />)}
-    </span>
-  )
-  const othersTitle = widening === others
-    ? `${others} ${others === 1 ? 'asks' : 'ask'} for more access`
-    : `${others} ${others === 1 ? 'update' : 'updates'} to check`
-  return (
-    <div className="st-lib-dl">
-      <div className="st-lib-dl-panel">
-        {same ? (
-          <div className="st-lib-dl-row">
-            {stack(sameItems)}
-            <span className="st-lib-dl-copy">
-              <strong>{same === 1 ? '1 update' : `${same} updates`}</strong>
-              <span>Same access as now</span>
-            </span>
-            <button type="button" className="st-lib-dl-update" data-focus-return="library-updates-same"
-              disabled={updateSameDisabled} onClick={onUpdateSame}
-              aria-label={`Review and update ${same === 1 ? 'the app' : `${same} apps`} that keep the same access`}>
-              Update {same}
-            </button>
-          </div>
-        ) : null}
-        {others > 0 ? (
-          <button type="button" className="st-lib-dl-bar" data-focus-return="library-updates" onClick={onOpen}
-            aria-label={`${othersTitle} — open Updates`}>
-            {stack(rest)}
-            <span className="st-lib-dl-copy">
-              <strong>{othersTitle}</strong>
-              <span>Check each when you have a minute</span>
-            </span>
-            <ChevronUp width={18} height={18} aria-hidden="true" className="st-lib-dl-chev" />
-          </button>
-        ) : null}
-      </div>
     </div>
   )
 }

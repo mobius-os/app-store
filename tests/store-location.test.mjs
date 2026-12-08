@@ -70,7 +70,7 @@ async function until(condition, description = 'Store completion') {
   }
 }
 
-async function mountStore(nav, respond = () => undefined) {
+async function mountStore(nav, respond = () => undefined, storage) {
   const dom = new JSDOM('<div id="root"></div>', { url: 'https://store.test/', pretendToBeVisual: true })
   const old = {
     window: globalThis.window, document: globalThis.document, HTMLElement: globalThis.HTMLElement,
@@ -87,7 +87,7 @@ async function mountStore(nav, respond = () => undefined) {
   dom.window.matchMedia = () => ({
     matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {},
   })
-  dom.window.mobius = { signal() {}, nav }
+  dom.window.mobius = { signal() {}, nav, storage }
   const { MANIFEST_SNAPSHOTS } = await import('../manifest-snapshots.js')
   globalThis.fetch = async (url, options = {}) => {
     const path = String(url)
@@ -957,6 +957,96 @@ test('a creator portfolio keeps its Games filter across app details and host Bac
     await act(async () => nav.entries[0].callbacks.onForward())
     assert.equal(doc.querySelectorAll('.st-creator-card').length, 1)
     assert.equal(doc.querySelector('.st-creator-filters button[aria-pressed="true"]')?.textContent, 'Games')
+  } finally { await view.close() }
+})
+
+test('a personal collection adds installed apps and games together without losing its other members', async () => {
+  const entries = [
+    { id: 'brick-jump', name: 'Brick Jump', category: 'action' },
+    { id: 'drift-city', name: 'Drift City', category: 'racing' },
+    { id: 'field-notes', name: 'Field Notes', category: 'productivity' },
+    { id: 'rune-trail', name: 'Rune Trail', category: 'adventure' },
+  ]
+  const url = id => `https://example.test/${id}/mobius.json`
+  const catalog = [...entries, { id: 'not-installed', name: 'Not Installed', category: 'action' }].map(game => ({ ...game, manifest_url: url(game.id), raw_base: `https://example.test/${game.id}/` }))
+  const installed = [routedInstalled[0], ...entries.map((game, i) => ({
+    id: 21 + i, slug: game.id, name: game.name, version: '1.0.0',
+    source_manifest: { id: game.id, url: url(game.id) },
+  }))]
+  let saved = [{ id: 'own:weekend', name: 'Weekend', items: ['voice', 'rune-trail'] }]
+  const otherCollection = { id: 'own:other', name: 'Other', items: ['voice'] }
+  const writes = []
+  const attempts = []
+  let version = 'v1'
+  const storage = {
+    get: async () => null,
+    getWithVersion: async key => key === 'library-collections.json' ? { value: saved, version } : null,
+    durableWrite: async (key, value, options) => {
+      if (key !== 'library-collections.json') return
+      assert.equal(options.ifMatch, version)
+      attempts.push(version)
+      if (version === 'v1') {
+        // Another device adds one of the selected games and a separate collection
+        // after the read. The retried edit must preserve both.
+        saved = [{ ...saved[0], items: [...saved[0].items, 'brick-jump'] }, otherCollection]
+        version = 'v2'
+        throw Object.assign(new Error('Collection changed'), { code: 'conflict' })
+      }
+      writes.push(value)
+      saved = value
+      version = 'v3'
+    },
+  }
+  const respond = path => {
+    if (path === '/api/apps/') return json(installed)
+    if (path.includes('catalog.json')) return json({ schema: 1, apps: catalog })
+    if (path.startsWith('/api/proxy?')) {
+      const game = catalog.find(item => decodeURIComponent(path).includes(url(item.id)))
+      if (game) return json({ ...game, version: '1.0.0' })
+    }
+    return undefined
+  }
+  const mountLibrary = () => mountStore(fakeNav({ tab: 'library', category: 'home' }), respond, storage)
+  let view = await mountLibrary()
+  try {
+    let doc = view.dom.window.document
+    const namedButton = name => [...doc.querySelectorAll('button')].find(button => button.textContent.trim() === name)
+    const openCollection = async name => {
+      const tile = () => [...doc.querySelectorAll('.st-lib-tile')].find(button => button.querySelector('.st-lib-tile-name').textContent === name)
+      await until(tile, name)
+      await act(async () => tile().click())
+    }
+    await openCollection('Weekend')
+    await act(async () => namedButton('Add apps').click())
+    const choices = () => [...doc.querySelectorAll('input[type="checkbox"]')].map(input => input.labels[0].textContent.trim())
+    assert.deepEqual(choices(), ['Brick Jump', 'Drift City', 'Field Notes'], 'only installed apps and games not already in this collection are offered')
+    assert.ok(namedButton('Add selected apps').disabled)
+    await act(async () => doc.querySelector('input[type="checkbox"]').click())
+    await act(async () => namedButton('Cancel').click())
+    assert.equal(doc.activeElement, namedButton('Add apps'))
+    assert.deepEqual(writes, [], 'cancelling never saves')
+    await act(async () => namedButton('Add apps').click())
+    assert.equal(doc.querySelectorAll('input[type="checkbox"]:checked').length, 0)
+    await act(async () => doc.querySelectorAll('input[type="checkbox"]').forEach(input => input.click()))
+    await act(async () => namedButton('Add 3 apps').click())
+    assert.deepEqual(attempts, ['v1', 'v2'])
+    assert.deepEqual(writes, [[
+      { id: 'own:weekend', name: 'Weekend', items: ['voice', 'rune-trail', 'brick-jump', 'drift-city', 'field-notes'] },
+      otherCollection,
+    ]])
+    assert.deepEqual([...doc.querySelectorAll('[data-lib-capsule]')].map(item => item.dataset.libCapsule), saved[0].items)
+
+    await act(async () => doc.querySelector('.st-lib-collection .st-backlink').click())
+    await openCollection('Action')
+    assert.equal(namedButton('Add apps'), undefined, 'suggested collections cannot be edited')
+
+    await view.close()
+    view = await mountLibrary()
+    doc = view.dom.window.document
+    await openCollection('Weekend')
+    assert.deepEqual([...doc.querySelectorAll('[data-lib-capsule]')].map(item => item.dataset.libCapsule), saved[0].items)
+    await act(async () => namedButton('Add apps').click())
+    assert.match(doc.querySelector('#st-lib-picker-form').textContent, /No other installed apps/)
   } finally { await view.close() }
 })
 
