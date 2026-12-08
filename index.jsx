@@ -142,7 +142,7 @@ import {
 import { CatalogList } from './ui/CatalogList.jsx'
 import { CatalogCard, appPrimaryAction } from './ui/CatalogCard.jsx'
 import { IconBox, installedIconUrl } from './ui/IconBox.jsx'
-import { LibraryAppPage, LibraryCollectionPage, LibraryHome, LibraryInstalledGrid, LibraryJustUpdated, LibraryUpdatesBar, suggestedCollections, useLibraryCollections } from './ui/LibraryHome.jsx'
+import { LibraryAppPage, LibraryCollectionPage, LibraryHome, LibraryInstalledGrid, LibraryJustUpdated, suggestedCollections, useLibraryCollections } from './ui/LibraryHome.jsx'
 import { YourAppsList } from './ui/PublishedApps.jsx'
 import { ResolveAllButton, UpdateAllButton } from './ui/LibraryActions.jsx'
 import { LibraryPanel, LibraryTabs, libraryTabFor } from './ui/LibraryTabs.jsx'
@@ -2707,19 +2707,16 @@ export default function App({ appId, token }) {
   const selfListedInUpdates = selfLibraryTab === 'update'
   const selfInUpdateAll = selfListedInUpdates && ['idle', 'error'].includes(selfUpdate.phase)
   const updateAllCount = updateItems.length + (selfInUpdateAll ? 1 : 0)
-  // Library home's quick path: updates whose access is verified unchanged.
-  const keepsAccess = item => {
+  const sameAccessUpdateItems = updateItems.filter(item => {
     const installedId = lifecycleById.get(item.id)?.installedApp?.id
     return installedId != null && updateChecks[installedId]?.accessChange === 'unchanged'
-  }
-  const listedSameAccess = listedUpdates.filter(keepsAccess)
-  const sameAccessUpdateItems = updateItems.filter(keepsAccess)
+  })
+  const bulkUpdateDisabled = busy || resolvingAll || !!checkingUpdateItemId || !!installedLoadError || !!updateTransaction
   const selfAfterBatchRef = useRef(false)
-  const handleUpdateSameAccess = async () => {
-    if (!sameAccessUpdateItems.length || busy || updateBatchRef.current || installedLoadError) return
-    if (tab !== 'library' || libraryTab !== 'update') { closeDetail(); selectTab('library'); setCategory('update') }
+  const handleUpdateSameAccess = () => {
+    if (!sameAccessUpdateItems.length || bulkUpdateDisabled || updateBatchRef.current) return
     selfAfterBatchRef.current = false
-    await openUpdateBatch()?.check(sameAccessUpdateItems)
+    return openUpdateBatch()?.check(sameAccessUpdateItems)
   }
   const handleUpdateAll = async () => {
     if (!updateAllCount || busy || updateBatchRef.current || installedLoadError) return
@@ -2842,10 +2839,6 @@ export default function App({ appId, token }) {
     .map(check => check?.checkedAt).filter(Boolean).sort().pop() || null, [updateChecks])
   const libraryAllSet = libraryCountsReady && !libraryCounts.needs && !libraryCounts.update && libraryInstalledItems.length
     ? { count: libraryInstalledItems.length, checkedAt: lastCheckedAt } : null
-  const libraryWidening = listedUpdates.filter(item => {
-    const installedId = lifecycleById.get(item.id)?.installedApp?.id
-    return installedId != null && updateChecks[installedId]?.accessChange === 'widens'
-  }).length
   const libraryPublished = useMemo(() => publishedEntries(installed, publicationStates, publicationListings), [installed, publicationStates, publicationListings])
   const libraryPickItem = libraryPick?.kind === 'app' ? libraryInstalledItems.find(item => item.id === libraryPick.id) || null : null
   const libraryPickCollection = libraryPick?.kind === 'collection' ? libraryAllCollections.find(c => c.id === libraryPick.id) || null : null
@@ -3565,7 +3558,7 @@ export default function App({ appId, token }) {
                         progress={transactionProgress
                           ? { current: transactionProgress.finished, total: transactionProgress.total }
                           : backgroundProgress}
-                        disabled={busy || resolvingAll || !!checkingUpdateItemId || !!installedLoadError || !!updateTransaction}
+                        disabled={bulkUpdateDisabled}
                         onUpdateAll={handleUpdateAll} /> : null}
                     </div>
                   ) : null}
@@ -3639,8 +3632,9 @@ export default function App({ appId, token }) {
                 onDetails={item => openDetailFromPage(item)} onUninstall={handleUninstall}
                 onToggleCollection={libraryOwnCollections.toggle} onCreateCollection={libraryOwnCollections.create} />
             ) : libraryPickCollection ? (
-              <LibraryCollectionPage collection={libraryPickCollection} items={libraryInstalledItems} lifecycleById={lifecycleById}
+              <LibraryCollectionPage key={libraryPickCollection.id} collection={libraryPickCollection} items={libraryInstalledItems} lifecycleById={lifecycleById}
                 routeFor={libraryRouteFor} token={token} onSelect={pickLibraryApp} onBack={leaveLibraryPick}
+                onAddItems={libraryOwnCollections.addItems}
                 onRemove={id => { libraryOwnCollections.remove(id); leaveLibraryPick() }} />
             ) : (
               <LibraryHome items={libraryInstalledItems} lifecycleById={lifecycleById} routeFor={libraryRouteFor} token={token}
@@ -3653,13 +3647,6 @@ export default function App({ appId, token }) {
                   ? <YourAppsList entries={libraryPublished} onOpen={() => openYourApps('home')} />
                   : <p className="st-lib-note">Nothing published yet. Apps you share with other Möbius owners appear here.</p>} />
             )) : null}
-                  {libraryHomeOpen && !libraryPick && libraryCountsReady ? (
-          <LibraryUpdatesBar items={listedUpdates} sameItems={listedSameAccess} lifecycleById={lifecycleById} token={token}
-            count={libraryCounts.update} widening={libraryWidening}
-            onUpdateSame={handleUpdateSameAccess}
-            updateSameDisabled={!sameAccessUpdateItems.length || busy || checkingAllUpdates || !!installedLoadError}
-            onOpen={() => { setLibraryHighlight(null); setLibraryPick(null); setCategory('update'); if (gridScrollRef.current) gridScrollRef.current.scrollTop = 0 }} />
-        ) : null}
                   {showLibraryTabs && libraryTab === 'installed' ? (
                     <LibraryInstalledGrid items={libraryInstalledItems} lifecycleById={lifecycleById} routeFor={libraryRouteFor} token={token} onSelect={pickLibraryApp} />
                   ) : null}
@@ -3667,6 +3654,13 @@ export default function App({ appId, token }) {
                     selfUpdate={showLibraryTabs && libraryTab === selfLibraryTab ? selfUpdate : null}
                     libraryTab={tab === 'library' ? libraryTab : null}
                     libraryGroups={tab === 'library' ? libraryGroups : null}
+                    sameAccessAction={libraryTab === 'update' && sameAccessUpdateItems.length > 0 && sameAccessUpdateItems.length < updateAllCount ? (
+                      <button type="button" className="st-see" data-focus-return="library-updates-same"
+                        onClick={handleUpdateSameAccess} disabled={bulkUpdateDisabled || checkingAllUpdates}
+                        aria-label={`Review and update ${sameAccessUpdateItems.length === 1 ? 'the app that keeps' : `${sameAccessUpdateItems.length} apps that keep`} the same access`}>
+                        Update {sameAccessUpdateItems.length}
+                      </button>
+                    ) : null}
                     appId={appId}
                     items={tab === 'library' ? libraryCatalog : visibleCatalog}
                     installed={installed}

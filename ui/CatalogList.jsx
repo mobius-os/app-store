@@ -49,6 +49,7 @@ export function CatalogList({
   selfUpdate = null,
   libraryTab = null,
   libraryGroups = null,
+  sameAccessAction = null,
   categoryBackLabel = null,
   items,
   installed,
@@ -267,13 +268,18 @@ export function CatalogList({
       }
       const selfKind = selfHere ? kindOf(selfUpdate.accessChange) : null
       const groupsByAccess = ACCESS_GROUPS
-        .map(([kind, title]) => [title, listed.filter((item) => accessOf(item) === kind), selfKind === kind])
-        .filter(([, rows, self]) => rows.length || self)
+        .map(([kind, title]) => ({
+          kind, title, rows: listed.filter(item => accessOf(item) === kind), self: selfKind === kind,
+        }))
+        .filter(({ rows, self }) => rows.length || self)
       return (
         <div className={`st-libpane is-${tab}`} aria-busy={searchLoading || undefined}>
-          {groupsByAccess.map(([title, rows, self]) => (
-            <section key={title} className="st-lib-accessgroup" aria-label={title}>
-              <h3 className="st-lib-grouptitle">{title} <span>{rows.length + (self ? 1 : 0)}</span></h3>
+          {groupsByAccess.map(({ kind, title, rows, self }) => (
+            <section key={kind} className="st-lib-accessgroup" aria-label={title}>
+              <div className="st-lib-grouphead">
+                <h3 className="st-lib-grouptitle">{title} <span>{rows.length + (self ? 1 : 0)}</span></h3>
+                {kind === 'unchanged' ? sameAccessAction : null}
+              </div>
               <div className="st-lib-panel">
                 {self ? <SelfUpdateRow self={selfUpdate} appId={appId} /> : null}
                 {rows.map((item) => renderCard(item, 'list', false, tab))}
