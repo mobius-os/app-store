@@ -3134,9 +3134,17 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
   .st-lib-cover-face { transition: transform 170ms ease, opacity 170ms ease; }
 }
 .st-lib-cover-rail:focus-visible, .st-lib-cover-open:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 12px; }
+/* A fixed line box keeps every cover pill 20px tall in any platform font. */
+.st-lib-cover .st-lib-flag { line-height: 14px; }
 .st-lib-cover-last { left: 8px; right: auto; }
-@container (max-width: 310px) {
-  .st-lib-cover-face:has(.st-lib-cover-last) > .st-lib-cover-status { top: 31px; }
+/* "Last opened" and a status badge never share a row: the side-by-side pills
+   need more width than a phone cover has, and that width moves with fonts. */
+.st-lib-cover-face:has(.st-lib-cover-last) > .st-lib-cover-status { top: 33px; }
+.st-lib-cover-face:has(.st-lib-cover-last) > .st-lib-cover-status::before { inset: -4px -8px -20px; }
+/* With both pills the icon starts below them (56px) and ends above the name,
+   shrinking only when the cover is too short for its usual 47% width. */
+.st-lib-cover-face:has(.st-lib-cover-last):has(> .st-lib-cover-status) .st-lib-poster-icon {
+  width: clamp(30%, 86% - 86px, 47%); top: calc(56px + clamp(17%, 49.5% - 43px, 27%));
 }
 .st-lib-cover-name { position: absolute; inset: auto 9px 10px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 650 13px var(--font); }
 .st-lib-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
