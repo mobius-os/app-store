@@ -142,13 +142,13 @@ import {
 import { CatalogList } from './ui/CatalogList.jsx'
 import { CatalogCard, appPrimaryAction } from './ui/CatalogCard.jsx'
 import { IconBox, installedIconUrl } from './ui/IconBox.jsx'
-import { LibraryAppPage, LibraryCollectionPage, LibraryHome, LibraryInstalledGrid, LibraryJustUpdated, LibraryUpdatesBar, suggestedCollections, useLibraryCollections } from './ui/LibraryHome.jsx'
+import { LibraryAppPage, LibraryCollectionPage, LibraryHome, LibraryInstalledGrid, LibraryJustUpdated, suggestedCollections, useLibraryCollections } from './ui/LibraryHome.jsx'
 import { YourAppsList } from './ui/PublishedApps.jsx'
 import { ResolveAllButton, UpdateAllButton } from './ui/LibraryActions.jsx'
 import { LibraryPanel, LibraryTabs, libraryTabFor } from './ui/LibraryTabs.jsx'
 import { CatalogSkeleton } from './ui/CatalogSkeleton.jsx'
 import { DetailView } from './ui/DetailView.jsx'
-import { PublisherTab, publishStepHeading, publishedEntries } from './ui/PublisherTab.jsx'
+import { PublisherTab, publishStepHeading, publishedEntries, publishedOverview } from './ui/PublisherTab.jsx'
 import { SelfUpdateSheet, useSelfUpdate } from './ui/SelfUpdate.jsx'
 import { UninstallConfirmModal } from './ui/UninstallConfirmModal.jsx'
 import { UpdateReviewModal, UpdateAgentChooser } from './ui/UpdateReviewModal.jsx'
@@ -2707,19 +2707,16 @@ export default function App({ appId, token }) {
   const selfListedInUpdates = selfLibraryTab === 'update'
   const selfInUpdateAll = selfListedInUpdates && ['idle', 'error'].includes(selfUpdate.phase)
   const updateAllCount = updateItems.length + (selfInUpdateAll ? 1 : 0)
-  // Library home's quick path: updates whose access is verified unchanged.
-  const keepsAccess = item => {
+  const sameAccessUpdateItems = updateItems.filter(item => {
     const installedId = lifecycleById.get(item.id)?.installedApp?.id
     return installedId != null && updateChecks[installedId]?.accessChange === 'unchanged'
-  }
-  const listedSameAccess = listedUpdates.filter(keepsAccess)
-  const sameAccessUpdateItems = updateItems.filter(keepsAccess)
+  })
+  const bulkUpdateDisabled = busy || resolvingAll || !!checkingUpdateItemId || !!installedLoadError || !!updateTransaction
   const selfAfterBatchRef = useRef(false)
-  const handleUpdateSameAccess = async () => {
-    if (!sameAccessUpdateItems.length || busy || updateBatchRef.current || installedLoadError) return
-    if (tab !== 'library' || libraryTab !== 'update') { closeDetail(); selectTab('library'); setCategory('update') }
+  const handleUpdateSameAccess = () => {
+    if (!sameAccessUpdateItems.length || bulkUpdateDisabled || updateBatchRef.current) return
     selfAfterBatchRef.current = false
-    await openUpdateBatch()?.check(sameAccessUpdateItems)
+    return openUpdateBatch()?.check(sameAccessUpdateItems)
   }
   const handleUpdateAll = async () => {
     if (!updateAllCount || busy || updateBatchRef.current || installedLoadError) return
@@ -2842,10 +2839,6 @@ export default function App({ appId, token }) {
     .map(check => check?.checkedAt).filter(Boolean).sort().pop() || null, [updateChecks])
   const libraryAllSet = libraryCountsReady && !libraryCounts.needs && !libraryCounts.update && libraryInstalledItems.length
     ? { count: libraryInstalledItems.length, checkedAt: lastCheckedAt } : null
-  const libraryWidening = listedUpdates.filter(item => {
-    const installedId = lifecycleById.get(item.id)?.installedApp?.id
-    return installedId != null && updateChecks[installedId]?.accessChange === 'widens'
-  }).length
   const libraryPublished = useMemo(() => publishedEntries(installed, publicationStates, publicationListings), [installed, publicationStates, publicationListings])
   const libraryPickItem = libraryPick?.kind === 'app' ? libraryInstalledItems.find(item => item.id === libraryPick.id) || null : null
   const libraryPickCollection = libraryPick?.kind === 'collection' ? libraryAllCollections.find(c => c.id === libraryPick.id) || null : null
@@ -3396,6 +3389,7 @@ export default function App({ appId, token }) {
   const libraryAppOpen = libraryHomeOpen && !!libraryPickItem
   const showLibraryTabs = tab === 'library' && !query.trim()
   const yourAppsOpen = tab === 'library' && libraryTab === 'yours'
+  const desktopPublishOverview = !phone && publishView === 'home'
   // A creator page is opened from an app page and sits above it, so it looks
   // like one: its own Back link, without the Store's tabs above or below.
   const creatorOpen = !detail && discoveryTab && String(activeCollection || '').startsWith('dev:')
@@ -3525,10 +3519,9 @@ export default function App({ appId, token }) {
             }} />
         ) : null}
         <LibraryPanel active={showLibraryTabs ? libraryTab : null}>
-        {tab === 'library' && !query.trim() && libraryTab === 'yours' ? (
+        {yourAppsOpen && showLibraryTabs ? (
           <div className="st-libbar st-lib-yoursbar">
-            <p>Apps you publish to the Store.</p>
-            {/* Publishing lives in Library: Your apps, and Home's Your apps section. */}
+            <p>{desktopPublishOverview ? publishedOverview(libraryPublished.length) : 'Apps you publish to the Store.'}</p>
             <button type="button" className="st-upload-btn" onClick={() => openYourApps('choose')} data-focus-return="publish">Publish an app</button>
           </div>
         ) : null}
@@ -3565,17 +3558,12 @@ export default function App({ appId, token }) {
                         progress={transactionProgress
                           ? { current: transactionProgress.finished, total: transactionProgress.total }
                           : backgroundProgress}
-                        disabled={busy || resolvingAll || !!checkingUpdateItemId || !!installedLoadError || !!updateTransaction}
+                        disabled={bulkUpdateDisabled}
                         onUpdateAll={handleUpdateAll} /> : null}
                     </div>
                   ) : null}
                   {showLibraryTabs && libraryTab === 'update' ? (
                     <LibraryJustUpdated items={justUpdatedItems} lifecycleById={lifecycleById} token={token} />
-                  ) : null}
-                  {showLibraryTabs && libraryTab === 'installed' ? (
-                    <div className="st-libbar">
-                      <p>{libraryInstalledItems.length === 1 ? '1 app' : `${libraryInstalledItems.length} apps`} from the Store.</p>
-                    </div>
                   ) : null}
                   {showLibraryTabs && libraryTab === 'saved' ? (
                     <div className="st-libbar"><p>Apps you saved from the Store to try later.</p></div>
@@ -3639,8 +3627,9 @@ export default function App({ appId, token }) {
                 onDetails={item => openDetailFromPage(item)} onUninstall={handleUninstall}
                 onToggleCollection={libraryOwnCollections.toggle} onCreateCollection={libraryOwnCollections.create} />
             ) : libraryPickCollection ? (
-              <LibraryCollectionPage collection={libraryPickCollection} items={libraryInstalledItems} lifecycleById={lifecycleById}
+              <LibraryCollectionPage key={libraryPickCollection.id} collection={libraryPickCollection} items={libraryInstalledItems} lifecycleById={lifecycleById}
                 routeFor={libraryRouteFor} token={token} onSelect={pickLibraryApp} onBack={leaveLibraryPick}
+                onAddItems={libraryOwnCollections.addItems}
                 onRemove={id => { libraryOwnCollections.remove(id); leaveLibraryPick() }} />
             ) : (
               <LibraryHome items={libraryInstalledItems} lifecycleById={lifecycleById} routeFor={libraryRouteFor} token={token}
@@ -3653,13 +3642,6 @@ export default function App({ appId, token }) {
                   ? <YourAppsList entries={libraryPublished} onOpen={() => openYourApps('home')} />
                   : <p className="st-lib-note">Nothing published yet. Apps you share with other Möbius owners appear here.</p>} />
             )) : null}
-                  {libraryHomeOpen && !libraryPick && libraryCountsReady ? (
-          <LibraryUpdatesBar items={listedUpdates} sameItems={listedSameAccess} lifecycleById={lifecycleById} token={token}
-            count={libraryCounts.update} widening={libraryWidening}
-            onUpdateSame={handleUpdateSameAccess}
-            updateSameDisabled={!sameAccessUpdateItems.length || busy || checkingAllUpdates || !!installedLoadError}
-            onOpen={() => { setLibraryHighlight(null); setLibraryPick(null); setCategory('update'); if (gridScrollRef.current) gridScrollRef.current.scrollTop = 0 }} />
-        ) : null}
                   {showLibraryTabs && libraryTab === 'installed' ? (
                     <LibraryInstalledGrid items={libraryInstalledItems} lifecycleById={lifecycleById} routeFor={libraryRouteFor} token={token} onSelect={pickLibraryApp} />
                   ) : null}
@@ -3667,6 +3649,13 @@ export default function App({ appId, token }) {
                     selfUpdate={showLibraryTabs && libraryTab === selfLibraryTab ? selfUpdate : null}
                     libraryTab={tab === 'library' ? libraryTab : null}
                     libraryGroups={tab === 'library' ? libraryGroups : null}
+                    sameAccessAction={libraryTab === 'update' && sameAccessUpdateItems.length > 0 && sameAccessUpdateItems.length < updateAllCount ? (
+                      <button type="button" className="st-see" data-focus-return="library-updates-same"
+                        onClick={handleUpdateSameAccess} disabled={bulkUpdateDisabled || checkingAllUpdates}
+                        aria-label={`Review and update ${sameAccessUpdateItems.length === 1 ? 'the app that keeps' : `${sameAccessUpdateItems.length} apps that keep`} the same access`}>
+                        Update {sameAccessUpdateItems.length}
+                      </button>
+                    ) : null}
                     appId={appId}
                     items={tab === 'library' ? libraryCatalog : visibleCatalog}
                     installed={installed}
@@ -3735,6 +3724,7 @@ export default function App({ appId, token }) {
         {yourAppsOpen && (
           <PublisherTab
             view={publishView}
+            showHomeOverview={!desktopPublishOverview}
             onViewChange={showPublishStep}
             installed={installed}
             identity={communityIdentity}

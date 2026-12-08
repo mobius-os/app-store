@@ -319,7 +319,9 @@ test('Contribute may need setup and an update but counts once in Library navigat
     assert.match(panel.textContent, /Contribute[\s\S]*Finish.*setup/i)
     await act(async () => tab('installed').click())
     assert.equal(panel.querySelectorAll('[data-lib-capsule]').length, 1, 'Installed shows each app once, as a poster')
-    assert.match(panel.textContent, /1 app from the Store/)
+    const toolbar = panel.querySelector('.st-lib-installed-toolbar')
+    assert.match(toolbar?.textContent || '', /1 app from the Store/)
+    assert.ok(toolbar.querySelector('button[aria-pressed="true"]'), 'the count and current sort share the Installed toolbar')
     assert.doesNotMatch(panel.textContent, /Built-in tool/)
   } finally {
     if (root) await act(async () => root.unmount())
@@ -1066,6 +1068,51 @@ test('an update that keeps the same access still opens the review dialog; nothin
     assert.deepEqual(submitted[0].updates.map(update => update.app_id), [11])
     assert.deepEqual(Object.keys(submitted[0].updates[0]).sort(), ['app_id', 'capability_digest', 'manifest_url', 'source_digest', 'upstream_commit'])
     assert.equal(submitted[0].updates[0].source_digest, 'a'.repeat(64), 'the exact checked source')
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+test('Library Home has no update pop-up; Updates offers a reviewed shortcut for same-access apps only', async () => {
+  const { dom, restore } = useDom()
+  const checked = []
+  const submitted = []
+  let root
+  try {
+    root = await mountApp(dom, (path, options) => {
+      if (path === '/api/apps/') return json([voiceRow, memoryRow])
+      if (path === '/api/apps/update-batches' && options.method === 'POST') submitted.push(path)
+      if (path === '/api/apps/update-batches') return json({ batches: [] })
+      const id = Number(path.match(/^\/api\/apps\/(11|12)\//)?.[1])
+      if (id && path.includes('/update-check')) return json({
+        update_available: true, upstream_version: '2.0.0', pending_update_state: 'none',
+        access_change: id === 11 ? 'unchanged' : 'widens',
+      })
+      if (id && path.includes('/update-candidate-preview')) {
+        checked.push(id)
+        return json(candidate(id))
+      }
+      return null
+    })
+    const doc = dom.window.document
+    const tab = name => doc.querySelector(`[data-library-tab="${name}"]`)
+    const shortcut = 'button[aria-label="Review and update the app that keeps the same access"]'
+    await act(async () => tab('home').click())
+    assert.equal(doc.querySelector(shortcut), null, 'Home never shows the same-access update control')
+    assert.doesNotMatch(doc.querySelector('#st-library-panel').textContent, /Same access as now|Check each when you have a minute/)
+
+    await act(async () => tab('update').click())
+    const sameAccess = doc.querySelector('section[aria-label="Same access as now"]')
+    const updateSame = sameAccess?.querySelector(shortcut)
+    assert.ok(updateSame, 'the shortcut is on the same-access list')
+    assert.ok(doc.querySelector('button[aria-label="Update all 2 apps"]'))
+    assert.ok(doc.querySelector('button[aria-label="Update Memory"]'))
+    await act(async () => updateSame.click())
+    assert.deepEqual(checked, [11], 'the shortcut excludes the app asking for more access')
+    assert.ok(doc.querySelector('.st-update-review-actions button.st-btn-primary'), 'the selected update still requires review')
+    assert.deepEqual(submitted, [], 'opening the review does not install anything')
   } finally {
     if (root) await act(async () => root.unmount())
     restore()
