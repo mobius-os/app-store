@@ -2,10 +2,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   createUpdateBatch, UPDATE_CHECK_CONCURRENCY, newestBatchSnapshot, normalizeBatchSnapshot,
-  failedEntryActions, mapWithConcurrency,
+  failedEntryActions, mapWithConcurrency, HISTORY_RESTART_CODE,
 } from '../update-batch.js'
 import { responseError, watchUpdateBatch, submitUpdateBatch, loadUpdateCandidatePreview, installApp, batchRoutesMissing, randomUuid } from '../api.js'
-import { appLifecycleFor } from '../domain.js'
+import { appLifecycleFor, updateBatchDisposition } from '../domain.js'
 
 globalThis.__realCrypto = globalThis.crypto
 const gate = () => { let resolve; const promise = new Promise(r => { resolve = r }); return { promise, resolve } }
@@ -68,12 +68,14 @@ test('snapshots from an older platform normalize without error_code, retryable o
 
 test('failed entries choose Try again or Ask agent from the server answer', () => {
   const failed = extra => ({ status: 'failed', ...extra })
-  assert.deepEqual(failedEntryActions(failed({ retryable: true })), { retry: true, askAgent: false })
-  assert.deepEqual(failedEntryActions(failed({ retryable: false, errorCode: 'invalid_package' })), { retry: false, askAgent: true })
-  assert.deepEqual(failedEntryActions(failed({ retryable: null })), { retry: true, askAgent: true })
-  assert.deepEqual(failedEntryActions(failed({ retryable: false, errorCode: 'update_not_applied' })), { retry: true, askAgent: false })
-  assert.deepEqual(failedEntryActions(failed({ retryable: false, errorCode: 'update_changed' })), { retry: true, askAgent: false })
-  assert.deepEqual(failedEntryActions({ status: 'updated' }), { retry: false, askAgent: false })
+  assert.deepEqual(failedEntryActions(failed({ retryable: true })), { retry: true, askAgent: false, acceptHistory: false })
+  assert.deepEqual(failedEntryActions(failed({ retryable: false, errorCode: 'invalid_package' })), { retry: false, askAgent: true, acceptHistory: false })
+  assert.deepEqual(failedEntryActions(failed({ retryable: null })), { retry: true, askAgent: true, acceptHistory: false })
+  assert.deepEqual(failedEntryActions(failed({ retryable: false, errorCode: 'update_not_applied' })), { retry: true, askAgent: false, acceptHistory: false })
+  assert.deepEqual(failedEntryActions(failed({ retryable: false, errorCode: 'update_changed' })), { retry: true, askAgent: false, acceptHistory: false })
+  assert.deepEqual(failedEntryActions(failed({ retryable: false, errorCode: 'upstream_history_restarted' })), { retry: false, askAgent: false, acceptHistory: true },
+    'a restarted history offers only the owner\'s explicit acceptance, never retry or an agent')
+  assert.deepEqual(failedEntryActions({ status: 'updated' }), { retry: false, askAgent: false, acceptHistory: false })
 })
 
 test('late snapshots cannot restore applying or stale resolver state', () => {
@@ -530,4 +532,91 @@ test('an empty access list from a platform that defaults it is not approvable', 
   assert.deepEqual(status(batch), ['failed'])
   assert.equal(submitted.length, 0)
   batch.dispose()
+})
+
+const restarted = (item, history_restart = { declared: true, reason: 'Moved to a new repository layout.' }) => {
+  const value = prepared(item)
+  return { ...value, item: { ...item }, preview: { ...value.preview, history_restart } }
+}
+
+test('a restarted history is never confirmed as an ordinary update in Update all', async () => {
+  const { batch, submitted } = harness({ prepare: async item => item.id === 2 ? restarted(item) : prepared(item) })
+  await batch.check(items(3))
+  assert.deepEqual(status(batch), ['ready', 'history_restart', 'ready'])
+  assert.deepEqual(batch.state.entries[1].historyRestart, { declared: true, reason: 'Moved to a new repository layout.' })
+  await batch.confirm()
+  assert.equal(submitted.length, 1)
+  assert.deepEqual(submitted[0].updates.map(update => update.app_id), [1, 3], 'the restarted app waits for its own acceptance')
+  assert.equal(updateBatchDisposition({ ...restarted({ id: 2 }), capabilityReview: { preview: { capability_diff: { unknown_previous: false, added: [], removed: [], changed: [] } } } }).reason,
+    'history_restarted')
+  batch.dispose()
+})
+
+test('accepting a new history applies that one app per-app with the flag, never through a batch', async () => {
+  const applied = []
+  const { batch, submitted } = harness({
+    prepare: async item => restarted(item, { declared: false, reason: null }),
+    applyOne: async (entry, options) => { applied.push([entry.prepared.preview.upstream_commit, options]); return { status: 'updated', version: '2.0.0' } },
+  })
+  await batch.check(items(1))
+  await batch.confirm()
+  assert.equal(submitted.length, 0, 'Confirm has nothing ordinary to send')
+  assert.deepEqual(applied, [])
+  await batch.acceptHistoryRestart(1)
+  assert.deepEqual(applied, [['b'.repeat(40), { acceptHistoryRestart: true }]])
+  assert.equal(submitted.length, 0)
+  assert.deepEqual(status(batch), ['updated'])
+  assert.equal(batch.state.entries[0].historyRestart, null)
+  batch.dispose()
+})
+
+test('a stale review refused as upstream_history_restarted offers acceptance of the same reviewed commit', async () => {
+  const applied = []
+  const { batch } = harness({
+    batchesMissing: () => true,
+    applyOne: async (entry, options) => {
+      applied.push(options)
+      if (!options?.acceptHistoryRestart) throw httpError(409, { code: HISTORY_RESTART_CODE, message: 'History restarted.', retryable: false,
+        history_restart: { declared: true, reason: 'Squashed', previous_upstream_commit: 'd'.repeat(40), upstream_commit: 'b'.repeat(40) } })
+      return { status: 'conflict' }
+    },
+  })
+  await batch.check(items(1)); await batch.confirm()
+  const [entry] = batch.state.entries
+  assert.deepEqual([entry.status, entry.errorCode, entry.retryable], ['failed', HISTORY_RESTART_CODE, false])
+  assert.deepEqual(entry.historyRestart, { declared: true, reason: 'Squashed' })
+  assert.deepEqual(failedEntryActions(entry), { retry: false, askAgent: false, acceptHistory: true })
+  await batch.acceptHistoryRestart(1)
+  assert.deepEqual(applied, [undefined, { acceptHistoryRestart: true }])
+  assert.deepEqual(status(batch), ['conflict'], 'clashing local changes go to the ordinary resolver')
+  batch.dispose()
+})
+
+test('a server batch refusal with upstream_history_restarted is read from the snapshot', () => {
+  const normalized = normalizeBatchSnapshot({ id: 'b', phase: 'complete', entries: [{ app_id: 1, status: 'failed', error: 'History restarted.',
+    error_code: HISTORY_RESTART_CODE, retryable: false, history_restart: { declared: false, reason: '  ' } }] })
+  assert.equal(normalized.entries[0].error_code, HISTORY_RESTART_CODE)
+  assert.deepEqual(normalized.entries[0].history_restart, { declared: false, reason: null }, 'a blank reason is no reason')
+})
+
+test('the install request sends accept_history_restart only with the exact reviewed commit', async () => {
+  const oldFetch = globalThis.fetch
+  const bodies = []
+  try {
+    globalThis.fetch = async (url, init) => {
+      bodies.push(JSON.parse(init.body))
+      return new Response(JSON.stringify({ id: 4, mode: 'update' }), { status: 200 })
+    }
+    await installApp({ manifest_url: 'https://example.test/mobius.json', token: 't', update_app_id: 4,
+      reviewed_upstream_commit: 'b'.repeat(40), accept_history_restart: true })
+    await installApp({ manifest_url: 'https://example.test/mobius.json', token: 't', accept_history_restart: true })
+    await installApp({ manifest_url: 'https://example.test/mobius.json', token: 't', update_app_id: 4, reviewed_upstream_commit: 'b'.repeat(40) })
+    assert.deepEqual(bodies[0], { manifest_url: 'https://example.test/mobius.json', update_app_id: 4, reviewed_upstream_commit: 'b'.repeat(40), accept_history_restart: true })
+    assert.equal('accept_history_restart' in bodies[1], false, 'never without a reviewed commit')
+    assert.equal('accept_history_restart' in bodies[2], false, 'an ordinary update never accepts a restart')
+    globalThis.fetch = async () => new Response(JSON.stringify({ detail: { code: HISTORY_RESTART_CODE, message: 'History restarted.', retryable: false,
+      history_restart: { declared: true, reason: 'Squashed' } } }), { status: 409 })
+    await assert.rejects(installApp({ manifest_url: 'https://example.test/mobius.json', token: 't', update_app_id: 4, reviewed_upstream_commit: 'b'.repeat(40) }),
+      error => error.code === HISTORY_RESTART_CODE && error.retryable === false && error.detail.history_restart.reason === 'Squashed')
+  } finally { globalThis.fetch = oldFetch }
 })

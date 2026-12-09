@@ -31,6 +31,11 @@ import { LocalAppPage, LocalAppsList, PublishedAppPage, YourAppsList } from './P
 import { shareStatusLine } from '../private-sharing.js'
 import { SpotlightEditor } from './SpotlightEditor.jsx'
 
+// A GitHub release that does not follow on from the listing's previous
+// release: the platform refuses it until the publisher gives a reason.
+export const RELEASE_HISTORY_RESTARTED = 'release_history_restarted'
+export const HISTORY_RESTART_REASON_MAX = 500
+
 // Preview preparation crosses an async boundary while the owner can navigate
 // back and choose another app. Keep result acceptance explicit so a late
 // response can never pair one app's accepted source with another app's
@@ -204,6 +209,10 @@ export function PublisherTab({
   const [localRepositoryName, setLocalRepositoryName] = useState('')
   const [repository, setRepository] = useState('')
   const [commitSha, setCommitSha] = useState('')
+  // The last refused release request: { request, code, retryable }. It
+  // belongs to that exact repository and commit; editing either clears it.
+  const [releaseRefusal, setReleaseRefusal] = useState(null)
+  const [restartReason, setRestartReason] = useState('')
   const [appQuery, setAppQuery] = useState('')
   // home: your published apps · choose: pick an app to publish · app: one published app
   const setView = (next) => onViewChange?.(next)
@@ -243,6 +252,22 @@ export function PublisherTab({
   const agentActive = !!(agentRun?.active && candidate && agentRun.appId === candidate.id)
   const repositoryValid = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository.trim())
   const commitValid = /^[0-9a-fA-F]{40,64}$/.test(commitSha.trim())
+  const historyRestartRefused = releaseRefusal?.code === RELEASE_HISTORY_RESTARTED
+  const restartReasonValid = restartReason.trim().length > 0 && restartReason.trim().length <= HISTORY_RESTART_REASON_MAX
+  // One path for the first attempt, Try again and the history-restart
+  // resubmission: each sends the same repository and commit.
+  async function submitRelease(request) {
+    const outcome = await onRegisterRepository(request)
+    if (outcome?.ok) {
+      setRepository(''); setCommitSha(''); setReleaseRefusal(null); setRestartReason('')
+      return
+    }
+    if (outcome?.code === 'busy') return
+    // A refused history-restart resubmission keeps the explanation open.
+    const code = request.historyRestartReason ? RELEASE_HISTORY_RESTARTED : outcome?.code
+    const { historyRestartReason: _reason, ...revision } = request
+    setReleaseRefusal({ request: revision, code, retryable: outcome?.retryable === true })
+  }
   const localRepositoryValid = /^[A-Za-z0-9_.-]{1,100}$/.test(localRepositoryName.trim())
   const published = publishedEntries(installed, publicationStates, publicationListings)
   useEffect(() => { onRefreshPublicationStates() }, [onRefreshPublicationStates])
@@ -963,17 +988,36 @@ export function PublisherTab({
             <div><h3 id="st-register-release-title">List a GitHub release</h3><p>Choose a public repository with <code>mobius.json</code> at its root and an exact commit. Möbius adds a proof without moving your main branch.</p></div>
             <p className="st-edit-hint">Before choosing the commit, set <code>store.category</code> so people can find the app, and preview a distinctive square icon at a small size.</p>
             <div className="st-publish-repository-grid">
-              <label className="st-publish-field"><span>Repository</span><input value={repository} placeholder="owner/repository" autoCapitalize="none" autoCorrect="off" onChange={(event) => setRepository(event.target.value)} disabled={!!publishingId} /></label>
-              <label className="st-publish-field"><span>Exact commit</span><input value={commitSha} placeholder="40-character Git commit" autoCapitalize="none" autoCorrect="off" onChange={(event) => setCommitSha(event.target.value)} disabled={!!publishingId} /></label>
+              <label className="st-publish-field"><span>Repository</span><input value={repository} placeholder="owner/repository" autoCapitalize="none" autoCorrect="off" onChange={(event) => { setRepository(event.target.value); setReleaseRefusal(null) }} disabled={!!publishingId} /></label>
+              <label className="st-publish-field"><span>Exact commit</span><input value={commitSha} placeholder="40-character Git commit" autoCapitalize="none" autoCorrect="off" onChange={(event) => { setCommitSha(event.target.value); setReleaseRefusal(null) }} disabled={!!publishingId} /></label>
             </div>
+            {historyRestartRefused ? (
+              <div className="st-notice st-publish-history" role="group" aria-labelledby="st-publish-history-title">
+                <p id="st-publish-history-title" className="st-publish-history-lead">This version doesn’t follow on from the one already in the Store, so people who installed it can’t update automatically.</p>
+                <p>If you rewrote the history on purpose, for example to remove private data, say why in a sentence and publish again.</p>
+                <label className="st-publish-field"><span>Why the history was restarted</span>
+                  <textarea value={restartReason} maxLength={HISTORY_RESTART_REASON_MAX} rows={2} autoComplete="off" enterKeyHint="done"
+                    aria-describedby="st-publish-history-count" onChange={(event) => setRestartReason(event.target.value)} disabled={!!publishingId} />
+                </label>
+                <span id="st-publish-history-count" className="st-publish-history-count">{restartReason.length}/{HISTORY_RESTART_REASON_MAX}</span>
+                <p>If you removed private data, also delete old copies that still hold it, such as old tags, branches or releases on GitHub.</p>
+              </div>
+            ) : null}
             <div className="st-publish-review-actions">
-              <button type="button" className="st-btn st-btn-primary" disabled={!signedIn || !githubReady || !repositoryValid || !commitValid || !!publishingId}
-                      onClick={async () => {
-                        const ok = await onRegisterRepository({ repository: repository.trim(), commitSha: commitSha.trim().toLowerCase(), publicIdentity: 'github' })
-                        if (ok) { setRepository(''); setCommitSha('') }
-                      }}>
-                {publishingId === 'github-release' ? 'Creating proof…' : 'Create proof & list'}
-              </button>
+              {releaseRefusal?.retryable && !historyRestartRefused ? (
+                <button type="button" className="st-btn st-btn-secondary" disabled={!!publishingId} onClick={() => submitRelease(releaseRefusal.request)}>Try again</button>
+              ) : null}
+              {historyRestartRefused ? (
+                <button type="button" className="st-btn st-btn-primary" disabled={!restartReasonValid || !!publishingId}
+                        onClick={() => submitRelease({ ...releaseRefusal.request, historyRestartReason: restartReason.trim() })}>
+                  {publishingId === 'github-release' ? 'Publishing…' : 'Publish as a history restart'}
+                </button>
+              ) : (
+                <button type="button" className="st-btn st-btn-primary" disabled={!signedIn || !githubReady || !repositoryValid || !commitValid || !!publishingId}
+                        onClick={() => submitRelease({ repository: repository.trim(), commitSha: commitSha.trim().toLowerCase(), publicIdentity: 'github' })}>
+                  {publishingId === 'github-release' ? 'Creating proof…' : 'Create proof & list'}
+                </button>
+              )}
             </div>
           </section>
         </details>

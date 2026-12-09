@@ -786,6 +786,17 @@ export function hasAccessRows(preview) {
   return Array.isArray(preview?.access_rows) && Array.isArray(preview?.installed_access_rows)
 }
 
+// The platform's `history_restart` (on an update preview, or on the
+// `upstream_history_restarted` refusal): the release does not continue the
+// installed version's history because the publisher rewrote it. Such an
+// update is never applied as an ordinary one; the owner accepts it
+// explicitly. `reason` is the publisher's own words: untrusted plain text.
+export function historyRestartOf(value) {
+  if (!value || typeof value !== 'object') return null
+  const reason = typeof value.reason === 'string' && value.reason.trim() ? value.reason.trim() : null
+  return { declared: value.declared === true, reason }
+}
+
 // Get installs only after a live platform check, and sends that check's
 // capability digest so the installer refuses a manifest whose capability
 // contract changed since. The digest covers only that contract: access rows
@@ -817,6 +828,7 @@ export function capabilityDiffNeedsReview(diff) {
 export function updateBatchDisposition(prepared) {
   if (!prepared || prepared.error) return { kind: 'review', reason: 'check_failed' }
   if (!prepared.preview?.source_digest) return { kind: 'review', reason: 'source_unverified' }
+  if (historyRestartOf(prepared.preview.history_restart)) return { kind: 'review', reason: 'history_restarted' }
   const diff = prepared.capabilityReview?.preview?.capability_diff
   if (diff?.unknown_previous === true) {
     return { kind: 'review', reason: 'access_unrecorded' }
