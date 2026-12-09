@@ -898,6 +898,155 @@ test('closing after a lost submission keeps its possibly running batch in Librar
   }
 })
 
+test('a lost submission the server does not list yet holds new reviews and is resent unchanged', async () => {
+  const { dom, restore } = useDom()
+  const submitted = [], previews = []
+  const accepted = new Map()
+  let root
+  try {
+    root = await mountApp(dom, async (path, options) => {
+      if (path === '/api/apps/') return json([voiceRow, memoryRow])
+      if (path === '/api/apps/update-batches' && options.method === 'POST') {
+        const payload = JSON.parse(options.body)
+        submitted.push(payload)
+        if (submitted.length === 1) throw new TypeError('Failed to fetch')
+        const snapshot = { id: payload.id, phase: 'complete', updated_at: new Date().toISOString(), entries: payload.updates.map(update => ({
+          app_id: update.app_id, name: 'Voice', status: 'updated', error: '', error_code: null, retryable: false, warnings: [], version: '2.0.0', resolver_chat_id: null,
+        })) }
+        accepted.set(payload.id, snapshot)
+        return json(snapshot)
+      }
+      if (path === '/api/apps/update-batches') return json({ batches: [...accepted.values()] })
+      if (path.startsWith('/api/apps/update-batches/')) {
+        const id = path.split('/')[4]
+        return accepted.has(id) ? json(accepted.get(id)) : json({ detail: 'App update batch not found.' }, 404)
+      }
+      if (/^\/api\/apps\/(11|12)\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'none' })
+      if (/^\/api\/apps\/(11|12)\/update-candidate-preview/.test(path)) {
+        const id = Number(path.match(/apps\/(\d+)/)[1])
+        previews.push(id)
+        return json(candidate(id))
+      }
+      if (path === '/api/apps/install') throw new Error('A reviewed update must not be applied by the browser')
+      return null
+    })
+    const doc = dom.window.document
+    const modal = () => doc.querySelector('.st-update-review')
+    const sections = () => [...doc.querySelectorAll('.st-update-review-section h3')].map(node => node.textContent)
+    const close = () => act(async () => doc.querySelector('.st-update-review-actions .st-btn-ghost').click())
+    await act(async () => doc.querySelector('button[aria-label="Update Voice"]').click())
+    await act(async () => { doc.querySelector('.st-update-review-actions button.st-btn-primary').click(); await wait(20) })
+    assert.equal(submitted.length, 1)
+    assert.match(modal().textContent, /Could not confirm whether the updates started/)
+    await close()
+    assert.equal(modal(), null)
+    // Later reads find nothing yet: the approval stays pending.
+    await act(async () => { dom.window.dispatchEvent(new dom.window.Event('focus')); await wait(20) })
+    await act(async () => { dom.window.dispatchEvent(new dom.window.Event('focus')); await wait(20) })
+    assert.match(doc.querySelector('.st-update-batch-list')?.textContent || '', /Check update status/, 'Library keeps the pending approval')
+
+    // Neither another app's update nor Update all starts a new review.
+    previews.length = 0
+    await act(async () => { doc.querySelector('button[aria-label="Update Memory"]').click(); await wait(20) })
+    assert.deepEqual(sections(), ['Voice'], 'the pending approval reopens instead')
+    assert.match(modal().textContent, /may already be running/)
+    assert.deepEqual(previews, [], 'no new check ran')
+    await close()
+    // Update all counts the pending approval as running and waits for it.
+    assert.equal(doc.querySelector('button[aria-label^="Update all"]')?.disabled, true, 'Update all waits for the pending approval')
+    assert.deepEqual(previews, [])
+
+    // Reopening from Library reads its status again and keeps the same approval.
+    await act(async () => { doc.querySelector('.st-update-batch-list button').click(); await wait(20) })
+    assert.deepEqual(sections(), ['Voice'])
+    assert.match(modal().textContent, /has not received these updates yet/)
+    assert.equal(submitted.length, 1, 'reading status never resubmits')
+    await act(async () => { doc.querySelector('.st-update-review-actions button.st-btn-primary').click(); await wait(20) })
+    assert.equal(submitted.length, 2, 'Confirm resends once')
+    assert.deepEqual(submitted[1], submitted[0], 'the same id and the same reviewed updates')
+    assert.match(modal().textContent, /This app was updated/)
+    assert.deepEqual(previews, [], 'the resend needed no new check')
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+test('a submission still in flight after its dialog closed holds new reviews, then is resent unchanged', async () => {
+  const { dom, restore } = useDom()
+  const submitted = [], previews = []
+  const accepted = new Map()
+  let fail
+  let root
+  try {
+    root = await mountApp(dom, async (path, options) => {
+      if (path === '/api/apps/') return json([voiceRow, memoryRow])
+      if (path === '/api/apps/update-batches' && options.method === 'POST') {
+        const payload = JSON.parse(options.body)
+        submitted.push(payload)
+        if (submitted.length === 1) return new Promise((_resolve, reject) => { fail = reject })
+        const snapshot = { id: payload.id, phase: 'complete', updated_at: new Date().toISOString(), entries: payload.updates.map(update => ({
+          app_id: update.app_id, name: 'Voice', status: 'updated', error: '', error_code: null, retryable: false, warnings: [], version: '2.0.0', resolver_chat_id: null,
+        })) }
+        accepted.set(payload.id, snapshot)
+        return json(snapshot)
+      }
+      if (path === '/api/apps/update-batches') return json({ batches: [...accepted.values()] })
+      if (path.startsWith('/api/apps/update-batches/')) {
+        const id = path.split('/')[4]
+        return accepted.has(id) ? json(accepted.get(id)) : json({ detail: 'App update batch not found.' }, 404)
+      }
+      if (/^\/api\/apps\/(11|12)\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'none' })
+      if (/^\/api\/apps\/(11|12)\/update-candidate-preview/.test(path)) {
+        const id = Number(path.match(/apps\/(\d+)/)[1])
+        previews.push(id)
+        return json(candidate(id))
+      }
+      if (path === '/api/apps/install') throw new Error('A reviewed update must not be applied by the browser')
+      return null
+    })
+    const doc = dom.window.document
+    const modal = () => doc.querySelector('.st-update-review')
+    const sections = () => [...doc.querySelectorAll('.st-update-review-section h3')].map(node => node.textContent)
+    const close = () => act(async () => doc.querySelector('.st-update-review-actions .st-btn-ghost').click())
+    await act(async () => doc.querySelector('button[aria-label="Update Voice"]').click())
+    await act(async () => { doc.querySelector('.st-update-review-actions button.st-btn-primary').click(); await wait(20) })
+    assert.ok(fail, 'the submission is in flight')
+    await close()
+    assert.match(doc.querySelector('.st-update-batch-list')?.textContent || '', /Check update status/)
+
+    // While it is still being sent, neither another app's update nor Update
+    // all starts a review beside it: the busy approval reopens, and Update
+    // all waits for it.
+    previews.length = 0
+    await act(async () => { doc.querySelector('button[aria-label="Update Memory"]').click(); await wait(20) })
+    assert.deepEqual(sections(), ['Voice'], 'the in-flight approval reopens instead')
+    assert.match(modal().textContent, /Starting the confirmed updates/)
+    await close()
+    assert.equal(doc.querySelector('button[aria-label^="Update all"]')?.disabled, true, 'Update all waits for the busy approval')
+    assert.deepEqual(previews, [], 'no new check ran')
+    assert.equal(submitted.length, 1, 'no new approval was sent')
+
+    // The answer is lost and later reads find nothing: still the same approval.
+    await act(async () => { fail(new TypeError('Failed to fetch')); await wait(20) })
+    await act(async () => { dom.window.dispatchEvent(new dom.window.Event('focus')); await wait(20) })
+    assert.match(doc.querySelector('.st-update-batch-list')?.textContent || '', /Check update status/)
+    await act(async () => { doc.querySelector('.st-update-batch-list button').click(); await wait(20) })
+    assert.deepEqual(sections(), ['Voice'])
+    assert.match(modal().textContent, /has not received these updates yet/)
+    await act(async () => { doc.querySelector('.st-update-review-actions button.st-btn-primary').click(); await wait(20) })
+    assert.equal(submitted.length, 2, 'Confirm resends once')
+    assert.deepEqual(submitted[1], submitted[0], 'the same id and the same reviewed updates')
+    assert.match(modal().textContent, /This app was updated/)
+    assert.deepEqual(previews, [])
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
 test('a temporary Git failure in the preview is an ordinary error with Try again, not a rejection', async () => {
   const { dom, restore } = useDom()
   let root

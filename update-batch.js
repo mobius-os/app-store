@@ -211,7 +211,7 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
     if (uncertain) {
       // An approval that may already be running cannot be replaced by a new
       // review until its outcome is known.
-      emit({ error: 'The confirmed updates may already be running. Confirm again to resend the same request, or reopen Store to see their status before checking again.' })
+      emit({ error: 'The confirmed updates may already be running. Confirm again to resend the same request. A new check can start once their outcome is known.' })
       return
     }
     checkController = new AbortController()
@@ -361,13 +361,13 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
       try {
         snapshot = await read(id)
       } catch (error) {
-        // A submission whose answer was lost, read again later and still
-        // unknown to the server, never started: release it like a refusal.
+        // A submission whose answer was lost and that the server does not
+        // list yet has not arrived, but the original request may still
+        // arrive and start. The approval stays pending under its id until a
+        // snapshot shows it, or a definite refusal of a resend releases it
+        // here (that refusal does not seal the id on the server).
         if (error?.status === 404 && uncertain && state.batchId === id && state.phase === 'review') {
-          uncertain = false
-          awaitingCompletion.delete(id)
-          onRefused?.(id)
-          emit({ batchId: null, error: '' })
+          emit({ error: 'Möbius has not received these updates yet, but the earlier request may still arrive and start them. Confirm again to send the same request, or check their status later.' })
           return
         }
         throw error
