@@ -8,7 +8,7 @@ import {
   rankedApps, recentUpdates, sortCategoryApps, storeCategory, highestRated,
 } from '../domain.js'
 import { CategoryIcon, CategorySort } from './CategoryBrowse.jsx'
-import { CategoryList, CreatorStorefront, FeatureCard, Panel, RowShelf, SectionHead, hasFeatureArt } from './StoreSections.jsx'
+import { CategoryList, CreatorStorefront, FeatureCard, RowShelf, SectionHead, TabbedShelf, hasFeatureArt } from './StoreSections.jsx'
 import { Spotlight, listingFor } from './Spotlight.jsx'
 import { SelfUpdateRow } from './SelfUpdate.jsx'
 
@@ -490,13 +490,15 @@ export function CatalogList({
 
   if (discover) {
     const shown = new Set()
-    // The two panels sit side by side, so they show the same number of rows.
-    const ratedRows = editorialItems['top-rated'].slice(0, 4)
-    const pickRows = editorialItems.picks.slice(0, 4)
-    const panelRows = ratedRows.length && pickRows.length ? Math.max(3, Math.min(ratedRows.length, pickRows.length)) : 4
-    const topRated = ratedRows.slice(0, panelRows)
-    const picks = pickRows.slice(0, panelRows)
-    topRated.concat(picks).forEach((item) => shown.add(item.id))
+    // Our picks and Top rated share one shelf on the page background, two
+    // rows of three apps each; their titles become tabs once both exist.
+    const highlightTabs = [
+      { id: 'picks', title: 'Our picks', items: editorialItems.picks.slice(0, 6) },
+      { id: 'top-rated', title: 'Top rated', items: editorialItems['top-rated'].slice(0, 6) },
+    ].filter((tab) => tab.items.length)
+    const picks = highlightTabs.find((tab) => tab.id === 'picks')?.items || []
+    const topRated = highlightTabs.find((tab) => tab.id === 'top-rated')?.items || []
+    picks.concat(topRated).forEach((item) => shown.add(item.id))
     const updated = editorialItems.updated.filter((item) => !shown.has(item.id)).slice(0, 12)
     updated.forEach((item) => shown.add(item.id))
     const eligibleArrivals = editorialItems.arrivals.filter((item) => !shown.has(item.id))
@@ -508,17 +510,11 @@ export function CatalogList({
         {sectionBusy}
         <Spotlight appId={appId} token={token} spotlights={spotlights} onPick={onPick} initialItemId={spotlightBackItem}
           libraryRouteFor={libraryRouteFor} onOpenLibraryRoute={onOpenLibraryRoute} lifecycleById={lifecycleById} updateStages={updateStages} />
-        {topRated.length || picks.length ? (
-          <div className="st-panels">
-            {topRated.length ? (
-              <Panel id="top" title="Highest rated">
-                {topRated.map((item, index) => (
-                  <div className="st-ranked" key={item.id}><span className="st-rank" aria-hidden="true">{index + 1}</span>{renderCard(item, 'row', true)}</div>
-                ))}
-              </Panel>
-            ) : null}
-            {picks.length ? <Panel id="picks" title="Our picks">{picks.map(row)}</Panel> : null}
-          </div>
+        {picks.length || topRated.length ? (
+          <TabbedShelf id="highlights" label="Store highlights" tabs={highlightTabs} onSeeAll={onOpenCollection}
+            renderRow={(item, index, tab) => tab === 'picks' ? row(item) : (
+              <div className="st-ranked" key={item.id}><span className="st-rank" aria-hidden="true">{index + 1}</span>{renderCard(item, 'row', true)}</div>
+            )} />
         ) : null}
         {rankedShelf('trending', 'Trending')}
         {rankedShelf('most-downloaded', 'Most downloaded')}
