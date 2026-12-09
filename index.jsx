@@ -146,6 +146,7 @@ import {
   invitePrivatePerson,
   removePrivatePerson,
   stopPrivateShare,
+  reportUpdateBadge,
 } from './api.js'
 import { privateSharingProblem, sharedByText } from './private-sharing.js'
 import { usePrivateSharing } from './ui/usePrivateSharing.js'
@@ -2923,6 +2924,14 @@ export default function App({ appId, token }) {
   libraryCounts.invites = privateSharing.waiting
   const libraryCountsReady = initialChecksSettled && initialProviderSettled && selfUpdate.initialCheckSettled && !installedLoadError
   const libraryTabList = libraryTabsFor({ invites: privateSharing.invitesAvailable })
+  // The sidebar pill mirrors the Updates count once every check has settled,
+  // so it drops the moment an update finishes rather than at the daily check.
+  const reportedBadgeRef = useRef(null)
+  useEffect(() => {
+    if (!libraryCountsReady || reportedBadgeRef.current === libraryCounts.update) return
+    reportedBadgeRef.current = libraryCounts.update
+    reportUpdateBadge(appId, token, libraryCounts.update)
+  }, [libraryCountsReady, libraryCounts.update, appId, token])
   const libraryTab = query.trim() ? 'installed' : libraryTabFor(category, { invites: privateSharing.invitesAvailable })
   // Installed apps someone shared privately, by catalog item.
   const sharedFor = item => (item ? privateSharing.sharedBy.get(String(lifecycleById.get(item.id)?.installedApp?.id)) || null : null)

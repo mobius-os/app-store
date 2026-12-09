@@ -510,6 +510,20 @@ export async function fetchUpdateCheck(appId, token, candidateManifestUrl = '') 
   }
 }
 
+// Shows the Library's Updates count as the Store's sidebar pill (0 clears it).
+// The latest report wins: it carries no revision, because the device clock
+// and the daily check's server clock can't be ordered. A hint, never data: it
+// NEVER throws, and a Möbius without badges simply answers 404.
+export async function reportUpdateBadge(appId, token, count) {
+  try {
+    await fetch(`/api/apps/${appId}/badge`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ count }),
+    })
+  } catch {}
+}
+
 export async function loadProviderStatus(token, opts = {}) {
   const retries = opts.retries ?? 1
   const delayMs = opts.retryDelayMs ?? 250

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Notify once per distinct set of available App Store updates, and once per
-new private-app invite.
+new private-app invite. Each run also sets the Store's sidebar pill to the
+number of updates ready, the same count as the Library's Updates tab.
 
 The supervised runner supplies APP_TOKEN and the Store's numeric app id. The
 job never guesses from version labels: it uses each app's git-native
@@ -8,7 +9,7 @@ update-check result and stores only the last notified signature in Store-owned
 storage. Invites come from the platform's /api/private-invites; the ids already
 announced are remembered so each invite notifies once. A Möbius without that
 route simply sends no invite push. ``--dry-run`` prints the would-be payloads
-and never sends a push or writes state.
+and badge and never sends a push or writes state.
 """
 
 from __future__ import annotations
@@ -32,6 +33,8 @@ APP_ID = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("-") el
 # allows progress to continue beyond this value and is independent of api.js's
 # browser wall-clock deadline. A stalled probe is unknown and gets skipped.
 UPDATE_CHECK_SOCKET_TIMEOUT_SECONDS = 120
+# The Store checks its own update against its repository, like the open Store.
+STORE_SELF_MANIFEST_URL = "https://raw.githubusercontent.com/mobius-os/app-store/main/mobius.json"
 
 
 def catalog_manifest_urls():
@@ -78,18 +81,21 @@ def request(method: str, path: str, body=None, socket_timeout: float = 12):
 
 
 def available_updates():
+  """Every installed app with an update ready, the Store itself included.
+
+  Each entry is {id, name, revision, store, conflict}: ``store`` marks the
+  Store's own update and ``conflict`` one that waits on local changes. A probe
+  that fails or stalls is unknown and left out.
+  """
   apps = request("GET", "/api/apps/") or []
   catalog_urls = catalog_manifest_urls()
-  candidates = [app for app in apps if (
-    app.get("manifest_url") and int(app.get("id") or 0) != int(APP_ID)
-  )]
+  candidates = [app for app in apps if app.get("manifest_url")]
 
   def probe(app):
-    if not app.get("manifest_url") or int(app.get("id") or 0) == int(APP_ID):
-      return None
     try:
+      is_store = int(app.get("id") or 0) == int(APP_ID)
       manifest_id = str((app.get("source_manifest") or {}).get("id") or "")
-      candidate_url = catalog_urls.get(manifest_id, "")
+      candidate_url = STORE_SELF_MANIFEST_URL if is_store else catalog_urls.get(manifest_id, "")
       query = (
         "?" + urllib.parse.urlencode({"manifest_url": candidate_url})
         if candidate_url else ""
@@ -105,12 +111,33 @@ def available_updates():
         "id": int(app["id"]),
         "name": str(app.get("name") or app.get("slug") or "App"),
         "revision": str(check.get("candidate_source_digest") or check.get("upstream_version") or "available"),
+        "store": is_store,
+        "conflict": check.get("pending_update_state") == "needs_resolution",
       }
     return None
 
   with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
     updates = [item for item in pool.map(probe, candidates) if item]
   return sorted(updates, key=lambda item: item["id"])
+
+
+def badge_count(updates) -> int:
+  """What the Library's Updates tab counts: ready updates, the Store's own
+  included; one that waits on local changes sits in Needs you instead."""
+  return sum(1 for item in updates if not item.get("conflict"))
+
+
+def report_badge(count: int, dry_run: bool) -> None:
+  """Show the count as the Store's sidebar pill (0 clears it). The open Store
+  reports the same count; the latest report wins. A Möbius without badges
+  answers 404; that's fine."""
+  if dry_run:
+    print(json.dumps({"badge": count}))
+    return
+  try:
+    request("PUT", f"/api/apps/{APP_ID}/badge", {"count": count})
+  except (OSError, ValueError, urllib.error.HTTPError):
+    pass
 
 
 INVITE_STATE = "invite-notifications.json"
@@ -205,9 +232,15 @@ def main() -> int:
   except (OSError, ValueError, urllib.error.HTTPError):
     pass
   try:
-    updates = available_updates()
+    found = available_updates()
   except (OSError, ValueError, urllib.error.HTTPError):
     return 0
+  report_badge(badge_count(found), args.dry_run)
+  # The push covers other apps; the Store's own update shows inside the Store.
+  updates = [
+    {"id": item["id"], "name": item["name"], "revision": item["revision"]}
+    for item in found if not item.get("store")
+  ]
   if not updates:
     return 0
   signature = hashlib.sha256(json.dumps(updates, sort_keys=True).encode()).hexdigest()

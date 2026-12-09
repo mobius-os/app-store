@@ -49,6 +49,8 @@ class UpdateNotifierTests(unittest.TestCase):
         "id": 7,
         "name": "Workout",
         "revision": "3.5.5",
+        "store": False,
+        "conflict": False,
       }])
 
     self.assertEqual(
@@ -81,7 +83,7 @@ class UpdateNotifierTests(unittest.TestCase):
       notifier, "request", side_effect=request,
     ):
       self.assertEqual(notifier.available_updates(), [{
-        "id": 8, "name": "Ready", "revision": "2.0.0",
+        "id": 8, "name": "Ready", "revision": "2.0.0", "store": False, "conflict": False,
       }])
 
     self.assertEqual(
@@ -90,7 +92,7 @@ class UpdateNotifierTests(unittest.TestCase):
 
   def test_unchanged_update_set_does_not_repeat_notification(self):
     updates = [{
-      "id": "7", "name": "Atlas", "candidate": "digest", "pending": "none",
+      "id": 7, "name": "Atlas", "revision": "digest", "store": False, "conflict": False,
     }]
     calls = []
     state = {}
@@ -122,6 +124,110 @@ class UpdateNotifierTests(unittest.TestCase):
     )
 
 
+class UpdateBadgeTests(unittest.TestCase):
+  """Each run sets the Store's sidebar pill to the Updates tab's count."""
+
+  def run_job(self, found, *, argv=("notify-updates.py", "39"), badge_error=None):
+    calls = []
+
+    def request(method, path, body=None, socket_timeout=None):
+      calls.append((method, path, body))
+      if path == "/api/private-invites":
+        return {"invites": []}
+      if path == "/api/apps/39/badge" and badge_error:
+        raise badge_error
+      if method == "GET":
+        return {}
+      return {}
+
+    with mock.patch.object(notifier, "TOKEN", "scoped-token"), mock.patch.object(
+      notifier, "available_updates", return_value=found,
+    ), mock.patch.object(notifier, "request", side_effect=request), mock.patch.object(
+      notifier.sys, "argv", list(argv),
+    ):
+      self.assertEqual(notifier.main(), 0)
+    return calls
+
+  def update(self, app_id, name, *, store=False, conflict=False):
+    return {"id": app_id, "name": name, "revision": "d", "store": store, "conflict": conflict}
+
+  def badges(self, calls):
+    return [body for method, path, body in calls if path == "/api/apps/39/badge"]
+
+  def test_badge_counts_ready_updates_including_the_store_but_not_conflicts(self):
+    calls = self.run_job([
+      self.update(7, "Atlas"),
+      self.update(8, "Notes", conflict=True),
+      self.update(39, "App Store", store=True),
+    ])
+
+    self.assertEqual(self.badges(calls), [{"count": 2}])
+
+  def test_no_updates_clears_the_badge(self):
+    calls = self.run_job([])
+
+    self.assertEqual([badge["count"] for badge in self.badges(calls)], [0])
+
+  def test_the_push_leaves_out_the_stores_own_update(self):
+    calls = self.run_job([self.update(7, "Atlas"), self.update(39, "App Store", store=True)])
+
+    [push] = [body for method, path, body in calls if path == "/api/notifications/send"]
+    self.assertEqual(push["title"], "1 app update available")
+    self.assertIn("Atlas", push["body"])
+    self.assertNotIn("App Store", push["body"])
+
+  def test_only_the_store_updating_sends_no_push(self):
+    calls = self.run_job([self.update(39, "App Store", store=True)])
+
+    self.assertEqual([body["count"] for body in self.badges(calls)], [1])
+    self.assertFalse([path for _, path, _ in calls if path == "/api/notifications/send"])
+
+  def test_a_moebius_without_badges_still_gets_the_push(self):
+    error = urllib.error.HTTPError("/api/apps/39/badge", 404, "Not Found", {}, None)
+    calls = self.run_job([self.update(7, "Atlas")], badge_error=error)
+
+    self.assertEqual(len([path for _, path, _ in calls if path == "/api/notifications/send"]), 1)
+
+  def test_dry_run_prints_the_badge_and_sets_nothing(self):
+    with mock.patch("builtins.print") as printed:
+      calls = self.run_job([self.update(7, "Atlas")], argv=("notify-updates.py", "39", "--dry-run"))
+
+    self.assertEqual(self.badges(calls), [])
+    self.assertIn('{"badge": 1}', [call.args[0] for call in printed.call_args_list])
+
+  def test_the_store_checks_itself_against_its_own_repository(self):
+    paths = []
+
+    def request(method, path, body=None, socket_timeout=None):
+      paths.append(path)
+      if path == "/api/apps/":
+        return [{"id": 39, "name": "App Store", "manifest_url": "https://example.test/store/mobius.json"}]
+      return {"update_available": True, "pending_update_state": "none", "upstream_version": "1.29.0"}
+
+    with mock.patch.object(notifier, "APP_ID", "39"), mock.patch.object(
+      notifier, "request", side_effect=request,
+    ):
+      [update] = notifier.available_updates()
+
+    self.assertTrue(update["store"])
+    query = urllib.parse.urlencode({"manifest_url": notifier.STORE_SELF_MANIFEST_URL})
+    self.assertEqual(paths[1], f"/api/apps/39/update-check?{query}")
+
+  def test_an_update_waiting_on_local_changes_is_a_conflict(self):
+    def request(method, path, body=None, socket_timeout=None):
+      if path == "/api/apps/":
+        return [{"id": 7, "name": "Atlas", "manifest_url": "https://example.test/atlas/mobius.json"}]
+      return {"update_available": True, "pending_update_state": "needs_resolution"}
+
+    with mock.patch.object(notifier, "APP_ID", "39"), mock.patch.object(
+      notifier, "request", side_effect=request,
+    ):
+      [update] = notifier.available_updates()
+
+    self.assertTrue(update["conflict"])
+    self.assertEqual(notifier.badge_count([update]), 0)
+
+
 class InviteNotifierTests(unittest.TestCase):
   """A new private-app invite pushes once; nothing else ever re-announces it."""
 
@@ -141,6 +247,8 @@ class InviteNotifierTests(unittest.TestCase):
       if path == "/api/notifications/send":
         sent.append(body)
         return {"id": "notification"}
+      if path == "/api/apps/39/badge":
+        return {}
       raise AssertionError(f"unexpected {method} {path}")
 
     with mock.patch.object(notifier, "TOKEN", "scoped-token"), mock.patch.object(
@@ -213,7 +321,7 @@ class InviteNotifierTests(unittest.TestCase):
 
     self.assertEqual(sent, [])
     self.assertEqual(storage, {})
-    self.assertIn("@maya-dev shared Trip Splitter with you", printed.call_args.args[0])
+    self.assertIn("@maya-dev shared Trip Splitter with you", printed.call_args_list[0].args[0])
 
   def test_a_failed_push_is_not_remembered_and_updates_still_run(self):
     storage = {}
