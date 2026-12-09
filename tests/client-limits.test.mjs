@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import test, { mock } from 'node:test'
 import {
   fetchCatalog, fetchManifest, fetchUpdateCheck, loadInstalledApps, loadProviderStatus,
-  loadUpdateCandidatePreview, READ_DEADLINE_MS, UPDATE_CHECK_DEADLINE_MS,
+  loadUpdateCandidatePreview, READ_DEADLINE_MS, reportUpdateBadge, UPDATE_CHECK_DEADLINE_MS,
 } from '../api.js'
 import { sleep } from '../sleep.js'
 import { LISTING_LIMITS } from '../constants.js'
@@ -292,4 +292,23 @@ test('catalog trims and deduplicates categories and setup without guessed non-La
   assert.deepEqual(item.categories, ['System'])
   assert.ok(isSystemCatalogItem(item))
   assert.deepEqual(item.setup, { ...setup, section: 'models', fields: ['模型', '界'.repeat(48)] })
+})
+
+test('the update count reaches the Store\'s own sidebar badge', async () => {
+  const calls = []
+  await withFetch(async (url, init) => {
+    calls.push({ url, init })
+    return new Response(null, { status: 200 })
+  }, () => reportUpdateBadge(7, 'app-token', 3))
+
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].url, '/api/apps/7/badge')
+  assert.equal(calls[0].init.method, 'PUT')
+  assert.equal(calls[0].init.headers.Authorization, 'Bearer app-token')
+  assert.deepEqual(JSON.parse(calls[0].init.body), { count: 3 })
+})
+
+test('a badge report that fails never breaks the Store', async () => {
+  await withFetch(async () => { throw new TypeError('offline') },
+    () => assert.doesNotReject(reportUpdateBadge(7, 'app-token', 0)))
 })
