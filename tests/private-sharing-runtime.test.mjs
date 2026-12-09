@@ -407,6 +407,51 @@ test('Sent loads on demand, reports only supported invitation outcomes, and can 
   }
 })
 
+test('Sent without private access rechecks on Refresh and on coming back from Settings', async () => {
+  const env = useDom()
+  let store
+  let access = false
+  const sharesRead = () => store.requests.filter(([, path]) => path === '/api/private-shares').length
+  try {
+    store = await mountStore(env, {
+      routes(method, path) {
+        if (path === '/api/private-invites') return json({ invites: [] })
+        if (path === '/api/private-invites/received') return json({ apps: [] })
+        if (path === '/api/private-shares') return json({
+          github: { connected: true, private_access: access },
+          shares: [{ app_id: 16, app_name: 'Pocket List', people_available: access,
+            sent_invites: [{ login: 'pal', status: access ? 'invited' : 'unknown', invited_at: ago(1) }] }],
+        })
+      },
+    })
+    await click(env.doc.querySelector('[data-library-tab="invites"]'))
+    await click(button(env.doc, 'Sent'))
+    await settle()
+    assert.match(env.doc.body.textContent, /Connect GitHub with private access/)
+    assert.ok(button(env.doc, 'Refresh'), 'the owner can recheck after connecting')
+    const before = sharesRead()
+    await click(button(env.doc, 'Refresh'))
+    await settle()
+    assert.equal(sharesRead(), before + 1)
+    assert.match(env.doc.body.textContent, /Connect GitHub with private access/)
+    // Connecting happens in Settings, outside the Store; coming back rechecks.
+    access = true
+    await act(async () => { env.dom.window.dispatchEvent(new env.dom.window.Event('focus')) })
+    await settle()
+    assert.doesNotMatch(env.doc.body.textContent, /Connect GitHub with private access/)
+    const pills = [...env.doc.querySelectorAll('[aria-label="Sent invitations"] .st-pv-pill')]
+    assert.deepEqual(pills.map(pill => pill.textContent), ['Pending'])
+    // With access on, returning no longer re-reads without a throttle.
+    const settled = sharesRead()
+    await act(async () => { env.dom.window.dispatchEvent(new env.dom.window.Event('focus')) })
+    await settle()
+    assert.equal(sharesRead(), settled)
+  } finally {
+    if (store) await act(async () => store.root.unmount())
+    env.restore()
+  }
+})
+
 test('on a Möbius without the routes there is no Invites tab and no Share privately', async () => {
   const env = useDom()
   let store

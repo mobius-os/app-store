@@ -97,11 +97,27 @@ function SentInvites({ shares, onRefresh, onOpenGithubSettings, token }) {
   const incomplete = shares.items.some(share => !share.peopleAvailable)
   const canCheck = shares.github?.privateAccess
   const loading = shares.available === null && !shares.error
+  // Without private access the owner leaves for Settings › GitHub; coming
+  // back re-reads, so the notice clears once access is on. That read asks
+  // only Möbius (GitHub isn't called without access), so no throttle.
+  const awaitingAccess = shares.available === true && !canCheck
+  useEffect(() => {
+    if (!awaitingAccess) return undefined
+    const onReturn = () => {
+      if (document.visibilityState !== 'hidden') void onRefresh()
+    }
+    window.addEventListener('focus', onReturn)
+    document.addEventListener('visibilitychange', onReturn)
+    return () => {
+      window.removeEventListener('focus', onReturn)
+      document.removeEventListener('visibilitychange', onReturn)
+    }
+  }, [awaitingAccess, onRefresh])
   return (
     <>
       <div className="st-libbar">
         <p>Invitations you’ve sent for private apps.</p>
-        {canCheck || shares.error ? (
+        {shares.available !== false ? (
           <Go label={shares.loading ? 'Checking…' : 'Refresh'} disabled={shares.loading} onClick={onRefresh} />
         ) : null}
       </div>

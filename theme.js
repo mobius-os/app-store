@@ -2924,7 +2924,7 @@ button.st-dh-dev:hover { text-decoration: underline; }
 .st-pv-go:disabled { opacity: .55; cursor: default; }
 button.st-pv-go:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
 @media (hover: hover) { button.st-pv-go:hover:not(:disabled) { text-decoration: underline; } }
-.st-pv-switch { display: inline-flex; gap: 2px; padding: 2px; margin-bottom: 10px; border-radius: 12px; background: var(--surface-2); }
+.st-pv-switch { display: inline-flex; gap: 2px; padding: 2px; margin-bottom: 10px; border-radius: 12px; background: var(--surface); }
 .st-pv-switch button { min-height: 44px; padding: 0 16px; border: 0; border-radius: 10px; background: transparent; color: var(--muted); font: 650 14px var(--font); cursor: pointer; }
 .st-pv-switch button[aria-pressed="true"] { background: var(--bg); color: var(--text); box-shadow: inset 0 0 0 1px var(--border); }
 .st-pv-switch button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
