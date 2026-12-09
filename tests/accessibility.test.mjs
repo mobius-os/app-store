@@ -179,9 +179,9 @@ test('Updates rows and bulk review use the same group; Library navigation uses u
   assert.match(catalogList, /tab === 'update' \? groupItems\('updates'\)/)
 })
 
-test('Discover leads with the Spotlight carousel, then featured cards, rated and picked panels, rankings, honest shelves and categories', () => {
+test('Discover leads with the Spotlight carousel, then the Our picks / Top rated shelf, rankings, honest shelves and categories', () => {
   const home = catalogList.slice(catalogList.indexOf('if (discover) {'))
-  const order = ['<Spotlight ', 'title="Highest rated"', 'title="Our picks"', "rankedShelf('trending'", "rankedShelf('most-downloaded'", 'id="updated"', 'id="arrivals"', '<CategoryList ']
+  const order = ["title: 'Our picks'", "title: 'Top rated'", '<Spotlight ', '<TabbedShelf ', "rankedShelf('trending'", "rankedShelf('most-downloaded'", 'id="updated"', 'id="arrivals"', '<CategoryList ']
     .map(marker => home.indexOf(marker))
   assert.ok(order.every(index => index >= 0), String(order))
   assert.deepEqual([...order].sort((a, b) => a - b), order)

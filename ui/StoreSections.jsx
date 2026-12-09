@@ -67,12 +67,55 @@ export function RowShelf({ id, title, sub, items, renderRow, onSeeAll }) {
   )
 }
 
-// A titled panel of a few rows (Highest rated, Our picks).
-export function Panel({ id, title, children }) {
+// One shelf whose heading is a row of tabs (Our picks, Top rated): the
+// titles themselves switch the rows below, which sit on the page like every
+// other shelf instead of in a boxed panel. A single tab is a plain heading.
+export function TabbedShelf({ id, label, tabs, renderRow, onSeeAll }) {
+  const [selected, setSelected] = useState(tabs[0]?.id)
+  const tabRefs = useRef({})
+  const current = tabs.find((tab) => tab.id === selected) || tabs[0]
+  if (!current) return null
+  const tabbed = tabs.length > 1
+  const tabId = (tab) => `st-tabshelf-${id}-${tab.id}`
+  const choose = (index) => {
+    const tab = tabs[(index + tabs.length) % tabs.length]
+    setSelected(tab.id)
+    tabRefs.current[tab.id]?.focus()
+  }
+  const onKeyDown = (event, index) => {
+    const target = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: tabs.length - 1 }[event.key]
+    if (target === undefined) return
+    event.preventDefault()
+    choose(target)
+  }
   return (
-    <section className="st-panel" aria-labelledby={`st-panel-${id}`}>
-      <h2 id={`st-panel-${id}`} className="st-panel-title">{title}</h2>
-      <div className="st-panel-rows">{children}</div>
+    <section className="st-sec st-tabshelf" aria-label={tabbed ? label : undefined} aria-labelledby={tabbed ? undefined : tabId(current)}>
+      <div className="st-sh">
+        {tabbed ? (
+          <div className="st-tabshelf-tabs" role="tablist" aria-label={label}>
+            {tabs.map((tab, index) => {
+              const active = tab.id === current.id
+              return (
+                <button key={tab.id} type="button" role="tab" id={tabId(tab)} className="st-tabshelf-tab"
+                  aria-selected={active} aria-controls={`${tabId(tab)}-panel`} tabIndex={active ? 0 : -1}
+                  ref={(node) => { tabRefs.current[tab.id] = node }}
+                  onClick={() => setSelected(tab.id)} onKeyDown={(event) => onKeyDown(event, index)}>
+                  {tab.title}
+                </button>
+              )
+            })}
+          </div>
+        ) : <h2 id={tabId(current)} className="st-sh-title">{current.title}</h2>}
+        <div className="st-sh-tools">
+          {onSeeAll ? (
+            <button type="button" className="st-see" data-focus-return={`see-all:${current.id}`}
+              onClick={() => onSeeAll(current.id)} aria-label={`See all ${current.title}`}>See all</button>
+          ) : null}
+        </div>
+      </div>
+      <div role={tabbed ? 'tabpanel' : undefined} id={`${tabId(current)}-panel`} aria-labelledby={tabbed ? tabId(current) : undefined} className="st-tabshelf-panel" key={current.id}>
+        <div className="st-grid3">{current.items.map((item, index) => renderRow(item, index, current.id))}</div>
+      </div>
     </section>
   )
 }
