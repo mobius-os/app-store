@@ -229,7 +229,7 @@ function ReviewEntry({ entry, locked, onRetry, onAskAgent, onResolveOne, onOpenC
 
 // The review, its confirmation and the server batch's live progress share one
 // dialog. Closing it never cancels server work; reopening shows the progress.
-export function UpdateReviewModal({ review, agentReviewing = false, onClose, onConfirm, onRetry, onResolveAll, onResolveOne, onOpenChat, onAskAgent, onOpenBatch }) {
+export function UpdateReviewModal({ review, agentReviewing = false, onClose, onConfirm, onRetry, onResolveAll, onResolveOne, onOpenChat, onAskAgent, onOpenBatch, storeFollows = null }) {
   const dialogRef = useRef(null)
   const closeRef = useRef(null)
   const openerRef = useRef(null)
@@ -317,6 +317,13 @@ export function UpdateReviewModal({ review, agentReviewing = false, onClose, onC
                 <button type="button" className="st-btn st-btn-secondary" onClick={() => onOpenBatch(review.runningBatchId)}>View progress</button>
               ) : null}
             </div>
+          ) : null}
+          {storeFollows && !hasResults ? (
+            <p className="st-update-review-notice">
+              {storeFollows === 'install'
+                ? 'The App Store updates too, last, once these apps finish.'
+                : 'The App Store’s update opens for you to review once these apps finish.'}
+            </p>
           ) : null}
           {entries.map(entry => (
             <ReviewEntry key={entry.item.id} entry={entry} locked={locked}
