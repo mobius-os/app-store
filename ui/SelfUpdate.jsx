@@ -19,7 +19,9 @@ import { LibraryUpdateInfo } from './LibraryUpdateInfo.jsx'
 // conflict) and counts toward Update all. Nothing shows while the Store is
 // current or the check fails. The row's Update and its What's new open the
 // update sheet with the release details (version, date, changes, access); the
-// sheet's Update installs. Library Updates may ask for the notes up front.
+// sheet's Update installs. Update all treats the Store like any other app: a
+// verified release with the same access installs without the sheet. Library
+// Updates may ask for the notes up front.
 export function useSelfUpdate({ appId, token, readLibraryNotes = false }) {
   const [review, setReview] = useState(null)
   const [showReview, setShowReview] = useState(false)
@@ -141,8 +143,13 @@ export function useSelfUpdate({ appId, token, readLibraryNotes = false }) {
     }
   }
 
-  // Every update is reviewed in the sheet first, wherever Update was pressed;
-  // the press inside the sheet installs the reviewed contract.
+  // A verified release whose access stays the same needs no review, as in
+  // Update all's batch for every other app.
+  const installsWithoutReview = kind === 'update' && ['idle', 'error'].includes(phase)
+    && !reviewUnavailable && !accessRowsMissing && !needsAccessReview
+
+  // The row's Update is reviewed in the sheet first; the press inside the
+  // sheet installs the reviewed contract.
   const update = async () => {
     if (!panelOpen || (needsAccessReview && !showReview)) {
       openPanel()
@@ -150,6 +157,18 @@ export function useSelfUpdate({ appId, token, readLibraryNotes = false }) {
     }
     // Without a verified preview there is no exact candidate to install.
     if (reviewUnavailable || accessRowsMissing) return
+    await install()
+  }
+
+  // Update all: install a same-access release directly; anything else opens
+  // the sheet for the owner to review.
+  const updateWithAll = async () => {
+    if (kind !== 'update') return
+    if (!installsWithoutReview) { openPanel(); return }
+    await install()
+  }
+
+  const install = async () => {
     setPhase('updating'); setMsg('')
     try {
       const result = await installApp({
@@ -198,6 +217,7 @@ export function useSelfUpdate({ appId, token, readLibraryNotes = false }) {
     notes: notesKey && notes.key === notesKey ? notes : {
       status: notesKey ? (showNotes ? 'loading' : 'idle') : 'error', items: [], releasedAt: '',
     },
+    installsWithoutReview, updateWithAll,
     panelOpen, setPanelOpen, openPanel, update, resolve, choosingAgent, setChoosingAgent, token,
   }
 }

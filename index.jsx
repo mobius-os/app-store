@@ -2857,22 +2857,26 @@ export default function App({ appId, token }) {
   })
   const bulkUpdateDisabled = busy || resolvingAll || !!checkingUpdateItemId || !!installedLoadError || !!updateTransaction
   const selfAfterBatchRef = useRef(false)
+  // The Store's own same-access update belongs to this group too.
+  const selfSameAccess = selfInUpdateAll && selfUpdate.installsWithoutReview
+  const sameAccessCount = sameAccessUpdateItems.length + (selfSameAccess ? 1 : 0)
   const handleUpdateSameAccess = () => {
-    if (!sameAccessUpdateItems.length || bulkUpdateDisabled || updateBatchRef.current) return
-    selfAfterBatchRef.current = false
+    if (!sameAccessCount || bulkUpdateDisabled || updateBatchRef.current) return
+    if (!sameAccessUpdateItems.length) return selfUpdate.updateWithAll()
+    selfAfterBatchRef.current = selfSameAccess
     return openUpdateBatch()?.check(sameAccessUpdateItems)
   }
   const handleUpdateAll = async () => {
     if (!updateAllCount || busy || updateBatchRef.current || installedLoadError) return
     if (tab !== 'library' || libraryTab !== 'update') { closeDetail(); selectTab('library'); setCategory('update') }
-    if (!updateItems.length) { selfUpdate.openPanel(); return }
+    if (!updateItems.length) { await selfUpdate.updateWithAll(); return }
     selfAfterBatchRef.current = selfInUpdateAll
     await openUpdateBatch()?.check(updateItems)
   }
   useEffect(() => {
     if (!selfAfterBatchRef.current || updateTransaction || runningBatches.length || checkingAllUpdates) return
     selfAfterBatchRef.current = false
-    if (selfUpdate.kind === 'update') selfUpdate.openPanel()
+    void selfUpdate.updateWithAll()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [updateTransaction, runningBatches.length, checkingAllUpdates])
 
@@ -3704,7 +3708,7 @@ export default function App({ appId, token }) {
                   {showLibraryTabs && libraryTab === 'update' ? (
                     <div className="st-libbar">
                       <p>{selfListedInUpdates
-                        ? 'Review releases and access changes before updating. In a group, the App Store update is reviewed separately and goes last.'
+                        ? 'Review releases and access changes before updating. Update all includes the App Store, which updates last.'
                         : `${libraryCounts.update === 1 ? '1 update' : `${libraryCounts.update} updates`}`}</p>
                       {updateAllCount > 0 ? <UpdateAllButton count={updateAllCount}
                         state={checkingAllUpdates ? 'checking' : (transactionProgress || backgroundProgress) ? 'updating' : 'idle'}
@@ -3804,11 +3808,11 @@ export default function App({ appId, token }) {
                     selfUpdate={showLibraryTabs && libraryTab === selfLibraryTab ? selfUpdate : null}
                     libraryTab={tab === 'library' ? libraryTab : null}
                     libraryGroups={tab === 'library' ? libraryGroups : null}
-                    sameAccessAction={libraryTab === 'update' && sameAccessUpdateItems.length > 0 && sameAccessUpdateItems.length < updateAllCount ? (
+                    sameAccessAction={libraryTab === 'update' && sameAccessCount > 0 && sameAccessCount < updateAllCount ? (
                       <button type="button" className="st-see" data-focus-return="library-updates-same"
                         onClick={handleUpdateSameAccess} disabled={bulkUpdateDisabled || checkingAllUpdates}
-                        aria-label={`Review and update ${sameAccessUpdateItems.length === 1 ? 'the app that keeps' : `${sameAccessUpdateItems.length} apps that keep`} the same access`}>
-                        Update {sameAccessUpdateItems.length}
+                        aria-label={`Review and update ${sameAccessCount === 1 ? 'the app that keeps' : `${sameAccessCount} apps that keep`} the same access`}>
+                        Update {sameAccessCount}
                       </button>
                     ) : null}
                     appId={appId}
@@ -3979,6 +3983,7 @@ export default function App({ appId, token }) {
           onOpenChat={openChat}
           onAskAgent={handleAgentUpdateReview}
           onOpenBatch={handleOpenRunningBatch}
+          storeFollows={selfAfterBatchRef.current ? (selfUpdate.installsWithoutReview ? 'install' : 'review') : null}
         />
       )}
 
