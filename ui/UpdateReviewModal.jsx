@@ -231,7 +231,9 @@ function ReviewEntry({ entry, locked, onRetry, onAskAgent, onResolveOne, onOpenC
 // dialog. Closing it never cancels server work; reopening shows the progress.
 // `storeFollows` says the App Store's own update follows this review:
 // 'install' (verified, same access) or 'review' (opens its own sheet).
-export function UpdateReviewModal({ review, agentReviewing = false, onClose, onConfirm, onRetry, onResolveAll, onResolveOne, onOpenChat, onAskAgent, onOpenBatch, storeFollows = null, onConfirmStore }) {
+// `storeWaits`: the work finished, and the Store waits for these results to
+// close so reloading it does not erase them.
+export function UpdateReviewModal({ review, agentReviewing = false, onClose, onConfirm, onRetry, onResolveAll, onResolveOne, onOpenChat, onAskAgent, onOpenBatch, storeFollows = null, storeWaits = false, onConfirmStore }) {
   const dialogRef = useRef(null)
   const closeRef = useRef(null)
   const openerRef = useRef(null)
@@ -323,15 +325,19 @@ export function UpdateReviewModal({ review, agentReviewing = false, onClose, onC
               ) : null}
             </div>
           ) : null}
-          {storeFollows && !hasResults ? (
+          {storeFollows && (!hasResults || storeWaits) ? (
             <p className="st-update-review-notice">
-              {storeOnly
+              {storeWaits
                 ? storeFollows === 'install'
-                  ? 'The App Store’s update is verified and keeps the same access.'
-                  : 'The App Store’s update needs your review before it installs.'
-                : storeFollows === 'install'
-                  ? 'The App Store updates too, last, once these apps finish.'
-                  : 'The App Store’s update opens for you to review once these apps finish.'}
+                  ? 'The App Store updates when you close these results.'
+                  : 'The App Store’s update opens for you to review when you close these results.'
+                : storeOnly
+                  ? storeFollows === 'install'
+                    ? 'The App Store’s update is verified and keeps the same access.'
+                    : 'The App Store’s update needs your review before it installs.'
+                  : storeFollows === 'install'
+                    ? 'The App Store updates too, last, once these apps finish.'
+                    : 'The App Store’s update opens for you to review once these apps finish.'}
             </p>
           ) : null}
           {entries.map(entry => (

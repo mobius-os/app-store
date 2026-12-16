@@ -164,6 +164,12 @@ export function useSelfUpdate({ appId, token, readLibraryNotes = false }) {
   // A verified release whose access stays the same needs no review, as in
   // Update all's batch for every other app.
   const installsWithoutReview = kind === 'update' && ['idle', 'error'].includes(phase) && accessChange === 'unchanged'
+  // What Update all would do with the Store now. A review that is confirmed
+  // keeps this, so the Store later does what the owner was shown: install
+  // this exact candidate, or open the sheet.
+  const updateAllAction = installsWithoutReview
+    ? { action: 'install', candidate: `${upstreamCommit}:${review.candidate.source_digest}:${review.preview.capability_digest}` }
+    : { action: 'review', candidate: null }
 
   // The row's Update is reviewed in the sheet first; the press inside the
   // sheet installs the reviewed contract.
@@ -177,11 +183,12 @@ export function useSelfUpdate({ appId, token, readLibraryNotes = false }) {
     await install()
   }
 
-  // Update all: install a same-access release directly; anything else opens
-  // the sheet for the owner to review.
-  const updateWithAll = async () => {
+  // Update all: install the same-access release the owner confirmed. A
+  // confirmed review, or a candidate that changed or lost its same access
+  // since, opens the sheet instead.
+  const updateWithAll = async (confirmed = updateAllAction) => {
     if (kind !== 'update') return
-    if (!installsWithoutReview) { openPanel(); return }
+    if (confirmed.action !== 'install' || confirmed.candidate !== updateAllAction.candidate) { openPanel(); return }
     await install()
   }
 
@@ -234,7 +241,7 @@ export function useSelfUpdate({ appId, token, readLibraryNotes = false }) {
     notes: notesKey && notes.key === notesKey ? notes : {
       status: notesKey ? (showNotes ? 'loading' : 'idle') : 'error', items: [], releasedAt: '',
     },
-    installsWithoutReview, updateWithAll,
+    installsWithoutReview, updateAllAction, updateWithAll,
     panelOpen, setPanelOpen, openPanel, update, resolve, choosingAgent, setChoosingAgent, token,
   }
 }
