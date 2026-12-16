@@ -177,9 +177,10 @@ class FakeMoebius:
         raise self.badge_error
       self.badge_reports.append(body)
       stored = self.badge["revision"]
-      if stored is None or body["revision"] > stored:
+      applied = stored is None or body["revision"] > stored
+      if applied:
         self.badge = dict(body)
-      return {}
+      return {**self.badge, "applied": applied}
     if path == "/api/notifications/send":
       self.sent.append(body)
       return {"id": "notification"}
@@ -339,6 +340,16 @@ class LibraryUpdatesTests(unittest.TestCase):
 
     self.assertEqual(raced, [platform.STATE_PATH])
     self.assertEqual(platform.badge["count"], 1)
+
+  def test_a_record_restored_behind_the_badge_catches_up(self):
+    platform = FakeMoebius([installed(7, "Atlas")], {7: CURRENT})
+    platform.badge = {"count": 4, "revision": 50}
+    platform.files[platform.STATE_PATH] = {"generation": 2, "apps": {"7": {"place": "ready", "generation": 1}}}
+    platform.versions[platform.STATE_PATH] = 1
+    platform.run()
+
+    self.assertEqual(platform.badge["count"], 0)
+    self.assertGreater(platform.state()["generation"], 50)
 
   def test_the_push_leaves_out_the_stores_own_update(self):
     platform = FakeMoebius([installed(7, "Atlas"), STORE], {7: READY, 39: READY}).run()

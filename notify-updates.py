@@ -340,10 +340,21 @@ def report_library_updates(generation, present, checked, dry_run: bool) -> None:
     print(json.dumps({"badge": ready_update_count(state)}))
     return
   state = edit_library_updates(lambda current: merge_library_updates(current, generation, checks, present))
-  if state is not None:
-    request("PUT", f"/api/apps/{APP_ID}/badge", {
-      "count": ready_update_count(state), "revision": state["generation"],
+  stored = publish_badge(state) if state else None
+  # A newer report landed first, or the record came back from a backup behind
+  # the badge: report the latest record once, past both.
+  if isinstance(stored, dict) and stored.get("applied") is False and isinstance(stored.get("revision"), int):
+    state = edit_library_updates(lambda current: {
+      **current, "generation": max(current["generation"], stored["revision"]) + 1,
     })
+    if state:
+      publish_badge(state)
+
+
+def publish_badge(state):
+  return request("PUT", f"/api/apps/{APP_ID}/badge", {
+    "count": ready_update_count(state), "revision": state["generation"],
+  })
 
 
 def claim_library_updates(dry_run: bool):

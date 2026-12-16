@@ -121,18 +121,32 @@ export function createLibraryUpdates({ appId, token }) {
     }
   }
 
+  async function publish(state) {
+    const response = await fetch(`/api/apps/${appId}/badge`, {
+      method: 'PUT',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ count: readyUpdateCount(state), revision: state.generation }),
+    })
+    if (response.status === 404) { unsupported = true; return { outcome: 'unsupported' } }
+    if (!response.ok) return { outcome: 'failed' }
+    return { outcome: 'reported', stored: await response.json().catch(() => null) }
+  }
+
   async function record(generation, round) {
     if (unsupported || !isGeneration(generation)) return 'skipped'
     try {
-      const state = await edit(current => mergeLibraryUpdates(current, { ...round, generation }))
+      let state = await edit(current => mergeLibraryUpdates(current, { ...round, generation }))
       if (!state) return 'failed'
-      const response = await fetch(`/api/apps/${appId}/badge`, {
-        method: 'PUT',
-        headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ count: readyUpdateCount(state), revision: state.generation }),
-      })
-      if (response.status === 404) { unsupported = true; return 'unsupported' }
-      return response.ok ? 'reported' : 'failed'
+      let answer = await publish(state)
+      // A newer report landed first, or the record came back from a backup
+      // behind the badge: report the latest record once, past both.
+      const stored = answer.stored
+      if (stored?.applied === false && isGeneration(stored.revision)) {
+        state = await edit(current => ({ ...current, generation: Math.max(current.generation, stored.revision) + 1 }))
+        if (!state) return 'failed'
+        answer = await publish(state)
+      }
+      return answer.outcome
     } catch {
       return 'failed'
     }

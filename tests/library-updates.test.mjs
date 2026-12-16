@@ -38,8 +38,9 @@ function fakeMoebius() {
         const body = JSON.parse(init.body)
         platform.badgeWrites.push(body)
         if (platform.badgeStatus) return new Response('', { status: platform.badgeStatus })
-        if (platform.badge.revision === null || body.revision > platform.badge.revision) platform.badge = body
-        return new Response('{}', { status: 200 })
+        const applied = platform.badge.revision === null || body.revision > platform.badge.revision
+        if (applied) platform.badge = body
+        return new Response(JSON.stringify({ ...platform.badge, applied }), { status: 200 })
       }
       throw new Error(`unexpected ${method} ${url}`)
     },
@@ -156,4 +157,16 @@ test('the Library records the listing each pinned install updates from', () => {
   const next = mergeLibraryUpdates(state, { generation: 2, listings: { 7: null, 8: 'app_trip', 9: 'not a listing' } })
 
   assert.deepEqual(next.listings, { 8: 'app_trip' })
+})
+
+test('a record restored behind the badge reports the latest record past it', async () => {
+  const platform = fakeMoebius()
+  platform.badge = { count: 4, revision: 50 }
+  platform.file = { generation: 2, apps: { 7: { place: 'ready', generation: 1 } } }
+  await withPlatform(platform, async (library) => {
+    assert.equal(await library.record(await library.claim(), { checks: { 7: CURRENT }, present: [7] }), 'reported')
+  })
+
+  assert.equal(platform.badge.count, 0)
+  assert.ok(platform.file.generation > 50)
 })
