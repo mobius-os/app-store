@@ -319,6 +319,31 @@ test('without server batches each reviewed update is applied in turn through the
   assert.equal(refreshed.length, 1)
 })
 
+test('a confirmed batch reports that it finished once, and a refused or unconfirmed one never does', async () => {
+  let finished = 0
+  const onFinished = () => { finished++ }
+  const server = harness({ onFinished }).batch
+  await server.check(items(1))
+  assert.equal(finished, 0, 'a review that is not confirmed has not finished')
+  await server.confirm()
+  assert.equal(finished, 1, 'the server batch completed')
+  server.offer(snapshot('key-1', ['updated']))
+  await server.refreshSnapshot()
+  assert.equal(finished, 1, 're-reading a finished batch reports nothing new')
+
+  const refused = harness({ onFinished, submit: async () => { throw httpError(503, 'Restarting.') } }).batch
+  await refused.check(items(1)); await refused.confirm()
+  assert.equal(finished, 1, 'a refused batch ran nothing')
+
+  const fallback = harness({
+    onFinished, batchesMissing: error => batchRoutesMissing(error),
+    submit: async () => { throw httpError(404, 'Not Found') },
+    applyOne: async () => ({ status: 'updated' }),
+  }).batch
+  await fallback.check(items(2)); await fallback.confirm()
+  assert.equal(finished, 2, 'the per-app fallback finished every confirmed update')
+})
+
 test('failed checks keep one entry each, even with string catalog ids', async () => {
   const ids = ['voice', 'maps', 'notes', 'tasks']
   const { batch } = harness({ prepare: async item => {

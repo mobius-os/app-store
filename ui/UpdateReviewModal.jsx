@@ -229,7 +229,9 @@ function ReviewEntry({ entry, locked, onRetry, onAskAgent, onResolveOne, onOpenC
 
 // The review, its confirmation and the server batch's live progress share one
 // dialog. Closing it never cancels server work; reopening shows the progress.
-export function UpdateReviewModal({ review, agentReviewing = false, onClose, onConfirm, onRetry, onResolveAll, onResolveOne, onOpenChat, onAskAgent, onOpenBatch, storeFollows = null }) {
+// `storeFollows` says the App Store's own update follows this review:
+// 'install' (verified, same access) or 'review' (opens its own sheet).
+export function UpdateReviewModal({ review, agentReviewing = false, onClose, onConfirm, onRetry, onResolveAll, onResolveOne, onOpenChat, onAskAgent, onOpenBatch, storeFollows = null, onConfirmStore }) {
   const dialogRef = useRef(null)
   const closeRef = useRef(null)
   const openerRef = useRef(null)
@@ -247,6 +249,8 @@ export function UpdateReviewModal({ review, agentReviewing = false, onClose, onC
   const locked = applying || checking || phase === 'resolving' || agentReviewing
   const hasResults = Boolean(review.batchId) || review.applied === true || updatedCount > 0
   const cleanReview = phase === 'review' && !error && !hasResults && ready.length === entries.length && ready.length > 0
+  // Nothing else to confirm: the Store's own update is confirmed on its own.
+  const storeOnly = Boolean(storeFollows && onConfirmStore) && phase === 'review' && !hasResults && !ready.length
   const title = checking ? 'Checking for updates'
     : phase === 'resolving' ? 'Starting resolver chat'
       : applying ? 'Updating apps'
@@ -259,8 +263,9 @@ export function UpdateReviewModal({ review, agentReviewing = false, onClose, onC
         : phase === 'resolving' ? 'Opening a resolver chat for the selected apps…'
           : hasResults ? `${updatedCount} updated · ${attentionCount} need attention${ready.length ? ` · ${ready.length} ready to confirm` : ''}.`
             : ready.length ? `Review what changed, then confirm ${ready.length === 1 ? 'this update' : `${ready.length} updates`}. Local edits stay protected; overlapping edits wait for you to resolve them.`
-              : unresolved.length && unresolved.length === entries.length ? 'Local changes must be reconciled before updating. Nothing will change.'
-                : 'No updates are ready to confirm. Your current apps stay unchanged.'
+              : storeOnly ? 'Only the App Store’s own update is ready. Your other apps stay unchanged.'
+                : unresolved.length && unresolved.length === entries.length ? 'Local changes must be reconciled before updating. Nothing will change.'
+                  : 'No updates are ready to confirm. Your current apps stay unchanged.'
 
   const requestClose = useCallback(() => { if (!localApply) onClose() }, [localApply, onClose])
 
@@ -320,9 +325,13 @@ export function UpdateReviewModal({ review, agentReviewing = false, onClose, onC
           ) : null}
           {storeFollows && !hasResults ? (
             <p className="st-update-review-notice">
-              {storeFollows === 'install'
-                ? 'The App Store updates too, last, once these apps finish.'
-                : 'The App Store’s update opens for you to review once these apps finish.'}
+              {storeOnly
+                ? storeFollows === 'install'
+                  ? 'The App Store’s update is verified and keeps the same access.'
+                  : 'The App Store’s update needs your review before it installs.'
+                : storeFollows === 'install'
+                  ? 'The App Store updates too, last, once these apps finish.'
+                  : 'The App Store’s update opens for you to review once these apps finish.'}
             </p>
           ) : null}
           {entries.map(entry => (
@@ -346,6 +355,10 @@ export function UpdateReviewModal({ review, agentReviewing = false, onClose, onC
           {ready.length || phase === 'submitting' ? (
             <button type="button" className="st-btn st-btn-primary" onClick={onConfirm} disabled={locked}>
               {phase === 'submitting' ? 'Starting…' : entries.length === 1 ? 'Confirm update' : `Confirm & update · ${ready.length}`}
+            </button>
+          ) : storeOnly ? (
+            <button type="button" className="st-btn st-btn-primary" onClick={onConfirmStore} disabled={locked}>
+              {storeFollows === 'install' ? 'Update App Store' : 'Review App Store update'}
             </button>
           ) : null}
         </div>

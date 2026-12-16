@@ -119,7 +119,11 @@ const GATEWAY_STATUSES = new Set([502, 504])
 // `batchesMissing(error)` says whether this Möbius has no batch routes: with
 // no error, whether that is already known; with a refused submit's error,
 // whether the refusal shows it. Only then does `applyOne` run.
-export function createUpdateBatch({ prepare, submit, read, watch, resolve, refresh, applyOne, batchesMissing, onChange, onSnapshot, onRefused, newId, reconnectMs = 1500 }, entries = []) {
+// `onFinished` reports, once, that work this controller confirmed or saw
+// running reached its outcome: a server batch completed, or the per-app
+// fallback applied every confirmed update. A refused or never-confirmed
+// review does not finish.
+export function createUpdateBatch({ prepare, submit, read, watch, resolve, refresh, applyOne, batchesMissing, onChange, onSnapshot, onRefused, onFinished, newId, reconnectMs = 1500 }, entries = []) {
   let state = { phase: 'review', entries, error: '', batchId: null, runningBatchId: null, local: false }
   let checkController = null
   let watchController = null
@@ -174,6 +178,7 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
       watchController?.abort()
       // Re-reading a finished batch changes nothing: refresh only once.
       if (!awaitingCompletion.delete(snapshot.id)) return
+      onFinished?.()
       const refreshFailed = () => {
         if (!disposed) emit({ error: 'Update results are kept, but the app list could not be refreshed. Reopen Store to refresh it.' })
       }
@@ -322,6 +327,7 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
     }
     if (disposed) return
     emit({ phase: 'review', local: false, applied: true })
+    onFinished?.()
     const refreshFailed = () => {
       if (!disposed) emit({ error: 'Update results are kept, but the app list could not be refreshed. Reopen Store to refresh it.' })
     }

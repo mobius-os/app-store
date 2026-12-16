@@ -3,7 +3,7 @@ import { RowMenu } from './CatalogCard.jsx'
 import { Check, X } from '@openai/apps-sdk-ui/components/Icon'
 import { STORE_SELF } from '../constants.js'
 import { createConflictResolverChat, fetchReleaseNotes, fetchUpdateCheck, installApp, loadUpdateCandidatePreview, openChat } from '../api.js'
-import { capabilityDiffNeedsReview, hasAccessRows, MISSING_ACCESS_ROWS, shortDate } from '../domain.js'
+import { accessRowsUnchanged, capabilityDiffNeedsReview, hasAccessRows, MISSING_ACCESS_ROWS, shortDate } from '../domain.js'
 import { useSheetFocus } from './sheetFocus.js'
 import { CapabilityContract } from './CapabilityContract.jsx'
 import { UpdateAgentChooser } from './UpdateReviewModal.jsx'
@@ -46,6 +46,8 @@ export function useSelfUpdate({ appId, token, readLibraryNotes = false }) {
     }
   }
 
+  // Settling waits only for the bounded check: the preview has no deadline.
+  // Until the preview answers, the Store never counts as same access.
   useEffect(() => {
     let cancelled = false
     setInitialCheckSettled(false)
@@ -106,8 +108,24 @@ export function useSelfUpdate({ appId, token, readLibraryNotes = false }) {
   const accessDiff = review?.preview?.capability_diff
   const accessRowsMissing = review?.preview ? !hasAccessRows(review.preview) : false
   const accessChanged = ['added', 'removed', 'changed'].some(key => accessDiff?.[key]?.length > 0)
-  const needsAccessReview = capabilityDiffNeedsReview(accessDiff) || accessChanged || accessRowsMissing
+  const needsAccessReview = capabilityDiffNeedsReview(accessDiff) || accessChanged || !accessRowsUnchanged(review?.preview)
   const kind = phase === 'done' ? 'done' : needsResolution ? 'conflict' : hasUpdate ? 'update' : null
+  // One fail-closed reading of the exact candidate the Store would install.
+  // It places the Store's Library row, counts it in the same-access shortcut
+  // and decides whether Update all installs it without the sheet, so those
+  // never disagree. Same access needs a pinned candidate whose contract and
+  // access rows both match what is installed, and an update check that names
+  // the same candidate and does not report a change.
+  const candidatePinned = !!(upstreamCommit && review.candidate.source_digest && review.preview?.capability_digest)
+  const checkedAccess = updateCheck?.accessChange
+  const checkedCandidate = updateCheck?.candidateSourceDigest
+  const keepsAccess = candidatePinned && !needsAccessReview && (!checkedAccess || checkedAccess === 'unchanged')
+    && (!checkedCandidate || checkedCandidate === review.candidate.source_digest)
+  const previewVerified = !accessRowsMissing && accessDiff?.unknown_previous === false
+  const accessChange = keepsAccess ? 'unchanged'
+    : checkedAccess === 'widens' || (previewVerified && accessDiff.widens === true) ? 'widens'
+      : checkedAccess === 'changed' || (previewVerified && needsAccessReview) ? 'changed'
+        : undefined
 
   // The owner chooses the agent first; the chooser calls back with it.
   const resolve = async (agent = null) => {
@@ -145,8 +163,7 @@ export function useSelfUpdate({ appId, token, readLibraryNotes = false }) {
 
   // A verified release whose access stays the same needs no review, as in
   // Update all's batch for every other app.
-  const installsWithoutReview = kind === 'update' && ['idle', 'error'].includes(phase)
-    && !reviewUnavailable && !accessRowsMissing && !needsAccessReview
+  const installsWithoutReview = kind === 'update' && ['idle', 'error'].includes(phase) && accessChange === 'unchanged'
 
   // The row's Update is reviewed in the sheet first; the press inside the
   // sheet installs the reviewed contract.
@@ -209,7 +226,7 @@ export function useSelfUpdate({ appId, token, readLibraryNotes = false }) {
 
   return {
     kind, phase, msg, review, releaseName, installedVersion, conflictVersion, resolverChatId,
-    initialCheckSettled, accessChange: updateCheck?.accessChange,
+    initialCheckSettled, accessChange,
     needsAccessReview, accessChanged, accessRowsMissing, showReview, reviewLoading, reviewUnavailable, retryReview,
     previousAccessUnrecorded: accessDiff?.unknown_previous === true,
     // Counted with the other Library updates while it still needs a tap.
