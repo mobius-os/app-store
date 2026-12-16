@@ -26,6 +26,20 @@ test('an opener is found again after its list remounts, on its own shelf only', 
   dom.window.close()
 })
 
+test('a shelf with a stable focus scope keeps its openers when its label changes', () => {
+  const { dom, root } = page(`
+    <section aria-labelledby="picks"><button data-focus-return="card:news">News</button></section>
+    <section data-focus-scope="highlights" aria-label="Store highlights"><button data-focus-return="card:news">News</button></section>`)
+  const opener = focusReturnOf(root.querySelector('[data-focus-scope] button'))
+  const shelf = root.querySelector('[data-focus-scope]')
+  shelf.removeAttribute('aria-label')
+  shelf.setAttribute('aria-labelledby', 'highlights-picks')
+  assert.equal(findFocusReturn(root, opener), shelf.querySelector('button'), 'the relabelled shelf still owns its opener')
+  shelf.remove()
+  assert.equal(findFocusReturn(root, opener), null, 'the same app on another shelf is not a substitute')
+  dom.window.close()
+})
+
 test('entering focuses the destination; Back returns to the opener, else the destination', () => {
   const { dom, document, root } = page(`<div class="st-scroll">
     <h1 class="st-sr-only">Library</h1>

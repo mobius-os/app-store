@@ -100,6 +100,46 @@ test('a refresh that removes the focused tab keeps focus in the shelf, and leave
   })
 })
 
+test('a refresh that adds or removes Top rated keeps focus on a surviving row, and moves it off a removed one', async () => {
+  const { sections: { TabbedShelf } } = await modules()
+  await withDom(async ({ React, act, root, doc }) => {
+    const shelf = (tabs, selected = 'picks') => React.createElement(TabbedShelf, { id: 'highlights', label: 'Store highlights', tabs,
+      selected, onSelect: () => {}, renderRow: renderRow(React), onSeeAll: () => {} })
+    await act(async () => root.render(shelf([picks, rated])))
+    const row = doc.querySelector('[data-focus-return="card:b"]')
+    row.focus()
+    await act(async () => root.render(shelf([picks])))
+    assert.ok(doc.activeElement === row && row.isConnected, 'the same Our picks row keeps focus when Top rated goes')
+    await act(async () => root.render(shelf([picks, rated])))
+    assert.ok(doc.activeElement === row && row.isConnected, 'the same Our picks row keeps focus when Top rated comes back')
+
+    await act(async () => root.render(shelf([picks, rated], 'top-rated')))
+    doc.querySelector('[data-focus-return="card:y"]').focus()
+    await act(async () => root.render(shelf([picks], 'top-rated')))
+    assert.ok(doc.activeElement === doc.querySelector('.st-see'), 'focus on a removed Top rated row moves to See all')
+  })
+})
+
+test('Back finds the opener when a refresh added or removed Top rated while the shelf was replaced', async () => {
+  const { sections: { TabbedShelf } } = await modules()
+  await withDom(async ({ React, act, root, doc }) => {
+    const shelf = (tabs) => React.createElement(TabbedShelf, { id: 'highlights', label: 'Store highlights', tabs,
+      selected: 'picks', onSelect: () => {}, renderRow: renderRow(React), onSeeAll: () => {} })
+    for (const [before, after] of [[[picks, rated], [picks]], [[picks], [picks, rated]]]) {
+      for (const opener of ['[data-focus-return="card:b"]', '.st-see']) {
+        await act(async () => root.render(shelf(before)))
+        doc.querySelector(opener).focus()
+        const returnTo = focusReturnOf(doc.activeElement)
+        await act(async () => root.render(null))
+        await act(async () => root.render(shelf(after)))
+        const focused = focusTransition(doc.getElementById('root'), { returnTo })
+        assert.ok(focused && focused === doc.querySelector(opener) && doc.activeElement === focused,
+          `Back returns to ${opener} after ${before.length} -> ${after.length} shelves`)
+      }
+    }
+  })
+})
+
 test('both tabs control a panel in the page; only the selected panel is shown and has rows', async () => {
   const { sections: { TabbedShelf } } = await modules()
   await withDom(async ({ React, act, root, doc }) => {

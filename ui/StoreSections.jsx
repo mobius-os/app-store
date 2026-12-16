@@ -76,24 +76,25 @@ export function TabbedShelf({ id, label, tabs, selected, onSelect, renderRow, on
   const tabRefs = useRef({})
   const seeAllRef = useRef(null)
   const headingRef = useRef(null)
-  const tabFocusLost = useRef(false)
+  const focusLost = useRef(false)
   const tabbed = tabs.length > 1
-  // A refresh can leave one shelf and turn the tabs into a heading. Removing
-  // the focused tab would drop keyboard focus onto the page, so note it while
-  // the tabs are still in the document and move focus within the shelf.
-  const tablistRef = useCallback((node) => {
+  // A refresh can add or remove a shelf. Removing the focused tab, or the
+  // panel holding the focused row, would drop keyboard focus onto the page,
+  // so note it while that part is still in the document and move focus within
+  // the shelf.
+  const noteRemovedFocus = useCallback((node) => {
     if (!node) return undefined
-    return () => { tabFocusLost.current = node.contains(node.ownerDocument.activeElement) }
+    return () => { if (node.contains(node.ownerDocument.activeElement)) focusLost.current = true }
   }, [])
   useLayoutEffect(() => {
-    if (tabbed || !tabFocusLost.current) return
-    tabFocusLost.current = false
+    if (!focusLost.current) return
+    focusLost.current = false
     if (seeAllRef.current) seeAllRef.current.focus()
     else if (headingRef.current) {
       headingRef.current.tabIndex = -1
       headingRef.current.focus()
     }
-  }, [tabbed])
+  })
   const current = tabs.find((tab) => tab.id === selected) || tabs[0]
   if (!current) return null
   const tabId = (tab) => `st-tabshelf-${id}-${tab.id}`
@@ -109,11 +110,13 @@ export function TabbedShelf({ id, label, tabs, selected, onSelect, renderRow, on
     choose(target)
   }
   const rows = <div className="st-grid3">{current.items.map((item, index) => renderRow(item, index, current.id))}</div>
+  // The shelf's label changes with its tabs, so Back matches openers by its stable id.
   return (
-    <section className="st-sec st-tabshelf" aria-label={tabbed ? label : undefined} aria-labelledby={tabbed ? undefined : tabId(current)}>
+    <section className="st-sec st-tabshelf" data-focus-scope={`st-tabshelf-${id}`}
+      aria-label={tabbed ? label : undefined} aria-labelledby={tabbed ? undefined : tabId(current)}>
       <div className="st-sh">
         {tabbed ? (
-          <div className="st-tabshelf-tabs" role="tablist" aria-label={label} ref={tablistRef}>
+          <div className="st-tabshelf-tabs" role="tablist" aria-label={label} ref={noteRemovedFocus}>
             {tabs.map((tab, index) => {
               const active = tab.id === current.id
               return (
@@ -134,13 +137,15 @@ export function TabbedShelf({ id, label, tabs, selected, onSelect, renderRow, on
           ) : null}
         </div>
       </div>
-      {/* Every tab controls a panel that exists; only the selected one has rows. */}
-      {tabbed ? tabs.map((tab) => (
-        <div key={tab.id} role="tabpanel" id={`${tabId(tab)}-panel`} aria-labelledby={tabId(tab)} className="st-tabshelf-panel"
-          hidden={tab.id !== current.id}>
+      {/* Every tab controls a panel that exists; only the selected one has rows.
+          A single shelf keeps the same keyed panel, so a refresh that adds or
+          removes a tab leaves the surviving rows, and their focus, in place. */}
+      {tabs.map((tab) => (
+        <div key={tab.id} className="st-tabshelf-panel" ref={noteRemovedFocus} hidden={tab.id !== current.id}
+          {...(tabbed ? { role: 'tabpanel', id: `${tabId(tab)}-panel`, 'aria-labelledby': tabId(tab) } : {})}>
           {tab.id === current.id ? rows : null}
         </div>
-      )) : <div className="st-tabshelf-panel">{rows}</div>}
+      ))}
     </section>
   )
 }
