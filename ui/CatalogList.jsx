@@ -91,6 +91,9 @@ export function CatalogList({
   view = 'discover',
   spotlightFeed = null,
   spotlightBackItem = null,
+  // The selected Our picks / Top rated tab, kept by the Store across views.
+  highlightTab = null,
+  onHighlightTab,
   activeCollection = null,
   onOpenCollection,
   onCloseCollection,
@@ -511,7 +514,8 @@ export function CatalogList({
         <Spotlight appId={appId} token={token} spotlights={spotlights} onPick={onPick} initialItemId={spotlightBackItem}
           libraryRouteFor={libraryRouteFor} onOpenLibraryRoute={onOpenLibraryRoute} lifecycleById={lifecycleById} updateStages={updateStages} />
         {picks.length || topRated.length ? (
-          <TabbedShelf id="highlights" label="Store highlights" tabs={highlightTabs} onSeeAll={onOpenCollection}
+          <TabbedShelf id="highlights" label="Store highlights" tabs={highlightTabs}
+            selected={highlightTab} onSelect={onHighlightTab} onSeeAll={onOpenCollection}
             renderRow={(item, index, tab) => tab === 'picks' ? row(item) : (
               <div className="st-ranked" key={item.id}><span className="st-rank" aria-hidden="true">{index + 1}</span>{renderCard(item, 'row', true)}</div>
             )} />
