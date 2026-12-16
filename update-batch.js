@@ -70,8 +70,11 @@ export function normalizeBatchSnapshot(raw) {
 }
 
 export function newestBatchSnapshot(current, incoming) {
-  return current?.id === incoming?.id && current.updated_at && incoming.updated_at
-    && current.updated_at > incoming.updated_at ? current : incoming
+  if (!current || !incoming || current.id !== incoming.id) return incoming
+  // Completion is final, even on older snapshots with no ordering timestamp.
+  if (current.phase === 'complete' && incoming.phase === 'applying') return current
+  return current.updated_at && incoming.updated_at && current.updated_at > incoming.updated_at
+    ? current : incoming
 }
 
 export function updateBatchBusy(review) {
@@ -193,7 +196,9 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
           // A fresh GET precedes each stream attempt. It closes the race
           // between disconnect and resubscribe, and keeps progress moving on a
           // platform or proxy without the event stream.
-          mergeSnapshot(await read(id, { signal: controller.signal }))
+          const snapshot = await read(id, { signal: controller.signal })
+          if (controller.signal.aborted || state.batchId !== id) break
+          mergeSnapshot(snapshot)
           if (controller.signal.aborted || state.phase !== 'applying') break
           await watch(id, snapshot => { if (!controller.signal.aborted) mergeSnapshot(snapshot) }, { signal: controller.signal })
           failures = 0
@@ -372,7 +377,8 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
         }
         throw error
       }
-      if (state.batchId === id) mergeSnapshot(snapshot)
+      if (disposed || state.batchId !== id) return
+      mergeSnapshot(snapshot)
       if (state.phase === 'applying') void watchBatch(id)
     },
     // A snapshot the batch list already returned: no extra read.
