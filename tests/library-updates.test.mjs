@@ -161,7 +161,7 @@ test('apps that left the Library stop counting, and a few-row round removes nobo
   const state = cleanLibraryUpdates({
     generation: 4,
     apps: { 7: { place: 'ready', generation: 3 }, 8: { place: 'ready', generation: 3 } },
-    listings: { 7: 'app_seven', 8: 'app_eight' },
+    listings: { 7: { listing: 'app_seven', generation: 3 }, 8: { listing: 'app_eight', generation: 3 } },
   })
 
   const partial = mergeLibraryUpdates(state, { generation: 5, checks: { 7: READY } })
@@ -169,15 +169,63 @@ test('apps that left the Library stop counting, and a few-row round removes nobo
 
   const full = mergeLibraryUpdates(state, { generation: 5, checks: { 7: READY }, present: [7, 39] })
   assert.equal(readyUpdateCount(full), 1)
-  assert.deepEqual(full.listings, { 7: 'app_seven' })
+  assert.deepEqual(full.listings, { 7: { listing: 'app_seven', generation: 3 } })
 })
 
-test('the Library records the listing each pinned install updates from', () => {
-  const state = cleanLibraryUpdates({ generation: 1, listings: { 7: 'app_old' } })
+test('the Library records the listing each pinned install updates from, or that it has none', () => {
+  const state = cleanLibraryUpdates({ generation: 1, listings: { 7: { listing: 'app_old', generation: 1 } } })
 
   const next = mergeLibraryUpdates(state, { generation: 2, listings: { 7: null, 8: 'app_trip', 9: 'not a listing' } })
 
-  assert.deepEqual(next.listings, { 8: 'app_trip' })
+  assert.deepEqual(next.listings, {
+    7: { listing: null, generation: 2 },
+    8: { listing: 'app_trip', generation: 2 },
+    9: { listing: null, generation: 2 },
+  })
+})
+
+test('an older round can\'t bring back an app a newer installed list no longer has', async () => {
+  const platform = fakeMoebius()
+  await withPlatform(platform, async (library) => {
+    const sweep = await library.claim()
+    const newerList = await library.claim()
+    await library.record(newerList, { checks: { 8: CURRENT }, present: [8, 39] })
+    await library.record(sweep, { checks: { 7: READY }, present: [7, 8, 39], listings: { 7: 'app_seven' } })
+  })
+
+  assert.equal(platform.badge.count, 0)
+  assert.equal(platform.file.apps['7'], undefined)
+  assert.equal(platform.file.listings['7'], undefined)
+  assert.deepEqual(platform.file.membership.ids, ['8', '39'])
+})
+
+test('an older lookup never replaces a newer listing, and an obsolete list prunes nothing', () => {
+  const state = mergeLibraryUpdates(cleanLibraryUpdates({ generation: 6 }), {
+    generation: 6, present: [7], listings: { 7: 'app_new' },
+  })
+
+  const older = mergeLibraryUpdates(state, { generation: 4, present: [], listings: { 7: null } })
+
+  assert.deepEqual(older.listings, { 7: { listing: 'app_new', generation: 6 } })
+  assert.deepEqual(older.membership, { generation: 6, ids: ['7'] })
+})
+
+test('a confirmed loss of private-source access stops counting; a plain unknown keeps the last place', () => {
+  assert.equal(libraryUpdatePlace({ available: null, sourceAccess: 'removed' }, 'ready'), 'none')
+  assert.equal(libraryUpdatePlace({ available: null }, 'ready'), null)
+})
+
+test('an outcome the Store confirmed outranks a check still in flight', async () => {
+  const platform = fakeMoebius()
+  await withPlatform(platform, async (library) => {
+    await library.record(await library.claim(), { checks: { 7: READY }, present: [7, 39] })
+    const sweep = await library.claim()
+    assert.equal(await library.confirm({ 7: CURRENT }), 'reported')
+    await library.record(sweep, { checks: { 7: READY } })
+  })
+
+  assert.equal(platform.file.apps['7'].place, 'none')
+  assert.equal(platform.badge.count, 0)
 })
 
 test('a record restored behind the badge reports the latest record past it', async () => {

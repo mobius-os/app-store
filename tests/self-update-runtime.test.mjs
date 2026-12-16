@@ -498,3 +498,58 @@ test('the Store\'s own check is read under a claimed sidebar-count generation an
     await view.close()
   }
 })
+
+function recordingLibraryUpdates() {
+  const calls = []
+  return {
+    calls,
+    async claim() { calls.push('claim'); return 6 },
+    async record(generation, round) { calls.push(['record', generation, round.checks[1]?.available ?? null]); return 'reported' },
+    async confirm(checks) { calls.push(['confirm', checks[1]]); return 'reported' },
+  }
+}
+
+for (const mode of ['updated', 'conflict']) {
+  test(`the Store's own ${mode} update is recorded for the sidebar count as it happens`, async () => {
+    const libraryUpdates = recordingLibraryUpdates()
+    const view = await mount(async (url) => {
+      const path = String(url)
+      if (path.includes('/update-check')) return json({ update_available: true, pending_update_state: 'none' })
+      if (path.includes('/update-candidate-preview')) return json(preview())
+      if (path === '/api/apps/install') return json({ id: 1, mode })
+      throw new Error(`Unexpected request: ${url}`)
+    }, { libraryUpdates })
+    try {
+      await view.click('Update App Store', '.st-selfupd-row')
+      await view.click('Update App Store', '.st-selfupd-sheet')
+      assert.deepEqual(libraryUpdates.calls.filter(call => call[0] === 'confirm'), [['confirm', mode === 'conflict'
+        ? { available: true, pendingUpdateState: 'needs_resolution' }
+        : { available: false, pendingUpdateState: 'none' }]])
+    } finally {
+      await view.close()
+    }
+  })
+}
+
+test('a conflict re-check on focus is read under a claimed generation and recorded', async () => {
+  const libraryUpdates = recordingLibraryUpdates()
+  let checks = 0
+  const view = await mount(async (url) => {
+    const path = String(url)
+    if (path.includes('/update-candidate-preview')) return json({ detail: 'offline' }, 503)
+    if (path.includes('/update-check')) {
+      checks++
+      return json(checks === 1
+        ? { update_available: true, pending_update_state: 'needs_resolution' }
+        : { update_available: false, pending_update_state: 'none' })
+    }
+    throw new Error(`Unexpected request: ${url}`)
+  }, { libraryUpdates })
+  try {
+    libraryUpdates.calls.length = 0
+    await act(async () => view.dom.window.dispatchEvent(new view.dom.window.Event('focus')))
+    assert.deepEqual(libraryUpdates.calls, ['claim', ['record', 6, false]])
+  } finally {
+    await view.close()
+  }
+})

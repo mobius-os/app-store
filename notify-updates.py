@@ -39,11 +39,13 @@ UPDATE_CHECK_SOCKET_TIMEOUT_SECONDS = 120
 STORE_SELF_MANIFEST_URL = "https://raw.githubusercontent.com/mobius-os/app-store/main/mobius.json"
 
 
-def catalog_manifest_urls():
+def catalog_items():
+  """The curated catalog as the Library matches it against installed apps:
+  each listing with its baked manifest (manifest-snapshots.js)."""
   try:
     payload = json.loads((Path(__file__).with_name("catalog.json")).read_text())
   except (OSError, ValueError):
-    return {}
+    return []
   try:
     snapshot_source = (Path(__file__).with_name("manifest-snapshots.js")).read_text()
     marker = "export const MANIFEST_SNAPSHOTS = "
@@ -51,22 +53,111 @@ def catalog_manifest_urls():
     snapshots = json.loads(snapshot_json) if separator else {}
   except (OSError, ValueError):
     snapshots = {}
-  items = payload.get("apps", []) if isinstance(payload, dict) else []
-  urls = {}
-  for item in items:
+  items = []
+  for item in payload.get("apps", []) if isinstance(payload, dict) else []:
     catalog_id = str(item.get("id") or "")
-    candidate_url = str(item.get("manifest_url") or "")
-    manifest = snapshots.get(catalog_id, {})
-    if not catalog_id or not candidate_url or not isinstance(manifest, dict):
-      continue
-    for identity in (
-      catalog_id,
-      manifest.get("id"),
-      manifest.get("previous_id"),
-      manifest.get("package_id"),
-    ):
-      if identity:
-        urls.setdefault(str(identity), candidate_url)
+    manifest = snapshots.get(catalog_id)
+    if catalog_id and item.get("manifest_url"):
+      items.append({
+        "id": catalog_id,
+        "manifest_url": str(item["manifest_url"]),
+        "manifest": manifest if isinstance(manifest, dict) else {},
+        "previous_repositories": item.get("previous_repositories") or [],
+      })
+  return items
+
+
+# Which installed app a catalog or registry listing is, by the same identities
+# as the Library (domain.js findInstalled): the immutable package id, the exact
+# installed source, the repository of a root manifest, then a declared rename
+# (previous_id with its previous_manifest_url, or a previous repository). A
+# direct install from an unrelated repository that only shares a manifest id
+# is not that listing's app and keeps its own source.
+GITHUB_RAW_ROOT_MANIFEST = re.compile(
+  r"^https://raw\.githubusercontent\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/[^/#]+(?:/mobius\.json)?(?:#.*)?$", re.I,
+)
+REPOSITORY_NAME = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+
+
+def canonical_identity_key(url, manifest_id) -> str:
+  if not url or not manifest_id:
+    return ""
+  base = str(url).split("#", 1)[0].split("?", 1)[0]
+  base = re.sub(r"/[^/]+\.json$", "", base, flags=re.I).rstrip("/")
+  return f"{base}#manifest-id={manifest_id}"
+
+
+def repository_identity(url) -> str:
+  match = GITHUB_RAW_ROOT_MANIFEST.match(str(url or "").strip())
+  return match.group(1).lower() if match else ""
+
+
+def installed_identities(app) -> list[str]:
+  identities = [str(app["manifest_url"])] if app.get("manifest_url") else []
+  for manifest in (app.get("source_manifest"), app.get("distribution_manifest")):
+    manifest = manifest if isinstance(manifest, dict) else {}
+    key = canonical_identity_key(manifest.get("url"), manifest.get("id"))
+    if key:
+      identities.append(key)
+  return identities
+
+
+def package_identity(value) -> str:
+  manifest = value.get("manifest") if isinstance(value.get("manifest"), dict) else {}
+  package_id = manifest.get("package_id") or value.get("package_id")
+  return package_id if isinstance(package_id, str) else ""
+
+
+def find_installed_package(apps, manifest_url, manifest_id, repository=""):
+  canonical = canonical_identity_key(manifest_url, manifest_id)
+  if not canonical:
+    return None
+  exact = next((app for app in apps if canonical in installed_identities(app)), None)
+  if exact:
+    return exact
+  repository = str(repository or "")
+  repo = repository.lower() if REPOSITORY_NAME.match(repository) else repository_identity(canonical)
+  if not repo:
+    return None
+  return next((
+    app for app in apps
+    if any(repository_identity(identity) == repo for identity in installed_identities(app))
+  ), None)
+
+
+def find_installed(apps, item):
+  manifest = item.get("manifest") if isinstance(item.get("manifest"), dict) else {}
+  item_package = package_identity(item)
+  if item_package:
+    same_package = next((app for app in apps if package_identity(app) == item_package), None)
+    if same_package:
+      return same_package
+  manifest_id = manifest.get("id") or item.get("id")
+  found = find_installed_package(apps, item.get("manifest_url"), manifest_id, item.get("repository"))
+  if found:
+    return found
+  if manifest.get("previous_id") and manifest.get("previous_manifest_url"):
+    found = find_installed_package(apps, manifest["previous_manifest_url"], manifest["previous_id"])
+    if found:
+      return found
+  for repository in item.get("previous_repositories") or []:
+    if isinstance(repository, str) and REPOSITORY_NAME.match(repository):
+      found = find_installed_package(
+        apps, f"https://raw.githubusercontent.com/{repository}/main#manifest-id={manifest_id}",
+        manifest_id, repository,
+      )
+      if found:
+        return found
+  return None
+
+
+def catalog_candidate_urls(apps) -> dict[int, str]:
+  """The curated update source of each installed app a catalog listing is."""
+  urls = {}
+  for item in catalog_items():
+    app = find_installed(apps, item)
+    if app and int(app["id"]) not in urls:
+      urls[int(app["id"])] = item["manifest_url"]
   return urls
 
 
@@ -92,6 +183,7 @@ PINNED_COMMUNITY_SOURCE = re.compile(r"/v1/community/source/app_[A-Za-z0-9_-]+/r
 PINNED_GITHUB_RAW = re.compile(
   r"^https://raw\.githubusercontent\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/[0-9a-f]{40}(?:[/#?]|$)", re.I,
 )
+GITHUB_RAW_REPOSITORY = re.compile(r"^https://raw\.githubusercontent\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/[^#?]", re.I)
 COMMUNITY_LISTING_ID = re.compile(r"^app_[A-Za-z0-9_-]+$")
 
 
@@ -105,7 +197,7 @@ def installed_source_is_pinned(app) -> bool:
 def community_listing_ids(app, listings) -> list[str]:
   """The listings a pinned install may update from: the one its Host source
   names, then the one the Library resolved for it (by this device's install
-  record or the registry search, which the job can't repeat)."""
+  record, which the job can't read)."""
   ids = []
   for source in ((app.get("source_manifest") or {}).get("url"), app.get("manifest_url")):
     match = COMMUNITY_SOURCE_LISTING.search(urllib.parse.urlsplit(str(source or "")).path)
@@ -118,23 +210,58 @@ def community_listing_ids(app, listings) -> list[str]:
   return ids
 
 
-def community_candidate_url(app, listings) -> str:
-  """The latest revision of a pinned install's listing, or "" for none. A
-  listing that can't be read raises, so the check stays unknown rather than
-  answering from the pinned source."""
+def installed_github_repository(app) -> str:
+  for source in ((app.get("source_manifest") or {}).get("url"), app.get("manifest_url")):
+    match = GITHUB_RAW_REPOSITORY.match(str(source or "").strip())
+    if match:
+      return match.group(1).lower()
+  return ""
+
+
+def community_item(row):
+  """A registry listing as the Library reads it, or None without a release."""
+  latest = row.get("latest_revision") if isinstance(row, dict) else None
+  if not isinstance(latest, dict) or not latest.get("manifest_url") or not latest.get("raw_base"):
+    return None
+  return {
+    "id": str(row.get("id") or row.get("app_id") or ""),
+    "manifest_url": str(latest["manifest_url"]),
+    "manifest": row.get("manifest") if isinstance(row.get("manifest"), dict) else {},
+    "repository": row.get("repository") if isinstance(row.get("repository"), str) else "",
+  }
+
+
+def community_candidate_url(app, listings, rows) -> str:
+  """The latest revision of a pinned install's listing, or "" for none. The
+  listing is the one named by its source or the Library, otherwise the
+  registry listing from the install's own repository that is this exact app
+  (domain.js resolveInstalledCommunityListings). A lookup that fails raises,
+  so the check stays unknown rather than answering from the pinned source."""
   if not installed_source_is_pinned(app):
     return ""
   for listing_id in community_listing_ids(app, listings):
     try:
-      listing = request("GET", f"/api/community/apps/{urllib.parse.quote(listing_id)}") or {}
+      item = community_item(request("GET", f"/api/community/apps/{urllib.parse.quote(listing_id)}"))
     except urllib.error.HTTPError as error:
       if error.code == 404:
         continue
       raise
-    latest = listing.get("latest_revision") if isinstance(listing, dict) else None
-    url = str((latest or {}).get("manifest_url") or "")
-    if url:
-      return url
+    if item:
+      return item["manifest_url"]
+  repository = installed_github_repository(app)
+  manifest_id = str((app.get("source_manifest") or {}).get("id") or "")
+  if not repository or not manifest_id:
+    return ""
+  query = urllib.parse.urlencode({"q": manifest_id, "limit": "50", "offset": "0"})
+  payload = request("GET", f"/api/community/apps?{query}") or {}
+  found = payload if isinstance(payload, list) else payload.get("items") if isinstance(payload, dict) else []
+  for item in filter(None, map(community_item, found if isinstance(found, list) else [])):
+    item_repository = item["repository"].lower() if REPOSITORY_NAME.match(item["repository"]) else (
+      repository_identity(canonical_identity_key(item["manifest_url"], item["manifest"].get("id") or item["id"]))
+    )
+    same_app = find_installed(rows, item)
+    if item_repository == repository and same_app and int(same_app["id"]) == int(app["id"]):
+      return item["manifest_url"]
   return ""
 
 
@@ -148,7 +275,9 @@ def check_installed_apps(listings=None):
   """
   listings = listings or {}
   apps = request("GET", "/api/apps/") or []
-  catalog_urls = catalog_manifest_urls()
+  # The Library's own rows: every installed app with a source but the Store.
+  rows = [app for app in apps if app.get("source_manifest") and int(app.get("id") or 0) != int(APP_ID)]
+  catalog_urls = catalog_candidate_urls(rows)
   candidates = [app for app in apps if app.get("manifest_url")]
 
   def probe(app):
@@ -160,10 +289,9 @@ def check_installed_apps(listings=None):
       "check": None,
     }
     try:
-      manifest_id = str((app.get("source_manifest") or {}).get("id") or "")
       candidate_url = (
         STORE_SELF_MANIFEST_URL if is_store
-        else catalog_urls.get(manifest_id) or community_candidate_url(app, listings)
+        else catalog_urls.get(int(app["id"])) or community_candidate_url(app, listings, rows)
       )
       query = (
         "?" + urllib.parse.urlencode({"manifest_url": candidate_url})
@@ -205,9 +333,11 @@ def available_updates(checked):
 # Each app keeps its last confirmed place, stamped with the generation its
 # writer claimed before checking; a write from an older claim never replaces a
 # newer place, so a slow check can't restore a count an update already cleared.
-# Every write bumps the generation, and the badge carries it as its revision,
-# so the platform keeps the report of the latest write. The Library also
-# records the community listing each pinned install updates from.
+# The installed list a run read after its claim is kept the same way, so an
+# older round can't bring back an app a newer list no longer has. Every write
+# bumps the generation, and the badge carries it as its revision, so the
+# platform keeps the report of the latest write. The Library also records the
+# community listing each pinned install updates from (None for none).
 LIBRARY_UPDATES_STATE = "store/library-updates.json"
 LIBRARY_UPDATE_PLACES = ("ready", "waiting", "none")
 LIBRARY_UPDATES_WRITE_ATTEMPTS = 4
@@ -227,15 +357,26 @@ def clean_library_updates(value):
       and isinstance(entry.get("generation"), int) and str(app_id).isdigit()
     ):
       apps[str(app_id)] = {"place": entry["place"], "generation": entry["generation"]}
-  listings = {
-    str(app_id): listing
-    for app_id, listing in (value.get("listings") if isinstance(value.get("listings"), dict) else {}).items()
-    if str(app_id).isdigit() and isinstance(listing, str) and COMMUNITY_LISTING_ID.match(listing)
-  }
+  listings = {}
+  for app_id, entry in (value.get("listings") if isinstance(value.get("listings"), dict) else {}).items():
+    if not isinstance(entry, dict):
+      continue
+    listing = entry.get("listing")
+    if (
+      str(app_id).isdigit() and isinstance(entry.get("generation"), int)
+      and (listing is None or (isinstance(listing, str) and COMMUNITY_LISTING_ID.match(listing)))
+    ):
+      listings[str(app_id)] = {"listing": listing, "generation": entry["generation"]}
+  members = value.get("membership") if isinstance(value.get("membership"), dict) else {}
+  membership = (
+    {"generation": members["generation"], "ids": [str(app_id) for app_id in members["ids"] if str(app_id).isdigit()]}
+    if isinstance(members.get("generation"), int) and isinstance(members.get("ids"), list) else None
+  )
   return {
     "generation": generation if isinstance(generation, int) and generation >= 0 else 0,
     "apps": apps,
     "listings": listings,
+    "membership": membership,
   }
 
 
@@ -248,7 +389,8 @@ def library_update_place(check, prior):
   if not isinstance(check, dict):
     return None
   available = check.get("update_available")
-  if available is False:
+  # The sharer took the private source away: the Library stops offering it.
+  if available is False or check.get("source_access") == "removed":
     return "none"
   if available is not True:
     # A candidate the platform refuses is a definitive answer: nothing to apply.
@@ -263,8 +405,8 @@ def merge_library_updates(state, generation, checks, present=None):
   """Fold one round of checks, claimed at ``generation``, into ``state``.
 
   ``checks`` maps app ids to update checks (None for no answer). ``present``,
-  when the round read the installed list, holds every app id still listed;
-  any other app has definitively left the Library.
+  when the round read the installed list after its claim, holds every app id
+  still listed; any other app has definitively left the Library.
   """
   apps = dict(state["apps"])
 
@@ -273,18 +415,29 @@ def merge_library_updates(state, generation, checks, present=None):
     if value is not None and (prior is None or prior["generation"] <= generation):
       apps[app_id] = {"place": value, "generation": generation}
 
-  listed = None if present is None else {str(app_id) for app_id in present}
+  membership = state["membership"]
+  if present is not None and (membership is None or membership["generation"] <= generation):
+    membership = {"generation": generation, "ids": sorted({str(app_id) for app_id in present})}
+  # A round older than the latest installed list only speaks for apps on it.
+  members = set(membership["ids"]) if membership else set()
+
+  def admitted(app_id):
+    return membership is None or membership["generation"] < generation or app_id in members
+
   for app_id, check in checks.items():
     app_id = str(app_id)
-    if listed is None or app_id in listed:
+    if admitted(app_id):
       place(app_id, library_update_place(check, (apps.get(app_id) or {}).get("place")))
   listings = dict(state["listings"])
-  if listed is not None:
+  if membership is not state["membership"]:
     for app_id in list(apps):
-      if app_id not in listed:
+      if app_id not in members:
         place(app_id, "none")
-    listings = {app_id: listing for app_id, listing in listings.items() if app_id in listed}
-  return {"generation": state["generation"] + 1, "apps": apps, "listings": listings}
+    listings = {
+      app_id: entry for app_id, entry in listings.items()
+      if app_id in members or entry["generation"] > generation
+    }
+  return {"generation": state["generation"] + 1, "apps": apps, "listings": listings, "membership": membership}
 
 
 def ready_update_count(state) -> int:
@@ -363,9 +516,13 @@ def claim_library_updates(dry_run: bool):
   Library resolved. A dry run claims nothing."""
   if dry_run:
     state = clean_library_updates(storage_versioned("GET", library_updates_path())[0])
-    return state["generation"] + 1, state["listings"]
+    return state["generation"] + 1, recorded_listings(state)
   state = edit_library_updates(lambda current: {**current, "generation": current["generation"] + 1})
-  return (state["generation"], state["listings"]) if state else (None, {})
+  return (state["generation"], recorded_listings(state)) if state else (None, {})
+
+
+def recorded_listings(state):
+  return {app_id: entry["listing"] for app_id, entry in state["listings"].items() if entry["listing"]}
 
 
 INVITE_STATE = "invite-notifications.json"

@@ -6,13 +6,15 @@
 // writer claimed before checking. A write from an older claim never replaces a
 // newer place, so a slow check can't restore a count an update already
 // cleared, and a check that gives no answer keeps the last confirmed place.
-// Every write bumps the generation and the badge carries it as its revision,
-// so the platform keeps the report of the latest write. The badge is sent as
-// kind 'updates': the sidebar announces available updates and keeps the
-// activity dot for other news, such as an invite. A Möbius from before badge
-// kinds ignores the field and shows the plain count. The Library also
-// records the community listing each pinned install updates from, which the
-// job can't resolve on its own.
+// The installed list a round read after its claim is kept the same way, so an
+// older round can't bring back an app a newer list no longer has. Every write
+// bumps the generation and the badge carries it as its revision, so the
+// platform keeps the report of the latest write. The badge is sent as kind
+// 'updates': the sidebar announces available updates and keeps the activity
+// dot for other news, such as an invite. A Möbius from before badge kinds
+// ignores the field and shows the plain count. The Library also records the
+// community listing each pinned install updates from (null for none), fenced
+// by generation too, which the job uses before its own registry search.
 
 export const LIBRARY_UPDATES_PATH = 'store/library-updates.json'
 const PLACES = new Set(['ready', 'waiting', 'none'])
@@ -30,10 +32,17 @@ export function cleanLibraryUpdates(value) {
     }
   }
   const listings = {}
-  for (const [id, listing] of Object.entries(value?.listings && typeof value.listings === 'object' ? value.listings : {})) {
-    if (/^\d+$/.test(id) && typeof listing === 'string' && LISTING_ID.test(listing)) listings[id] = listing
+  for (const [id, entry] of Object.entries(value?.listings && typeof value.listings === 'object' ? value.listings : {})) {
+    const listing = entry?.listing
+    if (/^\d+$/.test(id) && isGeneration(entry?.generation) && (listing === null || (typeof listing === 'string' && LISTING_ID.test(listing)))) {
+      listings[id] = { listing, generation: entry.generation }
+    }
   }
-  return { generation: isGeneration(value?.generation) ? value.generation : 0, apps, listings }
+  const members = value?.membership
+  const membership = isGeneration(members?.generation) && Array.isArray(members.ids)
+    ? { generation: members.generation, ids: members.ids.map(String).filter(id => /^\d+$/.test(id)) }
+    : null
+  return { generation: isGeneration(value?.generation) ? value.generation : 0, apps, listings, membership }
 }
 
 // Where the Library's tabs put an app by its update check (fetchUpdateCheck's
@@ -42,7 +51,8 @@ export function cleanLibraryUpdates(value) {
 // answer. Git that can't classify a receipt keeps a known conflict.
 export function libraryUpdatePlace(check, prior) {
   if (!check || typeof check !== 'object') return null
-  if (check.available === false) return 'none'
+  // The sharer took the private source away: the Library stops offering it.
+  if (check.available === false || check.sourceAccess === 'removed') return 'none'
   if (check.available !== true) return check.candidateRejected ? 'none' : null
   const pending = check.pendingUpdateState
   if (pending === 'needs_resolution' || (pending === 'unknown' && prior === 'waiting')) return 'waiting'
@@ -50,27 +60,38 @@ export function libraryUpdatePlace(check, prior) {
 }
 
 // Fold one round, claimed at `generation`, into `state`. `checks` maps app ids
-// to checks; `present`, when the round read the installed list, holds every
-// app id still listed, so any other app has definitively left the Library.
-// `listings` maps pinned installs to their listing id, or null for none.
+// to checks; `present`, when the round read the installed list after its
+// claim, holds every app id still listed, so any other app has definitively
+// left the Library. `listings` maps pinned installs to their listing id, or
+// null for none.
 export function mergeLibraryUpdates(state, { generation, checks = {}, present = null, listings = {} }) {
   const apps = { ...state.apps }
   const place = (id, value) => {
     const prior = apps[id]
     if (value && (!prior || prior.generation <= generation)) apps[id] = { place: value, generation }
   }
-  const listed = present ? new Set([...present].map(String)) : null
-  for (const [id, check] of Object.entries(checks)) {
-    if (!listed || listed.has(id)) place(id, libraryUpdatePlace(check, apps[id]?.place))
+  let membership = state.membership
+  if (present && (!membership || membership.generation <= generation)) {
+    membership = { generation, ids: [...new Set([...present].map(String))] }
   }
-  if (listed) for (const id of Object.keys(apps)) if (!listed.has(id)) place(id, 'none')
+  // A round older than the latest installed list only speaks for apps on it.
+  const members = new Set(membership?.ids || [])
+  const admitted = id => !membership || membership.generation < generation || members.has(id)
+  for (const [id, check] of Object.entries(checks)) {
+    if (admitted(id)) place(id, libraryUpdatePlace(check, apps[id]?.place))
+  }
   const nextListings = { ...state.listings }
   for (const [id, listing] of Object.entries(listings)) {
-    if (typeof listing === 'string' && LISTING_ID.test(listing)) nextListings[id] = listing
-    else delete nextListings[id]
+    if (!admitted(id) || nextListings[id]?.generation > generation) continue
+    nextListings[id] = { listing: typeof listing === 'string' && LISTING_ID.test(listing) ? listing : null, generation }
   }
-  if (listed) for (const id of Object.keys(nextListings)) if (!listed.has(id)) delete nextListings[id]
-  return { generation: state.generation + 1, apps, listings: nextListings }
+  if (membership !== state.membership) {
+    for (const id of Object.keys(apps)) if (!members.has(id)) place(id, 'none')
+    for (const [id, entry] of Object.entries(nextListings)) {
+      if (!members.has(id) && entry.generation <= generation) delete nextListings[id]
+    }
+  }
+  return { generation: state.generation + 1, apps, listings: nextListings, membership }
 }
 
 export function readyUpdateCount(state) {
@@ -79,7 +100,9 @@ export function readyUpdateCount(state) {
 
 // The open Store's writer. `claim()` answers a generation to read checks
 // under (null when the record can't be written, so that round reports
-// nothing); `record()` folds the round in and reports the count. A failed
+// nothing); `record()` folds the round in and reports the count; `confirm()`
+// records an outcome the Store saw itself (an update applied or stopped at a
+// conflict), which is newer than any check still in flight. A failed
 // write never blocks a later round: each round reconciles the count, even
 // when it hasn't changed. A Möbius without badges answers 404 once and the
 // Store stops reporting.
@@ -155,5 +178,9 @@ export function createLibraryUpdates({ appId, token }) {
     }
   }
 
-  return { claim, record }
+  async function confirm(checks) {
+    return record(await claim(), { checks })
+  }
+
+  return { claim, record, confirm }
 }

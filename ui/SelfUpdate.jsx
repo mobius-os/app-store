@@ -44,6 +44,16 @@ export function useSelfUpdate({ appId, token, libraryUpdates = null, readLibrary
     }
   }
 
+  // The Store's own update counts in the sidebar too: every check of it is
+  // read under a generation claimed first, and what the Store sees its own
+  // update do is recorded as it happens (library-updates.js).
+  const checkSelf = isCancelled => (libraryUpdates ? libraryUpdates.claim() : Promise.resolve(null))
+    .then(generation => fetchUpdateCheck(appId, token, STORE_SELF.manifest_url).then(check => {
+      if (!isCancelled() && check) applyCheck(check)
+      void libraryUpdates?.record(generation, { checks: { [appId]: check } })
+    }))
+  const confirmSelf = check => { void libraryUpdates?.confirm({ [appId]: check }) }
+
   useEffect(() => {
     let cancelled = false
     setInitialCheckSettled(false)
@@ -57,14 +67,7 @@ export function useSelfUpdate({ appId, token, libraryUpdates = null, readLibrary
       })
       .catch(() => {})   // a failed preview never blocks the grid
       .finally(() => { if (!cancelled) setReviewLoading(false) })
-    // The Store's own update counts in the sidebar too: its generation is
-    // claimed before the check is read (library-updates.js).
-    const badgeClaim = libraryUpdates ? libraryUpdates.claim() : Promise.resolve(null)
-    badgeClaim
-      .then(generation => fetchUpdateCheck(appId, token, STORE_SELF.manifest_url).then(check => {
-        if (!cancelled && check) applyCheck(check)
-        void libraryUpdates?.record(generation, { checks: { [appId]: check } })
-      }))
+    checkSelf(() => cancelled)
       .finally(() => { if (!cancelled) setInitialCheckSettled(true) })
     return () => { cancelled = true }
   }, [appId, token, libraryUpdates])
@@ -75,11 +78,10 @@ export function useSelfUpdate({ appId, token, libraryUpdates = null, readLibrary
   useEffect(() => {
     if (!needsResolution) return
     let cancelled = false
-    const recheck = () => fetchUpdateCheck(appId, token, STORE_SELF.manifest_url)
-      .then(check => { if (!cancelled && check) applyCheck(check) })
+    const recheck = () => checkSelf(() => cancelled)
     window.addEventListener('focus', recheck)
     return () => { cancelled = true; window.removeEventListener('focus', recheck) }
-  }, [appId, token, needsResolution])
+  }, [appId, token, needsResolution, libraryUpdates])
 
   // Read notes on demand for the sheet or Library Updates, never just
   // because the owner opened Browse.
@@ -171,9 +173,11 @@ export function useSelfUpdate({ appId, token, libraryUpdates = null, readLibrary
           ...current, available: true, pendingUpdateState: 'needs_resolution',
           upstreamVersion: latest?.version || review.candidate.upstream_version || null,
         }))
+        confirmSelf({ available: true, pendingUpdateState: 'needs_resolution' })
         setPhase('idle')
         return
       }
+      confirmSelf({ available: false, pendingUpdateState: 'none' })
       setPhase('done')
     } catch (e) {
       if (e?.code === 'capability_changed') {

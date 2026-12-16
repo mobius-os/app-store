@@ -19,13 +19,29 @@ SPEC.loader.exec_module(notifier)
 
 
 class UpdateNotifierTests(unittest.TestCase):
-  def test_catalog_manifest_urls_include_manifest_rename_aliases(self):
+  def test_a_renamed_catalog_app_checks_its_current_listing(self):
     workout_url = "https://raw.githubusercontent.com/mobius-os/app-workout/main/mobius.json"
+    social_url = "https://raw.githubusercontent.com/mobius-os/app-social/main/mobius.json"
+    pinned_workout = "https://raw.githubusercontent.com/mobius-os/app-workout/" + "c" * 40 + "/mobius.json"
+    moved_social = "https://raw.githubusercontent.com/hamzamerzic/app-social/main/mobius.json"
 
-    urls = notifier.catalog_manifest_urls()
+    urls = notifier.catalog_candidate_urls([
+      {"id": 7, "manifest_url": pinned_workout, "source_manifest": {"id": "gym", "url": pinned_workout}},
+      {"id": 8, "manifest_url": moved_social, "source_manifest": {"id": "common", "url": moved_social}},
+    ])
 
-    self.assertEqual(urls["gym"], workout_url)
-    self.assertEqual(urls["workout"], workout_url)
+    self.assertEqual(urls, {7: workout_url, 8: social_url})
+
+  def test_an_unrelated_install_sharing_a_catalog_manifest_id_keeps_its_own_source(self):
+    direct = "https://raw.githubusercontent.com/someone/lifting/main/mobius.json"
+    app = {
+      "id": 7, "manifest_url": direct, "package_id": "urn:uuid:someone-else",
+      "source_manifest": {"id": "workout", "url": direct},
+    }
+
+    self.assertEqual(notifier.catalog_candidate_urls([app]), {})
+    platform = FakeMoebius([app], {7: CURRENT}).run()
+    self.assertIn("/api/apps/7/update-check", platform.paths)
 
   def test_scheduled_check_uses_live_candidate_after_catalog_id_rename(self):
     workout_url = "https://raw.githubusercontent.com/mobius-os/app-workout/main/mobius.json"
@@ -139,10 +155,11 @@ class FakeMoebius:
 
   STATE_PATH = "/api/storage/apps/39/store/library-updates.json"
 
-  def __init__(self, apps, checks, *, listings=None, badge_error=None, badge_kinds=True):
+  def __init__(self, apps, checks, *, listings=None, search=None, badge_error=None, badge_kinds=True):
     self.apps = apps
     self.checks = checks
     self.listings = listings or {}
+    self.search = search if search is not None else {"items": []}
     self.badge_error = badge_error
     self.badge_kinds = badge_kinds
     self.files = {}
@@ -167,6 +184,10 @@ class FakeMoebius:
       if isinstance(answer, Exception):
         raise answer
       return answer
+    if path.startswith("/api/community/apps?"):
+      if isinstance(self.search, Exception):
+        raise self.search
+      return self.search
     if path.startswith("/api/community/apps/"):
       listing = self.listings.get(urllib.parse.unquote(path.rsplit("/", 1)[1]))
       if isinstance(listing, Exception):
@@ -317,6 +338,36 @@ class LibraryUpdatesTests(unittest.TestCase):
     self.assertEqual(notifier.library_update_place({**READY, "pending_update_state": "replay_pending"}, None), "ready")
     self.assertEqual(notifier.library_update_place({**READY, "pending_update_state": "unknown"}, None), "ready")
 
+  def test_a_confirmed_loss_of_private_source_access_stops_counting(self):
+    platform = FakeMoebius([installed(7, "Atlas")], {7: READY}).run()
+    self.assertEqual(platform.badge["count"], 1)
+
+    platform.checks = {7: {"update_available": None, "source_access": "removed"}}
+    platform.run()
+
+    self.assertEqual(platform.badge["count"], 0)
+    self.assertIsNone(notifier.library_update_place({"update_available": None}, "ready"))
+
+  def test_an_older_run_cannot_bring_back_an_app_a_newer_list_removed(self):
+    empty = notifier.clean_library_updates(None)
+    newer = notifier.merge_library_updates(empty, 6, {8: CURRENT}, {8, 39})
+
+    older = notifier.merge_library_updates(newer, 5, {7: READY}, {7, 8, 39})
+
+    self.assertNotIn("7", older["apps"])
+    self.assertEqual(notifier.ready_update_count(older), 0)
+    self.assertEqual(older["membership"], {"generation": 6, "ids": ["39", "8"]})
+
+  def test_an_obsolete_list_prunes_no_newer_listing(self):
+    state = notifier.clean_library_updates({
+      "generation": 6, "membership": {"generation": 6, "ids": ["7"]},
+      "listings": {"7": {"listing": "app_trip", "generation": 6}},
+    })
+
+    older = notifier.merge_library_updates(state, 4, {}, set())
+
+    self.assertEqual(older["listings"], {"7": {"listing": "app_trip", "generation": 6}})
+
   def test_a_refused_candidate_is_not_an_update(self):
     self.assertEqual(notifier.library_update_place(
       {"update_available": None, "candidate_rejected": {"code": "repository_moved", "message": "Moved"}}, "ready",
@@ -429,16 +480,53 @@ class CommunityUpdateSourceTests(unittest.TestCase):
   def test_a_commit_pinned_install_uses_the_listing_the_library_resolved(self):
     pinned = "https://raw.githubusercontent.com/someone/trip/" + "a" * 40 + "/mobius.json"
     platform = FakeMoebius([installed(7, "Trip", pinned)], {7: READY}, listings={"app_trip": self.listing()})
-    platform.files[platform.STATE_PATH] = {"generation": 3, "apps": {}, "listings": {"7": "app_trip"}}
+    platform.files[platform.STATE_PATH] = {
+      "generation": 3, "apps": {}, "listings": {"7": {"listing": "app_trip", "generation": 2}},
+    }
     platform.versions[platform.STATE_PATH] = 1
     platform.run()
 
     query = urllib.parse.urlencode({"manifest_url": self.LATEST})
     self.assertEqual(self.check_path(platform), f"/api/apps/7/update-check?{query}")
 
+  def search_result(self, repository):
+    return {"items": [{
+      **self.listing(), "repository": repository, "manifest": {"id": "trip"},
+    }]}
+
+  def test_a_commit_pinned_install_finds_its_listing_before_the_store_has_opened(self):
+    pinned = "https://raw.githubusercontent.com/someone/trip/" + "a" * 40 + "/mobius.json"
+    platform = FakeMoebius(
+      [installed(7, "Trip", pinned)], {7: READY}, search=self.search_result("someone/trip"),
+    ).run()
+
+    query = urllib.parse.urlencode({"manifest_url": self.LATEST})
+    self.assertEqual(self.check_path(platform), f"/api/apps/7/update-check?{query}")
+    self.assertEqual(platform.badge["count"], 1)
+
+  def test_a_listing_from_another_repository_is_not_a_pinned_installs_update(self):
+    pinned = "https://raw.githubusercontent.com/someone/trip/" + "a" * 40 + "/mobius.json"
+    platform = FakeMoebius(
+      [installed(7, "Trip", pinned)], {7: CURRENT}, search=self.search_result("other/trip"),
+    ).run()
+
+    self.assertEqual(self.check_path(platform), "/api/apps/7/update-check")
+
+  def test_a_failed_registry_search_leaves_the_check_unknown(self):
+    pinned = "https://raw.githubusercontent.com/someone/trip/" + "a" * 40 + "/mobius.json"
+    platform = FakeMoebius([installed(7, "Trip", pinned)], {7: CURRENT}, search=TimeoutError("offline"))
+    platform.files[platform.STATE_PATH] = {"generation": 3, "apps": {"7": {"place": "ready", "generation": 2}}}
+    platform.versions[platform.STATE_PATH] = 1
+    platform.run()
+
+    self.assertFalse([path for path in platform.paths if "/update-check" in path])
+    self.assertEqual(platform.state()["apps"]["7"]["place"], "ready")
+
   def test_a_branch_tracking_install_keeps_the_platforms_own_source(self):
     platform = FakeMoebius([installed(7, "Trip")], {7: READY}, listings={"app_trip": self.listing()})
-    platform.files[platform.STATE_PATH] = {"generation": 3, "apps": {}, "listings": {"7": "app_trip"}}
+    platform.files[platform.STATE_PATH] = {
+      "generation": 3, "apps": {}, "listings": {"7": {"listing": "app_trip", "generation": 2}},
+    }
     platform.versions[platform.STATE_PATH] = 1
     platform.run()
 

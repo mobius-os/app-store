@@ -813,6 +813,28 @@ test('the sidebar count drops with the re-check that follows a local update', as
   } finally { await view.close() }
 })
 
+test('a completed update clears the sidebar count even when the re-check gives no answer', async () => {
+  let updated = false
+  const view = await mount(async path => {
+    if (path === '/api/apps/') return json(installed(updated ? '2.0.0' : '1.0.0'))
+    if (path.includes('/update-candidate-preview')) return preview(11)
+    if (path === '/api/apps/install') { updated = true; return updateResult(11) }
+    if (updated) return json({ detail: 'unavailable' }, 503)
+    return json({ update_available: true, pending_update_state: 'none' })
+  })
+  const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
+  const latest = () => view.sidebar.reports.reduce((last, report) => (report.revision > last.revision ? report : last))
+  try {
+    await settle()
+    assert.equal(latest().count, 1)
+    await confirmVoiceUpdate(view)
+    await view.message()
+    await settle()
+    assert.equal(latest().count, 0)
+    assert.equal(view.sidebar.file.apps['11'].place, 'none')
+  } finally { await view.close() }
+})
+
 test('a due foreground full check includes pending event IDs and unrelated apps', async () => {
   const calls = []
   const now = Date.now
