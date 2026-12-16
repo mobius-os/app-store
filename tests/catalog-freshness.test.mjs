@@ -69,3 +69,34 @@ test('refresh rejects a stuck cursor and aborts without requesting another page'
   }), {name:'AbortError'})
   assert.equal(calls,1)
 })
+
+test('a later page without a list cannot turn a failed refresh into a shorter window', async () => {
+  const { loadCommunityWindow } = await import('../catalog-freshness.js')
+  const page = ({ offset }) => offset ? {} : { items: [{ id: 'one' }], next_offset: 24 }
+  await assert.rejects(loadCommunityWindow(page, { target: 48 }), /page/i)
+})
+
+test('an invalid next offset cannot silently end a catalog refresh', async () => {
+  const { loadCommunityWindow } = await import('../catalog-freshness.js')
+  await assert.rejects(loadCommunityWindow(() => ({
+    items: [{ id: 'one' }], next_offset: '24',
+  })), /offset/i)
+})
+
+test('a window cannot finish on an empty page promising more rows', async () => {
+  const { loadCommunityWindow } = await import('../catalog-freshness.js')
+  await assert.rejects(loadCommunityWindow(() => ({ items: [], next_offset: 24 })), /empty/i)
+})
+
+test('valid empty results and legacy array pagination still work', async () => {
+  const { loadCommunityWindow } = await import('../catalog-freshness.js')
+  const empty = { items: [], hasMore: false, nextOffset: 0 }
+  assert.deepEqual(await loadCommunityWindow(() => ({ items: [], next_offset: null })), empty)
+  const offsets = []
+  const page = await loadCommunityWindow(({ offset }) => {
+    offsets.push(offset)
+    return offset ? [] : [{ id: 'one' }]
+  }, { limit: 1, target: 2 })
+  assert.deepEqual(offsets, [0, 1])
+  assert.equal(page.hasMore, false)
+})

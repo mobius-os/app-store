@@ -24,11 +24,21 @@ export async function loadCommunityWindow(loadPage, { offset = 0, limit = 24, ta
   let nextOffset = offset
   let page
   do {
-    page = communityCatalogPage(await loadPage({ limit, offset: nextOffset }), limit)
+    const payload = await loadPage({ limit, offset: nextOffset })
+    // An incomplete response is not a successful last page. Reject the
+    // window so a background refresh keeps the previous catalog intact.
+    if (!Array.isArray(payload) && !Array.isArray(payload?.items)) {
+      throw new Error('Missing community catalog page.')
+    }
+    if (payload.next_offset != null && !Number.isSafeInteger(payload.next_offset)) {
+      throw new Error('Invalid community catalog offset.')
+    }
+    page = communityCatalogPage(payload, limit)
+    if (page.hasMore && !page.rowCount) throw new Error('Unexpected empty community catalog page.')
     items = mergeCommunityCatalog(items, page.items)
     const following = page.nextCursor ? Number(page.nextCursor) : nextOffset + page.rowCount
     if (page.hasMore && following <= nextOffset) throw new Error('Community pagination did not advance.')
     nextOffset = following
-  } while (page.hasMore && page.rowCount > 0 && nextOffset < target)
+  } while (page.hasMore && nextOffset < target)
   return { items, nextOffset, hasMore: page.hasMore }
 }
