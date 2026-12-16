@@ -134,15 +134,17 @@ class UpdateNotifierTests(unittest.TestCase):
 class FakeMoebius:
   """The platform routes the job uses, with versioned Store storage and the
   badge's revision rule. ``checks`` maps app ids to update-check answers (an
-  exception is raised as a failed probe)."""
+  exception is raised as a failed probe). ``badge_kinds=False`` is a Möbius
+  from before badge kinds, which drops ``kind``."""
 
   STATE_PATH = "/api/storage/apps/39/store/library-updates.json"
 
-  def __init__(self, apps, checks, *, listings=None, badge_error=None):
+  def __init__(self, apps, checks, *, listings=None, badge_error=None, badge_kinds=True):
     self.apps = apps
     self.checks = checks
     self.listings = listings or {}
     self.badge_error = badge_error
+    self.badge_kinds = badge_kinds
     self.files = {}
     self.versions = {}
     self.badge = {"count": 0, "revision": None}
@@ -179,7 +181,9 @@ class FakeMoebius:
       stored = self.badge["revision"]
       applied = stored is None or body["revision"] > stored
       if applied:
-        self.badge = dict(body)
+        self.badge = dict(body) if self.badge_kinds else {
+          "count": body["count"], "revision": body["revision"],
+        }
       return {**self.badge, "applied": applied}
     if path == "/api/notifications/send":
       self.sent.append(body)
@@ -246,6 +250,19 @@ class LibraryUpdatesTests(unittest.TestCase):
       {app_id: entry["place"] for app_id, entry in platform.state()["apps"].items()},
       {"7": "ready", "8": "waiting", "39": "ready"},
     )
+
+  def test_the_badge_is_announced_as_available_updates_not_unread_items(self):
+    platform = FakeMoebius([installed(7, "Atlas"), STORE], {7: READY, 39: CURRENT}).run()
+
+    self.assertEqual(platform.badge["kind"], "updates")
+
+  def test_a_moebius_from_before_badge_kinds_still_shows_the_count(self):
+    platform = FakeMoebius(
+      [installed(7, "Atlas"), STORE], {7: READY, 39: CURRENT}, badge_kinds=False,
+    ).run()
+
+    self.assertEqual(platform.exit_code, 0)
+    self.assertEqual(platform.badge, {"count": 1, "revision": platform.state()["generation"]})
 
   def test_no_updates_clears_the_badge(self):
     platform = FakeMoebius([installed(7, "Atlas")], {7: CURRENT})

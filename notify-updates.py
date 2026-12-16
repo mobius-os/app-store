@@ -354,6 +354,7 @@ def report_library_updates(generation, present, checked, dry_run: bool) -> None:
 def publish_badge(state):
   return request("PUT", f"/api/apps/{APP_ID}/badge", {
     "count": ready_update_count(state), "revision": state["generation"],
+    "kind": "updates",
   })
 
 

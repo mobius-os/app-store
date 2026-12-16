@@ -7,7 +7,10 @@
 // newer place, so a slow check can't restore a count an update already
 // cleared, and a check that gives no answer keeps the last confirmed place.
 // Every write bumps the generation and the badge carries it as its revision,
-// so the platform keeps the report of the latest write. The Library also
+// so the platform keeps the report of the latest write. The badge is sent as
+// kind 'updates': the sidebar announces available updates and keeps the
+// activity dot for other news, such as an invite. A Möbius from before badge
+// kinds ignores the field and shows the plain count. The Library also
 // records the community listing each pinned install updates from, which the
 // job can't resolve on its own.
 
@@ -125,7 +128,7 @@ export function createLibraryUpdates({ appId, token }) {
     const response = await fetch(`/api/apps/${appId}/badge`, {
       method: 'PUT',
       headers: { ...headers, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ count: readyUpdateCount(state), revision: state.generation }),
+      body: JSON.stringify({ count: readyUpdateCount(state), revision: state.generation, kind: 'updates' }),
     })
     if (response.status === 404) { unsupported = true; return { outcome: 'unsupported' } }
     if (!response.ok) return { outcome: 'failed' }

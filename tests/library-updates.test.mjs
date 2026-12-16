@@ -9,11 +9,12 @@ const CURRENT = { available: false, pendingUpdateState: 'none' }
 const STATE_PATH = '/api/storage/apps/39/store/library-updates.json'
 
 // The platform routes the open Store's writer uses: versioned storage and the
-// badge's revision rule. `badgeStatus` answers badge writes when set.
+// badge's revision rule. `badgeStatus` answers badge writes when set;
+// `badgeKinds: false` is a Möbius from before badge kinds, which drops `kind`.
 function fakeMoebius() {
   const platform = {
     file: null, version: 0, badge: { count: 0, revision: null }, badgeWrites: [], badgeStatus: null,
-    conflicts: 0,
+    badgeKinds: true, conflicts: 0,
     async fetch(url, init = {}) {
       const method = init.method || 'GET'
       if (url === STATE_PATH && method === 'GET') {
@@ -39,7 +40,7 @@ function fakeMoebius() {
         platform.badgeWrites.push(body)
         if (platform.badgeStatus) return new Response('', { status: platform.badgeStatus })
         const applied = platform.badge.revision === null || body.revision > platform.badge.revision
-        if (applied) platform.badge = body
+        if (applied) platform.badge = platform.badgeKinds ? body : { count: body.count, revision: body.revision }
         return new Response(JSON.stringify({ ...platform.badge, applied }), { status: 200 })
       }
       throw new Error(`unexpected ${method} ${url}`)
@@ -70,6 +71,26 @@ test('a round reports the Library\'s ready updates as the sidebar count', async 
 
   assert.equal(platform.badge.count, 1)
   assert.equal(platform.badge.revision, platform.file.generation)
+})
+
+test('the sidebar count is announced as available updates, not unread items', async () => {
+  const platform = fakeMoebius()
+  await withPlatform(platform, async (library) => {
+    await library.record(await library.claim(), { checks: { 7: READY }, present: [7] })
+  })
+
+  assert.equal(platform.badge.kind, 'updates')
+})
+
+test('a Möbius from before badge kinds still shows the count', async () => {
+  const platform = fakeMoebius()
+  platform.badgeKinds = false
+  await withPlatform(platform, async (library) => {
+    assert.equal(await library.record(await library.claim(), { checks: { 7: READY, 8: READY }, present: [7, 8] }), 'reported')
+    assert.equal(await library.record(await library.claim(), { checks: { 7: CURRENT }, present: [7, 8] }), 'reported')
+  })
+
+  assert.deepEqual(platform.badge, { count: 1, revision: platform.file.generation })
 })
 
 test('a round claimed before an update never restores the count it cleared', async () => {
