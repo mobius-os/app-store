@@ -63,7 +63,7 @@ async function mount(fetchImpl, props = {}, { mobius } = {}) {
   // The Store mounts one shared state behind the Library row and the update
   // sheet at its root.
   function Harness() {
-    const self = useSelfUpdate({ appId: 1, token: 'test-token' })
+    const self = useSelfUpdate({ appId: 1, token: 'test-token', ...props })
     return React.createElement('div', null,
       React.createElement(SelfUpdateRow, { self, appId: 1 }),
       React.createElement(SelfUpdateSheet, { self, appId: 1 }))
@@ -472,6 +472,28 @@ test('the sheet lists the release changes read through the proxy, newest last, w
     await act(async () => doc.dispatchEvent(new view.dom.window.KeyboardEvent('keydown', { key: 'Escape' })))
     await view.click('More for App Store'); await view.click("What's new in the App Store update")
     assert.equal(compares, 1, 'the change list is read once per Store load')
+  } finally {
+    await view.close()
+  }
+})
+
+test('the Store\'s own check is read under a claimed sidebar-count generation and recorded', async () => {
+  const order = []
+  const libraryUpdates = {
+    async claim() { order.push('claim'); return 6 },
+    async record(generation, round) { order.push(['record', generation, round.checks[1]?.available]); return 'reported' },
+  }
+  const view = await mount(async (url) => {
+    const path = String(url)
+    if (path.includes('/update-check')) {
+      order.push('check')
+      return json({ update_available: true, pending_update_state: 'none' })
+    }
+    if (path.includes('/update-candidate-preview')) return json({ detail: 'offline' }, 503)
+    throw new Error(`Unexpected request: ${url}`)
+  }, { libraryUpdates })
+  try {
+    assert.deepEqual(order, ['claim', 'check', ['record', 6, true]])
   } finally {
     await view.close()
   }

@@ -146,7 +146,6 @@ import {
   invitePrivatePerson,
   removePrivatePerson,
   stopPrivateShare,
-  reportUpdateBadge,
 } from './api.js'
 import { privateSharingProblem, sharedByText } from './private-sharing.js'
 import { usePrivateSharing } from './ui/usePrivateSharing.js'
@@ -163,6 +162,7 @@ import { CatalogSkeleton } from './ui/CatalogSkeleton.jsx'
 import { DetailView } from './ui/DetailView.jsx'
 import { PublisherTab, publishStepHeading, publishedEntries, publishedOverview } from './ui/PublisherTab.jsx'
 import { SelfUpdateSheet, useSelfUpdate } from './ui/SelfUpdate.jsx'
+import { createLibraryUpdates } from './library-updates.js'
 import { UninstallConfirmModal } from './ui/UninstallConfirmModal.jsx'
 import { UpdateReviewModal, UpdateAgentChooser } from './ui/UpdateReviewModal.jsx'
 import { useCompactMenuLayout, useMobiusBars, usePhoneLayout } from './ui/phoneChrome.js'
@@ -470,6 +470,8 @@ function useNewestRead() {
 }
 
 export default function App({ appId, token }) {
+  // The Library's update knowledge behind the sidebar count (library-updates.js).
+  const libraryUpdates = useMemo(() => createLibraryUpdates({ appId, token }), [appId, token])
   const [savedLocation] = useState(() => {
     const nav = window.mobius?.nav
     return typeof nav?.setLocation === 'function' ? restoredStoreLocation(nav.location) : null
@@ -838,14 +840,18 @@ export default function App({ appId, token }) {
     const lookupDeadline = new AbortController()
     const lookupTimer = setTimeout(() => lookupDeadline.abort(), COMMUNITY_LISTING_LOOKUP_MS)
     const signal = lookupDeadline.signal
-    const round = (lookups.length
+    // The sidebar count's generation is claimed before any check is read.
+    const badgeClaim = libraryUpdates.claim()
+    let resolvedListings = {}
+    const round = Promise.all([lookups.length
       ? resolveInstalledCommunityListings(lookups, rows, {
         loadListing: id => loadCommunityApp(token, id, { signal }),
         searchListings: query => loadCommunityApps(token, { query, limit: 50, signal }),
       })
-      : Promise.resolve({})
-    ).then(resolved => {
+      : Promise.resolve({}), badgeClaim]
+    ).then(([resolved]) => {
       clearTimeout(lookupTimer)
+      resolvedListings = resolved
       const listings = mergeInstalledCommunityListings(installedCommunityListingsRef.current, resolved)
       if (listings !== installedCommunityListingsRef.current) {
         installedCommunityListingsRef.current = listings
@@ -856,6 +862,13 @@ export default function App({ appId, token }) {
       const currentChecks = Object.fromEntries(Object.entries(checks)
         .filter(([id]) => checkGenerationsRef.current.get(id) === generation))
       setUpdateChecks(prev => mergeUpdateChecks(prev, currentChecks))
+      // A forced round checks a few rows, so it can't tell who left the Library.
+      void badgeClaim.then(claimed => libraryUpdates.record(claimed, {
+        checks: currentChecks,
+        present: force ? null : [...sourceBackedInstalledApps(apps).map(app => app.id), appId],
+        listings: Object.fromEntries(Object.entries(resolvedListings)
+          .map(([id, item]) => [id, item?.community?.id || null])),
+      }))
       clearSettledUpdateArtifacts(itemIdsSettledByChecks(
         [...catalogRef.current, ...otherInstalledCatalogItems(apps, catalogRef.current, { excludeAppIds: [appId] })],
         apps, currentChecks,
@@ -877,7 +890,7 @@ export default function App({ appId, token }) {
       fullCheckRoundRef.current = round
     }
     return round
-  }, [appId, token, clearSettledUpdateArtifacts])
+  }, [appId, token, clearSettledUpdateArtifacts, libraryUpdates])
 
   // Every caller follows the latest authoritative read. Supersession is not a
   // failure, and a newer read never waits for an older read or background checks.
@@ -2604,7 +2617,7 @@ export default function App({ appId, token }) {
   }, [displayCatalog, installed, updateChecks, installedLoadError, setupCompletions, systemSetupReady])
 
   // The Store's own update: a Library row, counted in Update all.
-  const selfUpdate = useSelfUpdate({ appId, token, readLibraryNotes: tab === 'library' && ['all', 'update'].includes(category) })
+  const selfUpdate = useSelfUpdate({ appId, token, libraryUpdates, readLibraryNotes: tab === 'library' && ['all', 'update'].includes(category) })
 
   // Invites: Accept answers GitHub's invitation, then the accepted app goes
   // through the Store's ordinary access review and install. Closing that
@@ -2924,14 +2937,6 @@ export default function App({ appId, token }) {
   libraryCounts.invites = privateSharing.waiting
   const libraryCountsReady = initialChecksSettled && initialProviderSettled && selfUpdate.initialCheckSettled && !installedLoadError
   const libraryTabList = libraryTabsFor({ invites: privateSharing.invitesAvailable })
-  // The sidebar pill mirrors the Updates count once every check has settled,
-  // so it drops the moment an update finishes rather than at the daily check.
-  const reportedBadgeRef = useRef(null)
-  useEffect(() => {
-    if (!libraryCountsReady || reportedBadgeRef.current === libraryCounts.update) return
-    reportedBadgeRef.current = libraryCounts.update
-    reportUpdateBadge(appId, token, libraryCounts.update)
-  }, [libraryCountsReady, libraryCounts.update, appId, token])
   const libraryTab = query.trim() ? 'installed' : libraryTabFor(category, { invites: privateSharing.invitesAvailable })
   // Installed apps someone shared privately, by catalog item.
   const sharedFor = item => (item ? privateSharing.sharedBy.get(String(lifecycleById.get(item.id)?.installedApp?.id)) || null : null)

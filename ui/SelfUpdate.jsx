@@ -20,7 +20,7 @@ import { LibraryUpdateInfo } from './LibraryUpdateInfo.jsx'
 // current or the check fails. The row's Update and its What's new open the
 // update sheet with the release details (version, date, changes, access); the
 // sheet's Update installs. Library Updates may ask for the notes up front.
-export function useSelfUpdate({ appId, token, readLibraryNotes = false }) {
+export function useSelfUpdate({ appId, token, libraryUpdates = null, readLibraryNotes = false }) {
   const [review, setReview] = useState(null)
   const [showReview, setShowReview] = useState(false)
   const [reviewLoading, setReviewLoading] = useState(true)
@@ -57,11 +57,17 @@ export function useSelfUpdate({ appId, token, readLibraryNotes = false }) {
       })
       .catch(() => {})   // a failed preview never blocks the grid
       .finally(() => { if (!cancelled) setReviewLoading(false) })
-    fetchUpdateCheck(appId, token, STORE_SELF.manifest_url)
-      .then(check => { if (!cancelled && check) applyCheck(check) })
+    // The Store's own update counts in the sidebar too: its generation is
+    // claimed before the check is read (library-updates.js).
+    const badgeClaim = libraryUpdates ? libraryUpdates.claim() : Promise.resolve(null)
+    badgeClaim
+      .then(generation => fetchUpdateCheck(appId, token, STORE_SELF.manifest_url).then(check => {
+        if (!cancelled && check) applyCheck(check)
+        void libraryUpdates?.record(generation, { checks: { [appId]: check } })
+      }))
       .finally(() => { if (!cancelled) setInitialCheckSettled(true) })
     return () => { cancelled = true }
-  }, [appId, token])
+  }, [appId, token, libraryUpdates])
 
   // While a conflict is showing, re-check on focus so it clears once it is
   // resolved. A check with a pending receipt only reads that receipt (no

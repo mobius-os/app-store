@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 from pathlib import Path
 import unittest
 from unittest import mock
+import urllib.error
 import urllib.parse
 
 
@@ -45,14 +47,14 @@ class UpdateNotifierTests(unittest.TestCase):
     with mock.patch.object(notifier, "APP_ID", "39"), mock.patch.object(
       notifier, "request", side_effect=request,
     ):
-      self.assertEqual(notifier.available_updates(), [{
+      present, checked = notifier.check_installed_apps()
+      self.assertEqual(notifier.available_updates(checked), [{
         "id": 7,
         "name": "Workout",
         "revision": "3.5.5",
-        "store": False,
-        "conflict": False,
       }])
 
+    self.assertEqual(present, {7, 39})
     self.assertEqual(
       paths,
       ["/api/apps/", f"/api/apps/7/update-check?{expected_query}"],
@@ -82,17 +84,20 @@ class UpdateNotifierTests(unittest.TestCase):
     with mock.patch.object(notifier, "APP_ID", "39"), mock.patch.object(
       notifier, "request", side_effect=request,
     ):
-      self.assertEqual(notifier.available_updates(), [{
-        "id": 8, "name": "Ready", "revision": "2.0.0", "store": False, "conflict": False,
-      }])
+      _, checked = notifier.check_installed_apps()
 
+    self.assertEqual([item["check"] for item in checked if item["id"] == 7], [None])
+    self.assertEqual(notifier.available_updates(checked), [{
+      "id": 8, "name": "Ready", "revision": "2.0.0",
+    }])
     self.assertEqual(
       set(timeouts.values()), {notifier.UPDATE_CHECK_SOCKET_TIMEOUT_SECONDS},
     )
 
   def test_unchanged_update_set_does_not_repeat_notification(self):
-    updates = [{
-      "id": 7, "name": "Atlas", "revision": "digest", "store": False, "conflict": False,
+    checked = [{
+      "id": 7, "name": "Atlas", "store": False,
+      "check": {"update_available": True, "candidate_source_digest": "digest"},
     }]
     calls = []
     state = {}
@@ -106,7 +111,9 @@ class UpdateNotifierTests(unittest.TestCase):
       return {"id": "notification"}
 
     with mock.patch.object(notifier, "TOKEN", "scoped-token"), mock.patch.object(
-      notifier, "available_updates", return_value=updates,
+      notifier, "check_installed_apps", return_value=({7}, checked),
+    ), mock.patch.object(
+      notifier, "claim_library_updates", return_value=(None, {}),
     ), mock.patch.object(notifier, "request", side_effect=request), mock.patch.object(
       notifier.sys, "argv", ["notify-updates.py", "39"],
     ):
@@ -124,108 +131,302 @@ class UpdateNotifierTests(unittest.TestCase):
     )
 
 
-class UpdateBadgeTests(unittest.TestCase):
-  """Each run sets the Store's sidebar pill to the Updates tab's count."""
+class FakeMoebius:
+  """The platform routes the job uses, with versioned Store storage and the
+  badge's revision rule. ``checks`` maps app ids to update-check answers (an
+  exception is raised as a failed probe)."""
 
-  def run_job(self, found, *, argv=("notify-updates.py", "39"), badge_error=None):
-    calls = []
+  STATE_PATH = "/api/storage/apps/39/store/library-updates.json"
 
-    def request(method, path, body=None, socket_timeout=None):
-      calls.append((method, path, body))
-      if path == "/api/private-invites":
-        return {"invites": []}
-      if path == "/api/apps/39/badge" and badge_error:
-        raise badge_error
-      if method == "GET":
-        return {}
+  def __init__(self, apps, checks, *, listings=None, badge_error=None):
+    self.apps = apps
+    self.checks = checks
+    self.listings = listings or {}
+    self.badge_error = badge_error
+    self.files = {}
+    self.versions = {}
+    self.badge = {"count": 0, "revision": None}
+    self.badge_reports = []
+    self.sent = []
+    self.paths = []
+    self.before_probe = None
+
+  def request(self, method, path, body=None, socket_timeout=None):
+    self.paths.append(path)
+    if path == "/api/private-invites":
+      return {"invites": []}
+    if path == "/api/apps/":
+      return self.apps
+    if "/update-check" in path:
+      if self.before_probe:
+        hook, self.before_probe = self.before_probe, None
+        hook()
+      answer = self.checks[int(path.split("/")[3])]
+      if isinstance(answer, Exception):
+        raise answer
+      return answer
+    if path.startswith("/api/community/apps/"):
+      listing = self.listings.get(urllib.parse.unquote(path.rsplit("/", 1)[1]))
+      if isinstance(listing, Exception):
+        raise listing
+      if listing is None:
+        raise urllib.error.HTTPError(path, 404, "Not Found", {}, None)
+      return listing
+    if path == "/api/apps/39/badge":
+      if self.badge_error:
+        raise self.badge_error
+      self.badge_reports.append(body)
+      stored = self.badge["revision"]
+      if stored is None or body["revision"] > stored:
+        self.badge = dict(body)
       return {}
+    if path == "/api/notifications/send":
+      self.sent.append(body)
+      return {"id": "notification"}
+    if path.startswith("/api/storage/"):
+      if method == "GET":
+        if path not in self.files:
+          raise urllib.error.HTTPError(path, 404, "Not Found", {}, None)
+        return self.files[path]
+      self.files[path] = body
+      return {}
+    raise AssertionError(f"unexpected {method} {path}")
 
+  def storage_versioned(self, method, path, body=None, version=None):
+    if method == "GET":
+      if path not in self.files:
+        return None, None
+      return json.loads(json.dumps(self.files[path])), f'"{self.versions[path]}"'
+    current = f'"{self.versions[path]}"' if path in self.files else None
+    if version != current:
+      raise urllib.error.HTTPError(path, 412, "Precondition Failed", {}, None)
+    self.files[path] = json.loads(json.dumps(body))
+    self.versions[path] = self.versions.get(path, 0) + 1
+    return None, f'"{self.versions[path]}"'
+
+  def state(self):
+    return notifier.clean_library_updates(self.files.get(self.STATE_PATH))
+
+  def run(self, argv=("notify-updates.py", "39")):
     with mock.patch.object(notifier, "TOKEN", "scoped-token"), mock.patch.object(
-      notifier, "available_updates", return_value=found,
-    ), mock.patch.object(notifier, "request", side_effect=request), mock.patch.object(
-      notifier.sys, "argv", list(argv),
-    ):
-      self.assertEqual(notifier.main(), 0)
-    return calls
+      notifier, "request", side_effect=self.request,
+    ), mock.patch.object(
+      notifier, "storage_versioned", side_effect=self.storage_versioned,
+    ), mock.patch.object(notifier.sys, "argv", list(argv)):
+      self.exit_code = notifier.main()
+    return self
 
-  def update(self, app_id, name, *, store=False, conflict=False):
-    return {"id": app_id, "name": name, "revision": "d", "store": store, "conflict": conflict}
 
-  def badges(self, calls):
-    return [body for method, path, body in calls if path == "/api/apps/39/badge"]
+def installed(app_id, name, manifest_url=None):
+  url = manifest_url or f"https://raw.githubusercontent.com/someone/{name.lower()}/main/mobius.json"
+  return {
+    "id": app_id, "name": name, "manifest_url": url,
+    "source_manifest": {"id": name.lower(), "url": url},
+  }
+
+
+STORE = installed(39, "Store", "https://raw.githubusercontent.com/mobius-os/app-store/main/mobius.json")
+READY = {"update_available": True, "pending_update_state": "none", "candidate_source_digest": "d"}
+CURRENT = {"update_available": False, "pending_update_state": "none"}
+
+
+class LibraryUpdatesTests(unittest.TestCase):
+  """Each run records what it found for the Library and reports the count of
+  its Updates tab as the Store's sidebar pill."""
 
   def test_badge_counts_ready_updates_including_the_store_but_not_conflicts(self):
-    calls = self.run_job([
-      self.update(7, "Atlas"),
-      self.update(8, "Notes", conflict=True),
-      self.update(39, "App Store", store=True),
-    ])
+    platform = FakeMoebius(
+      [installed(7, "Atlas"), installed(8, "Notes"), STORE],
+      {7: READY, 8: {**READY, "pending_update_state": "needs_resolution"}, 39: READY},
+    ).run()
 
-    self.assertEqual(self.badges(calls), [{"count": 2}])
+    self.assertEqual(platform.badge["count"], 2)
+    self.assertEqual(
+      {app_id: entry["place"] for app_id, entry in platform.state()["apps"].items()},
+      {"7": "ready", "8": "waiting", "39": "ready"},
+    )
 
   def test_no_updates_clears_the_badge(self):
-    calls = self.run_job([])
+    platform = FakeMoebius([installed(7, "Atlas")], {7: CURRENT})
+    platform.badge = {"count": 3, "revision": None}
+    platform.run()
 
-    self.assertEqual([badge["count"] for badge in self.badges(calls)], [0])
+    self.assertEqual(platform.badge["count"], 0)
+
+  def test_a_check_claimed_before_an_update_never_restores_the_cleared_count(self):
+    platform = FakeMoebius([installed(7, "Atlas")], {7: READY})
+
+    def store_applies_the_update_meanwhile():
+      # The open Store claims after this run did, sees Atlas updated and
+      # reports first.
+      state = platform.state()
+      claimed = state["generation"] + 1
+      merged = notifier.merge_library_updates(
+        {**state, "generation": claimed}, claimed, {"7": CURRENT}, {7},
+      )
+      platform.storage_versioned("PUT", platform.STATE_PATH, merged, f'"{platform.versions[platform.STATE_PATH]}"')
+      platform.badge = {"count": 0, "revision": merged["generation"]}
+
+    platform.before_probe = store_applies_the_update_meanwhile
+    platform.run()
+
+    self.assertEqual(platform.state()["apps"]["7"]["place"], "none")
+    self.assertEqual(platform.badge["count"], 0)
+
+  def test_an_unanswered_check_keeps_the_last_confirmed_place(self):
+    for unanswered in ({"update_available": None}, TimeoutError("stalled")):
+      platform = FakeMoebius([installed(7, "Atlas"), installed(8, "Notes")], {7: READY, 8: READY}).run()
+      self.assertEqual(platform.badge["count"], 2)
+
+      platform.checks = {7: unanswered, 8: CURRENT}
+      platform.run()
+
+      self.assertEqual(platform.badge["count"], 1)
+      self.assertEqual(platform.state()["apps"]["7"]["place"], "ready")
+
+  def test_an_unclassified_receipt_keeps_a_known_conflict(self):
+    platform = FakeMoebius(
+      [installed(7, "Atlas")], {7: {**READY, "pending_update_state": "needs_resolution"}},
+    ).run()
+
+    platform.checks = {7: {**READY, "pending_update_state": "unknown"}}
+    platform.run()
+
+    self.assertEqual(platform.state()["apps"]["7"]["place"], "waiting")
+    self.assertEqual(platform.badge["count"], 0)
+
+  def test_replay_pending_and_first_unknown_receipts_count_as_ready(self):
+    self.assertEqual(notifier.library_update_place({**READY, "pending_update_state": "replay_pending"}, None), "ready")
+    self.assertEqual(notifier.library_update_place({**READY, "pending_update_state": "unknown"}, None), "ready")
+
+  def test_a_refused_candidate_is_not_an_update(self):
+    self.assertEqual(notifier.library_update_place(
+      {"update_available": None, "candidate_rejected": {"code": "repository_moved", "message": "Moved"}}, "ready",
+    ), "none")
+
+  def test_an_uninstalled_app_leaves_the_count(self):
+    platform = FakeMoebius([installed(7, "Atlas"), installed(8, "Notes")], {7: READY, 8: READY}).run()
+
+    platform.apps = [installed(8, "Notes")]
+    platform.run()
+
+    self.assertEqual(platform.badge["count"], 1)
+    self.assertEqual(platform.state()["apps"]["7"]["place"], "none")
+
+  def test_an_older_claim_never_replaces_a_newer_place(self):
+    state = notifier.clean_library_updates({
+      "generation": 9, "apps": {"7": {"place": "none", "generation": 8}},
+    })
+
+    merged = notifier.merge_library_updates(state, 5, {7: READY}, {7})
+
+    self.assertEqual(merged["apps"]["7"], {"place": "none", "generation": 8})
+    self.assertEqual(merged["generation"], 10)
+
+  def test_a_concurrent_write_is_read_and_applied_again(self):
+    platform = FakeMoebius([installed(7, "Atlas")], {7: READY})
+    real = platform.storage_versioned
+    raced = []
+
+    def storage_versioned(method, path, body=None, version=None):
+      if method == "PUT" and not raced:
+        raced.append(path)
+        raise urllib.error.HTTPError(path, 412, "Precondition Failed", {}, None)
+      return real(method, path, body, version)
+
+    platform.storage_versioned = storage_versioned
+    platform.run()
+
+    self.assertEqual(raced, [platform.STATE_PATH])
+    self.assertEqual(platform.badge["count"], 1)
 
   def test_the_push_leaves_out_the_stores_own_update(self):
-    calls = self.run_job([self.update(7, "Atlas"), self.update(39, "App Store", store=True)])
+    platform = FakeMoebius([installed(7, "Atlas"), STORE], {7: READY, 39: READY}).run()
 
-    [push] = [body for method, path, body in calls if path == "/api/notifications/send"]
+    [push] = platform.sent
     self.assertEqual(push["title"], "1 app update available")
     self.assertIn("Atlas", push["body"])
-    self.assertNotIn("App Store", push["body"])
+    self.assertNotIn("Store", push["body"])
 
   def test_only_the_store_updating_sends_no_push(self):
-    calls = self.run_job([self.update(39, "App Store", store=True)])
+    platform = FakeMoebius([STORE], {39: READY}).run()
 
-    self.assertEqual([body["count"] for body in self.badges(calls)], [1])
-    self.assertFalse([path for _, path, _ in calls if path == "/api/notifications/send"])
+    self.assertEqual(platform.badge["count"], 1)
+    self.assertEqual(platform.sent, [])
 
   def test_a_moebius_without_badges_still_gets_the_push(self):
     error = urllib.error.HTTPError("/api/apps/39/badge", 404, "Not Found", {}, None)
-    calls = self.run_job([self.update(7, "Atlas")], badge_error=error)
+    platform = FakeMoebius([installed(7, "Atlas")], {7: READY}, badge_error=error).run()
 
-    self.assertEqual(len([path for _, path, _ in calls if path == "/api/notifications/send"]), 1)
+    self.assertEqual(len(platform.sent), 1)
 
-  def test_dry_run_prints_the_badge_and_sets_nothing(self):
+  def test_dry_run_prints_the_badge_and_writes_nothing(self):
+    platform = FakeMoebius([installed(7, "Atlas")], {7: READY})
     with mock.patch("builtins.print") as printed:
-      calls = self.run_job([self.update(7, "Atlas")], argv=("notify-updates.py", "39", "--dry-run"))
+      platform.run(argv=("notify-updates.py", "39", "--dry-run"))
 
-    self.assertEqual(self.badges(calls), [])
+    self.assertEqual(platform.badge_reports, [])
+    self.assertEqual(platform.files, {})
     self.assertIn('{"badge": 1}', [call.args[0] for call in printed.call_args_list])
 
   def test_the_store_checks_itself_against_its_own_repository(self):
-    paths = []
+    platform = FakeMoebius([STORE], {39: READY}).run()
 
-    def request(method, path, body=None, socket_timeout=None):
-      paths.append(path)
-      if path == "/api/apps/":
-        return [{"id": 39, "name": "App Store", "manifest_url": "https://example.test/store/mobius.json"}]
-      return {"update_available": True, "pending_update_state": "none", "upstream_version": "1.29.0"}
-
-    with mock.patch.object(notifier, "APP_ID", "39"), mock.patch.object(
-      notifier, "request", side_effect=request,
-    ):
-      [update] = notifier.available_updates()
-
-    self.assertTrue(update["store"])
     query = urllib.parse.urlencode({"manifest_url": notifier.STORE_SELF_MANIFEST_URL})
-    self.assertEqual(paths[1], f"/api/apps/39/update-check?{query}")
+    self.assertIn(f"/api/apps/39/update-check?{query}", platform.paths)
 
-  def test_an_update_waiting_on_local_changes_is_a_conflict(self):
-    def request(method, path, body=None, socket_timeout=None):
-      if path == "/api/apps/":
-        return [{"id": 7, "name": "Atlas", "manifest_url": "https://example.test/atlas/mobius.json"}]
-      return {"update_available": True, "pending_update_state": "needs_resolution"}
 
-    with mock.patch.object(notifier, "APP_ID", "39"), mock.patch.object(
-      notifier, "request", side_effect=request,
-    ):
-      [update] = notifier.available_updates()
+class CommunityUpdateSourceTests(unittest.TestCase):
+  """A pinned community install checks its listing's latest revision, the
+  update source the Library uses."""
 
-    self.assertTrue(update["conflict"])
-    self.assertEqual(notifier.badge_count([update]), 0)
+  LATEST = "https://registry.test/v1/community/source/app_trip/rev_new/mobius.json"
+
+  def listing(self):
+    return {"id": "app_trip", "latest_revision": {"manifest_url": self.LATEST, "raw_base": "https://registry.test/"}}
+
+  def check_path(self, platform):
+    return next(path for path in platform.paths if "/update-check" in path)
+
+  def test_a_host_pinned_install_checks_its_listings_latest_revision(self):
+    pinned = "https://registry.test/v1/community/source/app_trip/rev_old/mobius.json"
+    platform = FakeMoebius(
+      [installed(7, "Trip", pinned)], {7: READY}, listings={"app_trip": self.listing()},
+    ).run()
+
+    query = urllib.parse.urlencode({"manifest_url": self.LATEST})
+    self.assertEqual(self.check_path(platform), f"/api/apps/7/update-check?{query}")
+    self.assertEqual(platform.badge["count"], 1)
+
+  def test_a_commit_pinned_install_uses_the_listing_the_library_resolved(self):
+    pinned = "https://raw.githubusercontent.com/someone/trip/" + "a" * 40 + "/mobius.json"
+    platform = FakeMoebius([installed(7, "Trip", pinned)], {7: READY}, listings={"app_trip": self.listing()})
+    platform.files[platform.STATE_PATH] = {"generation": 3, "apps": {}, "listings": {"7": "app_trip"}}
+    platform.versions[platform.STATE_PATH] = 1
+    platform.run()
+
+    query = urllib.parse.urlencode({"manifest_url": self.LATEST})
+    self.assertEqual(self.check_path(platform), f"/api/apps/7/update-check?{query}")
+
+  def test_a_branch_tracking_install_keeps_the_platforms_own_source(self):
+    platform = FakeMoebius([installed(7, "Trip")], {7: READY}, listings={"app_trip": self.listing()})
+    platform.files[platform.STATE_PATH] = {"generation": 3, "apps": {}, "listings": {"7": "app_trip"}}
+    platform.versions[platform.STATE_PATH] = 1
+    platform.run()
+
+    self.assertEqual(self.check_path(platform), "/api/apps/7/update-check")
+
+  def test_an_unreadable_listing_leaves_the_check_unknown(self):
+    pinned = "https://registry.test/v1/community/source/app_trip/rev_old/mobius.json"
+    platform = FakeMoebius(
+      [installed(7, "Trip", pinned)], {7: CURRENT}, listings={"app_trip": TimeoutError("offline")},
+    )
+    platform.files[platform.STATE_PATH] = {"generation": 3, "apps": {"7": {"place": "ready", "generation": 2}}}
+    platform.versions[platform.STATE_PATH] = 1
+    platform.run()
+
+    self.assertFalse([path for path in platform.paths if "/update-check" in path])
+    self.assertEqual(platform.state()["apps"]["7"]["place"], "ready")
 
 
 class InviteNotifierTests(unittest.TestCase):
@@ -247,12 +448,12 @@ class InviteNotifierTests(unittest.TestCase):
       if path == "/api/notifications/send":
         sent.append(body)
         return {"id": "notification"}
-      if path == "/api/apps/39/badge":
-        return {}
       raise AssertionError(f"unexpected {method} {path}")
 
     with mock.patch.object(notifier, "TOKEN", "scoped-token"), mock.patch.object(
-      notifier, "available_updates", return_value=[],
+      notifier, "check_installed_apps", return_value=(set(), []),
+    ), mock.patch.object(
+      notifier, "claim_library_updates", return_value=(None, {}),
     ), mock.patch.object(notifier, "request", side_effect=request), mock.patch.object(
       notifier.sys, "argv", list(argv),
     ):
@@ -340,8 +541,10 @@ class InviteNotifierTests(unittest.TestCase):
       return {}
 
     with mock.patch.object(notifier, "TOKEN", "scoped-token"), mock.patch.object(
-      notifier, "available_updates", return_value=[],
-    ) as updates, mock.patch.object(notifier, "request", side_effect=request), mock.patch.object(
+      notifier, "check_installed_apps", return_value=(set(), []),
+    ) as updates, mock.patch.object(
+      notifier, "claim_library_updates", return_value=(None, {}),
+    ), mock.patch.object(notifier, "request", side_effect=request), mock.patch.object(
       notifier.sys, "argv", ["notify-updates.py", "39"],
     ):
       self.assertEqual(notifier.main(), 0)

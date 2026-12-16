@@ -1,0 +1,142 @@
+// What the Library knows about updates, kept in the Store's own storage so the
+// open Store and the daily job (notify-updates.py keeps the same rules) report
+// one sidebar count.
+//
+// Each app keeps its last confirmed place, stamped with the generation its
+// writer claimed before checking. A write from an older claim never replaces a
+// newer place, so a slow check can't restore a count an update already
+// cleared, and a check that gives no answer keeps the last confirmed place.
+// Every write bumps the generation and the badge carries it as its revision,
+// so the platform keeps the report of the latest write. The Library also
+// records the community listing each pinned install updates from, which the
+// job can't resolve on its own.
+
+export const LIBRARY_UPDATES_PATH = 'store/library-updates.json'
+const PLACES = new Set(['ready', 'waiting', 'none'])
+const LISTING_ID = /^app_[A-Za-z0-9_-]+$/
+const WRITE_ATTEMPTS = 4
+const CLAIM_DEADLINE_MS = 3000
+
+const isGeneration = value => Number.isInteger(value) && value >= 0
+
+export function cleanLibraryUpdates(value) {
+  const apps = {}
+  for (const [id, entry] of Object.entries(value?.apps && typeof value.apps === 'object' ? value.apps : {})) {
+    if (/^\d+$/.test(id) && PLACES.has(entry?.place) && isGeneration(entry?.generation)) {
+      apps[id] = { place: entry.place, generation: entry.generation }
+    }
+  }
+  const listings = {}
+  for (const [id, listing] of Object.entries(value?.listings && typeof value.listings === 'object' ? value.listings : {})) {
+    if (/^\d+$/.test(id) && typeof listing === 'string' && LISTING_ID.test(listing)) listings[id] = listing
+  }
+  return { generation: isGeneration(value?.generation) ? value.generation : 0, apps, listings }
+}
+
+// Where the Library's tabs put an app by its update check (fetchUpdateCheck's
+// shape): 'ready' counts in Updates, 'waiting' (local changes to reconcile)
+// sits in Needs you, 'none' is neither, and null means the check gave no
+// answer. Git that can't classify a receipt keeps a known conflict.
+export function libraryUpdatePlace(check, prior) {
+  if (!check || typeof check !== 'object') return null
+  if (check.available === false) return 'none'
+  if (check.available !== true) return check.candidateRejected ? 'none' : null
+  const pending = check.pendingUpdateState
+  if (pending === 'needs_resolution' || (pending === 'unknown' && prior === 'waiting')) return 'waiting'
+  return 'ready'
+}
+
+// Fold one round, claimed at `generation`, into `state`. `checks` maps app ids
+// to checks; `present`, when the round read the installed list, holds every
+// app id still listed, so any other app has definitively left the Library.
+// `listings` maps pinned installs to their listing id, or null for none.
+export function mergeLibraryUpdates(state, { generation, checks = {}, present = null, listings = {} }) {
+  const apps = { ...state.apps }
+  const place = (id, value) => {
+    const prior = apps[id]
+    if (value && (!prior || prior.generation <= generation)) apps[id] = { place: value, generation }
+  }
+  const listed = present ? new Set([...present].map(String)) : null
+  for (const [id, check] of Object.entries(checks)) {
+    if (!listed || listed.has(id)) place(id, libraryUpdatePlace(check, apps[id]?.place))
+  }
+  if (listed) for (const id of Object.keys(apps)) if (!listed.has(id)) place(id, 'none')
+  const nextListings = { ...state.listings }
+  for (const [id, listing] of Object.entries(listings)) {
+    if (typeof listing === 'string' && LISTING_ID.test(listing)) nextListings[id] = listing
+    else delete nextListings[id]
+  }
+  if (listed) for (const id of Object.keys(nextListings)) if (!listed.has(id)) delete nextListings[id]
+  return { generation: state.generation + 1, apps, listings: nextListings }
+}
+
+export function readyUpdateCount(state) {
+  return Object.values(state.apps).filter(entry => entry.place === 'ready').length
+}
+
+// The open Store's writer. `claim()` answers a generation to read checks
+// under (null when the record can't be written, so that round reports
+// nothing); `record()` folds the round in and reports the count. A failed
+// write never blocks a later round: each round reconciles the count, even
+// when it hasn't changed. A Möbius without badges answers 404 once and the
+// Store stops reporting.
+export function createLibraryUpdates({ appId, token }) {
+  const path = `/api/storage/apps/${appId}/${LIBRARY_UPDATES_PATH}`
+  const headers = { Authorization: `Bearer ${token}` }
+  let unsupported = false
+
+  async function edit(change, signal) {
+    for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt += 1) {
+      const read = await fetch(path, { headers, signal })
+      if (!read.ok && read.status !== 404) return null
+      const version = read.ok ? read.headers.get('ETag') : null
+      const next = change(cleanLibraryUpdates(read.ok ? await read.json() : null))
+      const write = await fetch(path, {
+        method: 'PUT',
+        signal,
+        headers: {
+          ...headers,
+          'Content-Type': 'application/json',
+          ...(version ? { 'If-Match': version } : { 'If-None-Match': '*' }),
+        },
+        body: JSON.stringify(next),
+      })
+      if (write.ok) return next
+      if (write.status !== 412) return null
+    }
+    return null
+  }
+
+  async function claim() {
+    if (unsupported) return null
+    const deadline = new AbortController()
+    const timer = setTimeout(() => deadline.abort(), CLAIM_DEADLINE_MS)
+    try {
+      const state = await edit(current => ({ ...current, generation: current.generation + 1 }), deadline.signal)
+      return state ? state.generation : null
+    } catch {
+      return null
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  async function record(generation, round) {
+    if (unsupported || !isGeneration(generation)) return 'skipped'
+    try {
+      const state = await edit(current => mergeLibraryUpdates(current, { ...round, generation }))
+      if (!state) return 'failed'
+      const response = await fetch(`/api/apps/${appId}/badge`, {
+        method: 'PUT',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ count: readyUpdateCount(state), revision: state.generation }),
+      })
+      if (response.status === 404) { unsupported = true; return 'unsupported' }
+      return response.ok ? 'reported' : 'failed'
+    } catch {
+      return 'failed'
+    }
+  }
+
+  return { claim, record }
+}

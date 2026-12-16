@@ -55,6 +55,8 @@ async function mount(fetchApps, { catalog = [], hidden = false, catalogGate = nu
   const manifests = []
   const batchSnapshots = new Map()
   const batchPayloads = []
+  // The Store's own storage record and sidebar badge (library-updates.js).
+  const sidebar = { file: null, version: 0, reports: [] }
   dom.window.mobius = {
     signal(name, data) { signals.push({ name, data }) },
     nav: { location, setLocation() {}, open: () => ({ outcome: Promise.resolve({ status: 'owned' }), close() {} }) },
@@ -110,6 +112,16 @@ async function mount(fetchApps, { catalog = [], hidden = false, catalogGate = nu
         const snapshot = batchSnapshots.get(path.split('/')[4])
         return json(snapshot || {}, snapshot ? 200 : 404)
       }
+      if (path === '/api/storage/apps/999/store/library-updates.json') {
+        if (options.method !== 'PUT') {
+          return sidebar.file ? new Response(JSON.stringify(sidebar.file), { status: 200, headers: { ETag: `"${sidebar.version}"` } }) : json({}, 404)
+        }
+        if ((options.headers['If-Match'] || null) !== (sidebar.file ? `"${sidebar.version}"` : null)) return json({}, 412)
+        sidebar.file = JSON.parse(options.body)
+        sidebar.version += 1
+        return new Response(null, { status: 204 })
+      }
+      if (path === '/api/apps/999/badge') { sidebar.reports.push(JSON.parse(options.body)); return json({}) }
       if (path.startsWith('/api/apps/999/update-check')) return selfCheck()
       if (path === '/api/apps/' || path === '/api/apps/install' || path === '/api/apps/conflict-resolver-batch' || (/^\/api\/apps\/\d+\/update-candidate-preview/.test(path) && !path.startsWith('/api/apps/999/'))
         || (/^\/api\/apps\/\d+\/update-check/.test(path) && !path.startsWith('/api/apps/999/'))) return fetchApps(path, options)
@@ -132,7 +144,7 @@ async function mount(fetchApps, { catalog = [], hidden = false, catalogGate = nu
   await act(async () => root.render(React.createElement(App, { appId: 999, token: 'tok' })))
   Object.defineProperty(dom.window.document, 'visibilityState', { value: hidden ? 'hidden' : 'visible', configurable: true })
   return {
-    dom, signals, manifests, uninstalledReads, batchPayloads,
+    dom, signals, manifests, uninstalledReads, batchPayloads, sidebar,
     async resize(next) {
       width = next
       await act(async () => phoneLayoutListener?.())
@@ -776,6 +788,29 @@ test('a successful Store update with an interleaved completion read has no false
     assert.match(view.dom.window.document.querySelector('.st-update-review')?.textContent || '', /1 updated/)
     assert.doesNotMatch(view.dom.window.document.querySelector('.st-update-review')?.textContent || '', /could not be refreshed/)
   } finally { await act(async () => releaseRead?.()); await view.close() }
+})
+
+test('the sidebar count drops with the re-check that follows a local update', async () => {
+  let updated = false
+  const view = await mount(async path => {
+    if (path === '/api/apps/') return json(installed(updated ? '2.0.0' : '1.0.0'))
+    if (path.includes('/update-candidate-preview')) return preview(11)
+    if (path === '/api/apps/install') { updated = true; return updateResult(11) }
+    return json({ update_available: !updated, pending_update_state: 'none' })
+  })
+  const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
+  const latest = () => view.sidebar.reports.reduce((last, report) => (report.revision > last.revision ? report : last))
+  try {
+    await settle()
+    assert.equal(latest().count, 1)
+    await confirmVoiceUpdate(view)
+    // The shell announces the finished update; the Store re-checks that app.
+    await view.message()
+    await settle()
+    assert.equal(latest().count, 0)
+    assert.equal(latest().revision, view.sidebar.file.generation)
+    assert.equal(view.sidebar.file.apps['11'].place, 'none')
+  } finally { await view.close() }
 })
 
 test('a due foreground full check includes pending event IDs and unrelated apps', async () => {

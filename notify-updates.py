@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Notify once per distinct set of available App Store updates, and once per
-new private-app invite. Each run also sets the Store's sidebar pill to the
-number of updates ready, the same count as the Library's Updates tab.
+new private-app invite. Each run also records what it found for the Library
+and sets the Store's sidebar pill to the number of updates ready, the same
+count as the Library's Updates tab.
 
 The supervised runner supplies APP_TOKEN and the Store's numeric app id. The
 job never guesses from version labels: it uses each app's git-native
@@ -19,6 +20,7 @@ import concurrent.futures
 import hashlib
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.parse
@@ -80,22 +82,89 @@ def request(method: str, path: str, body=None, socket_timeout: float = 12):
     return json.loads(raw) if raw else None
 
 
-def available_updates():
-  """Every installed app with an update ready, the Store itself included.
+# Community installs pinned to one release (a 40-hex commit, or a Host
+# `rev_…` revision) take their update from the registry listing's latest
+# revision, exactly as the Library does (domain.js installedSourceIsPinned):
+# re-reading the pinned source can never find a newer release. An install that
+# tracks a branch keeps the platform's own fallback.
+COMMUNITY_SOURCE_LISTING = re.compile(r"/v1/community/source/(app_[A-Za-z0-9_-]+)/[^/]+(?:/|$)")
+PINNED_COMMUNITY_SOURCE = re.compile(r"/v1/community/source/app_[A-Za-z0-9_-]+/rev_[A-Za-z0-9_-]+(?:/|$)")
+PINNED_GITHUB_RAW = re.compile(
+  r"^https://raw\.githubusercontent\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/[0-9a-f]{40}(?:[/#?]|$)", re.I,
+)
+COMMUNITY_LISTING_ID = re.compile(r"^app_[A-Za-z0-9_-]+$")
 
-  Each entry is {id, name, revision, store, conflict}: ``store`` marks the
-  Store's own update and ``conflict`` one that waits on local changes. A probe
-  that fails or stalls is unknown and left out.
+
+def installed_source_is_pinned(app) -> bool:
+  source = str(app.get("manifest_url") or (app.get("source_manifest") or {}).get("url") or "").strip()
+  return bool(PINNED_GITHUB_RAW.match(source)) or bool(
+    PINNED_COMMUNITY_SOURCE.search(urllib.parse.urlsplit(source).path)
+  )
+
+
+def community_listing_ids(app, listings) -> list[str]:
+  """The listings a pinned install may update from: the one its Host source
+  names, then the one the Library resolved for it (by this device's install
+  record or the registry search, which the job can't repeat)."""
+  ids = []
+  for source in ((app.get("source_manifest") or {}).get("url"), app.get("manifest_url")):
+    match = COMMUNITY_SOURCE_LISTING.search(urllib.parse.urlsplit(str(source or "")).path)
+    if match:
+      ids.append(match.group(1))
+      break
+  recorded = listings.get(str(app.get("id")))
+  if recorded and recorded not in ids:
+    ids.append(recorded)
+  return ids
+
+
+def community_candidate_url(app, listings) -> str:
+  """The latest revision of a pinned install's listing, or "" for none. A
+  listing that can't be read raises, so the check stays unknown rather than
+  answering from the pinned source."""
+  if not installed_source_is_pinned(app):
+    return ""
+  for listing_id in community_listing_ids(app, listings):
+    try:
+      listing = request("GET", f"/api/community/apps/{urllib.parse.quote(listing_id)}") or {}
+    except urllib.error.HTTPError as error:
+      if error.code == 404:
+        continue
+      raise
+    latest = listing.get("latest_revision") if isinstance(listing, dict) else None
+    url = str((latest or {}).get("manifest_url") or "")
+    if url:
+      return url
+  return ""
+
+
+def check_installed_apps(listings=None):
+  """Every installed app's update check, the Store's own included.
+
+  Answers ``(present, checked)``: ``present`` is the ids of the installed apps
+  the Library lists (source-backed) and the Store; ``checked`` has one entry
+  {id, name, store, check} per app with a source, where ``check`` is None when
+  the probe failed or stalled.
   """
+  listings = listings or {}
   apps = request("GET", "/api/apps/") or []
   catalog_urls = catalog_manifest_urls()
   candidates = [app for app in apps if app.get("manifest_url")]
 
   def probe(app):
+    is_store = int(app.get("id") or 0) == int(APP_ID)
+    entry = {
+      "id": int(app["id"]),
+      "name": str(app.get("name") or app.get("slug") or "App"),
+      "store": is_store,
+      "check": None,
+    }
     try:
-      is_store = int(app.get("id") or 0) == int(APP_ID)
       manifest_id = str((app.get("source_manifest") or {}).get("id") or "")
-      candidate_url = STORE_SELF_MANIFEST_URL if is_store else catalog_urls.get(manifest_id, "")
+      candidate_url = (
+        STORE_SELF_MANIFEST_URL if is_store
+        else catalog_urls.get(manifest_id) or community_candidate_url(app, listings)
+      )
       query = (
         "?" + urllib.parse.urlencode({"manifest_url": candidate_url})
         if candidate_url else ""
@@ -105,39 +174,186 @@ def available_updates():
         socket_timeout=UPDATE_CHECK_SOCKET_TIMEOUT_SECONDS,
       ) or {}
     except (OSError, ValueError, urllib.error.HTTPError):
-      return None
-    if check.get("update_available") is True:
-      return {
-        "id": int(app["id"]),
-        "name": str(app.get("name") or app.get("slug") or "App"),
-        "revision": str(check.get("candidate_source_digest") or check.get("upstream_version") or "available"),
-        "store": is_store,
-        "conflict": check.get("pending_update_state") == "needs_resolution",
-      }
-    return None
+      return entry
+    entry["check"] = check if isinstance(check, dict) else None
+    return entry
 
   with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
-    updates = [item for item in pool.map(probe, candidates) if item]
-  return sorted(updates, key=lambda item: item["id"])
+    checked = list(pool.map(probe, candidates))
+  present = {int(app["id"]) for app in apps if app.get("source_manifest") and app.get("id")} | {int(APP_ID)}
+  return present, sorted(checked, key=lambda item: item["id"])
 
 
-def badge_count(updates) -> int:
-  """What the Library's Updates tab counts: ready updates, the Store's own
-  included; one that waits on local changes sits in Needs you instead."""
-  return sum(1 for item in updates if not item.get("conflict"))
+def available_updates(checked):
+  """The other apps with an update to announce; the Store's own update shows
+  inside the Store."""
+  return [
+    {
+      "id": item["id"],
+      "name": item["name"],
+      "revision": str(
+        item["check"].get("candidate_source_digest") or item["check"].get("upstream_version") or "available"
+      ),
+    }
+    for item in checked
+    if item["check"] and item["check"].get("update_available") is True and not item["store"]
+  ]
 
 
-def report_badge(count: int, dry_run: bool) -> None:
-  """Show the count as the Store's sidebar pill (0 clears it). The open Store
-  reports the same count; the latest report wins. A Möbius without badges
-  answers 404; that's fine."""
-  if dry_run:
-    print(json.dumps({"badge": count}))
-    return
+# What the Library knows about updates, shared with the open Store
+# (library-updates.js keeps the same rules) so both report one sidebar count.
+# Each app keeps its last confirmed place, stamped with the generation its
+# writer claimed before checking; a write from an older claim never replaces a
+# newer place, so a slow check can't restore a count an update already cleared.
+# Every write bumps the generation, and the badge carries it as its revision,
+# so the platform keeps the report of the latest write. The Library also
+# records the community listing each pinned install updates from.
+LIBRARY_UPDATES_STATE = "store/library-updates.json"
+LIBRARY_UPDATE_PLACES = ("ready", "waiting", "none")
+LIBRARY_UPDATES_WRITE_ATTEMPTS = 4
+
+
+def library_updates_path() -> str:
+  return f"/api/storage/apps/{APP_ID}/{LIBRARY_UPDATES_STATE}"
+
+
+def clean_library_updates(value):
+  value = value if isinstance(value, dict) else {}
+  generation = value.get("generation")
+  apps = {}
+  for app_id, entry in (value.get("apps") if isinstance(value.get("apps"), dict) else {}).items():
+    if (
+      isinstance(entry, dict) and entry.get("place") in LIBRARY_UPDATE_PLACES
+      and isinstance(entry.get("generation"), int) and str(app_id).isdigit()
+    ):
+      apps[str(app_id)] = {"place": entry["place"], "generation": entry["generation"]}
+  listings = {
+    str(app_id): listing
+    for app_id, listing in (value.get("listings") if isinstance(value.get("listings"), dict) else {}).items()
+    if str(app_id).isdigit() and isinstance(listing, str) and COMMUNITY_LISTING_ID.match(listing)
+  }
+  return {
+    "generation": generation if isinstance(generation, int) and generation >= 0 else 0,
+    "apps": apps,
+    "listings": listings,
+  }
+
+
+def library_update_place(check, prior):
+  """Where the Library's tabs put an app by its update check: "ready" counts
+  in Updates, "waiting" (local changes to reconcile) sits in Needs you, and
+  "none" is neither. None means the check gave no answer, so its last
+  confirmed place stands. Git that can't classify a receipt keeps a known
+  conflict, as the Library does."""
+  if not isinstance(check, dict):
+    return None
+  available = check.get("update_available")
+  if available is False:
+    return "none"
+  if available is not True:
+    # A candidate the platform refuses is a definitive answer: nothing to apply.
+    return "none" if check.get("candidate_rejected") else None
+  pending = check.get("pending_update_state")
+  if pending == "needs_resolution" or (pending == "unknown" and prior == "waiting"):
+    return "waiting"
+  return "ready"
+
+
+def merge_library_updates(state, generation, checks, present=None):
+  """Fold one round of checks, claimed at ``generation``, into ``state``.
+
+  ``checks`` maps app ids to update checks (None for no answer). ``present``,
+  when the round read the installed list, holds every app id still listed;
+  any other app has definitively left the Library.
+  """
+  apps = dict(state["apps"])
+
+  def place(app_id, value):
+    prior = apps.get(app_id)
+    if value is not None and (prior is None or prior["generation"] <= generation):
+      apps[app_id] = {"place": value, "generation": generation}
+
+  listed = None if present is None else {str(app_id) for app_id in present}
+  for app_id, check in checks.items():
+    app_id = str(app_id)
+    if listed is None or app_id in listed:
+      place(app_id, library_update_place(check, (apps.get(app_id) or {}).get("place")))
+  listings = dict(state["listings"])
+  if listed is not None:
+    for app_id in list(apps):
+      if app_id not in listed:
+        place(app_id, "none")
+    listings = {app_id: listing for app_id, listing in listings.items() if app_id in listed}
+  return {"generation": state["generation"] + 1, "apps": apps, "listings": listings}
+
+
+def ready_update_count(state) -> int:
+  return sum(1 for entry in state["apps"].values() if entry["place"] == "ready")
+
+
+def storage_versioned(method, path, body=None, version=None):
+  """A storage read with its version, or a write checked against one (a
+  412 means another writer got there first)."""
+  headers = {"Authorization": f"Bearer {TOKEN}"}
+  data = None
+  if method == "PUT":
+    data = json.dumps(body, separators=(",", ":")).encode()
+    headers["Content-Type"] = "application/json"
+    headers.update({"If-Match": version} if version else {"If-None-Match": "*"})
+  req = urllib.request.Request(API + path, data=data, headers=headers, method=method)
   try:
-    request("PUT", f"/api/apps/{APP_ID}/badge", {"count": count})
-  except (OSError, ValueError, urllib.error.HTTPError):
-    pass
+    with urllib.request.urlopen(req, timeout=12) as response:
+      raw = response.read()
+      return (json.loads(raw) if raw else None), response.headers.get("ETag")
+  except urllib.error.HTTPError as error:
+    if method == "GET" and error.code == 404:
+      return None, None
+    raise
+
+
+def edit_library_updates(edit):
+  """Apply ``edit`` to a fresh read and write it back unless another writer
+  changed the record meanwhile; then read and apply again. Answers the
+  written state, or None when it couldn't be written."""
+  path = library_updates_path()
+  for _ in range(LIBRARY_UPDATES_WRITE_ATTEMPTS):
+    value, version = storage_versioned("GET", path)
+    state = edit(clean_library_updates(value))
+    try:
+      storage_versioned("PUT", path, state, version)
+    except urllib.error.HTTPError as error:
+      if error.code == 412:
+        continue
+      raise
+    return state
+  return None
+
+
+def report_library_updates(generation, present, checked, dry_run: bool) -> None:
+  """Record this run's checks and show the Library's update count as the
+  Store's sidebar pill (0 clears it). A Möbius without badges answers 404;
+  that's fine."""
+  checks = {item["id"]: item["check"] for item in checked}
+  if dry_run:
+    current = clean_library_updates(storage_versioned("GET", library_updates_path())[0])
+    state = merge_library_updates(current, generation, checks, present)
+    print(json.dumps({"badge": ready_update_count(state)}))
+    return
+  state = edit_library_updates(lambda current: merge_library_updates(current, generation, checks, present))
+  if state is not None:
+    request("PUT", f"/api/apps/{APP_ID}/badge", {
+      "count": ready_update_count(state), "revision": state["generation"],
+    })
+
+
+def claim_library_updates(dry_run: bool):
+  """Claim a generation before any check is read, and read the listings the
+  Library resolved. A dry run claims nothing."""
+  if dry_run:
+    state = clean_library_updates(storage_versioned("GET", library_updates_path())[0])
+    return state["generation"] + 1, state["listings"]
+  state = edit_library_updates(lambda current: {**current, "generation": current["generation"] + 1})
+  return (state["generation"], state["listings"]) if state else (None, {})
 
 
 INVITE_STATE = "invite-notifications.json"
@@ -232,15 +448,19 @@ def main() -> int:
   except (OSError, ValueError, urllib.error.HTTPError):
     pass
   try:
-    found = available_updates()
+    generation, listings = claim_library_updates(args.dry_run)
+  except (OSError, ValueError, urllib.error.HTTPError):
+    generation, listings = None, {}
+  try:
+    present, checked = check_installed_apps(listings)
   except (OSError, ValueError, urllib.error.HTTPError):
     return 0
-  report_badge(badge_count(found), args.dry_run)
-  # The push covers other apps; the Store's own update shows inside the Store.
-  updates = [
-    {"id": item["id"], "name": item["name"], "revision": item["revision"]}
-    for item in found if not item.get("store")
-  ]
+  if generation is not None:
+    try:
+      report_library_updates(generation, present, checked, args.dry_run)
+    except (OSError, ValueError, urllib.error.HTTPError):
+      pass
+  updates = available_updates(checked)
   if not updates:
     return 0
   signature = hashlib.sha256(json.dumps(updates, sort_keys=True).encode()).hexdigest()
