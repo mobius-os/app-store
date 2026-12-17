@@ -5,7 +5,7 @@ import { CapabilityContract, capabilityRows } from './CapabilityContract.jsx'
 import { CategoryIcon } from './CategoryBrowse.jsx'
 import { IconBox, installedIconUrl } from './IconBox.jsx'
 import { CommunityFeedback, StarIcon } from './CommunityFeedback.jsx'
-import { CatalogStoreImage, StoreImage, catalogAssetUrl, storeAssetUrls } from './StoreImage.jsx'
+import { CatalogStoreImage, StoreImage, catalogAssetUrl, catalogListingScreenshots, storeAssetUrls } from './StoreImage.jsx'
 import { SectionHead } from './StoreSections.jsx'
 import { InstalledSeal, progressStageFor } from './CatalogCard.jsx'
 import { LibraryStatus, libraryStatusAria } from './LibraryStatus.jsx'
@@ -224,7 +224,9 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
     : null
   const manifestListing = m.store && typeof m.store === 'object' ? m.store : null
   const listing = catalogListing || manifestListing
-  const listingScreenshots = Array.isArray(listing?.screenshots) ? listing.screenshots : []
+  const listingScreenshots = catalogListing
+    ? catalogListingScreenshots(catalogListing)
+    : Array.isArray(listing?.screenshots) ? listing.screenshots : []
   const listingTagline = catalogListing?.tagline || manifestListing?.tagline || item.summary || m.description
   const listingDescription = catalogListing?.description || manifestListing?.description || m.description
   const ScreenshotAsset = catalogListing ? CatalogStoreImage : StoreImage

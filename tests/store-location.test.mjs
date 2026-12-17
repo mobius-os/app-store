@@ -192,6 +192,38 @@ test('the Store reopens a saved detail page with a real Back entry', async () =>
   }
 })
 
+test('the live catalog gives Integrations both packaged screenshots and skips art this package lacks', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const registry = JSON.parse(await readFile(join(here, '..', 'catalog.json'), 'utf8'))
+  // The live copy carries a tagline the bundled catalog lacks, so the gallery
+  // is read only once the live listing has replaced the bundled one.
+  const liveTagline = 'Live catalog tagline for this test.'
+  const gallery = async (apps) => {
+    const live = apps.map(app => app.id !== 'integrations' ? app : { ...app, listing: { ...app.listing, tagline: liveTagline } })
+    const nav = fakeNav({ tab: 'browse', category: 'all', query: '', collection: null, detail: 'integrations' })
+    const view = await mountStore(nav, path => path.includes('catalog.json') ? json({ schema: 1, apps: live }) : undefined)
+    try {
+      const doc = view.dom.window.document
+      await until(() => doc.body.textContent.includes(liveTagline), 'the live Integrations listing')
+      return [...doc.querySelectorAll('.st-detail-gallery img')].map(image => image.getAttribute('src').split('/').pop())
+    } finally {
+      await view.close()
+    }
+  }
+
+  assert.deepEqual(await gallery(registry.apps), ['connections-screen.webp', 'integrations-suggestions-screen.webp'])
+
+  // A later Store release may add art this package does not ship: no broken tile.
+  const future = registry.apps.map(app => app.id !== 'integrations' ? app : {
+    ...app,
+    listing: {
+      ...app.listing,
+      packaged_screenshots: [...app.listing.packaged_screenshots, { src: 'integrations-future-screen.png', alt: 'Later art' }],
+    },
+  })
+  assert.deepEqual(await gallery(future), ['connections-screen.webp', 'integrations-suggestions-screen.webp'])
+})
+
 test('without the platform contract the Store starts at Browse as before', async () => {
   const nav = fakeNav(undefined)
   delete nav.setLocation

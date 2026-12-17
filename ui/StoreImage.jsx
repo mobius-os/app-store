@@ -110,9 +110,27 @@ const PACKAGED_WEBP_ASSETS = new Set([
   'voice-screen', 'workflows-screen',
 ])
 
+export function isPackagedCatalogAsset(filename) {
+  const match = /^(.+)\.png$/i.exec(catalogAssetFilename(filename))
+  return !!match && PACKAGED_WEBP_ASSETS.has(match[1])
+}
+
 export function packagedCatalogAssetName(filename) {
   const match = /^(.+)\.png$/i.exec(filename)
   return match && PACKAGED_WEBP_ASSETS.has(match[1]) ? `${match[1]}.webp` : filename
+}
+
+// A curated listing's gallery. `screenshots` is read by every Store build, so
+// it may only name art that older Store packages ship too; images added later
+// go in `packaged_screenshots`, which older builds ignore and this build shows
+// only when its own package carries the file.
+export function catalogListingScreenshots(listing) {
+  const shots = Array.isArray(listing?.screenshots) ? listing.screenshots : []
+  const packaged = Array.isArray(listing?.packaged_screenshots) ? listing.packaged_screenshots : []
+  return [
+    ...shots,
+    ...packaged.filter((shot) => isPackagedCatalogAsset(shot?.src)),
+  ]
 }
 
 export function catalogAssetUrl(storeAppId, filename) {

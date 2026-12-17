@@ -126,7 +126,9 @@
             "src": "connections-screen.png",
             "alt": "Standalone Integrations app screen",
             "label": "See connected tools and their availability at a glance."
-          },
+          }
+        ],
+        "packaged_screenshots": [
           {
             "src": "integrations-suggestions-screen.png",
             "alt": "Integrations suggestions listing provider-published services with their sign-in needs and catalog size",

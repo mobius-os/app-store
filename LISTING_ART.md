@@ -14,6 +14,8 @@ Included screenshots: artifacts, beat-machine, connect, connections, cuberun, ha
 
 Curated artwork ships as WebP, at most 1600 px wide. The bundled and hosted catalogs keep naming it by its original `.png` filename so Store versions that still package the PNGs keep resolving it; `PACKAGED_WEBP_ASSETS` in `ui/StoreImage.jsx` maps those names to the packaged `.webp`. New curated art adds its `.webp` file, its `static_assets` entry, and its name to that set.
 
+Installed Store builds read `listing.screenshots` from the live catalog on `main` and can only show art their own package ships, so a new image never goes in that list: older builds would show a broken tile. List it under `listing.packaged_screenshots` instead. Store builds that predate that list drop it, and newer builds show each entry only when their package ships the image. `tests/helpers.test.mjs` pins the art every Store package ships.
+
 ## Deliberate exclusions
 
 A listing can ship without a screenshot. Do not replace these exclusions with captures from a real owner account:
