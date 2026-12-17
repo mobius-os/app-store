@@ -8,7 +8,7 @@ Fourteen official apps have standalone, shell-free screenshots. Connect, Voice, 
 
 Browse keeps app cards compact and reserves accepted screenshots for each app's detail description. The bundled Spotlight order is Voice, Maps, Beat Machine, then Connect; the hosted editorial edition stays authoritative. Connect is not an Our picks entry and remains discoverable in Build & run Möbius. Detail pages keep the full screenshot gallery and captions below the descriptive copy.
 
-Included screenshots: artifacts, beat-machine, connect, connections, cuberun, habits, maps, news, notes, skills, tandem, tasks, voice, workflows.
+Included screenshots: artifacts, beat-machine, connect, connections, cuberun, habits, integrations-suggestions, maps, news, notes, skills, tandem, tasks, voice, workflows.
 
 ## Format
 
@@ -30,6 +30,10 @@ A listing can ship without a screenshot. Do not replace these exclusions with ca
 - **LaTeX** — opens in the project workspace rather than a standalone app surface.
 
 Recapture an excluded app only with a truthful fixture or an app-owned demo/empty state that does not reveal owner data.
+
+## Integrations fixture provenance
+
+Both Integrations screenshots are the real applied app. The integration list was rendered with an isolated, browser-only list of public services (Notion, Linear, Sentry, Context7, Exa Search, DeepWiki) whose tool counts and schema sizes are illustrative. The suggestions screen is the app's own built-in catalog. No saved integrations, sign-ins, or keys were used or changed for the capture.
 
 ## Connect fixture provenance
 

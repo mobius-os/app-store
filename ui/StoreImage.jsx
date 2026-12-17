@@ -105,8 +105,9 @@ export function catalogAssetFilename(value) {
 const PACKAGED_WEBP_ASSETS = new Set([
   'artifacts-screen', 'beat-machine-hero', 'beat-machine-screen', 'connect-hero',
   'connect-screen', 'connections-screen', 'cuberun-screen', 'habits-screen',
-  'maps-hero', 'maps-screen', 'news-screen', 'notes-screen', 'skills-screen',
-  'tandem-screen', 'tasks-screen', 'voice-hero', 'voice-screen', 'workflows-screen',
+  'integrations-suggestions-screen', 'maps-hero', 'maps-screen', 'news-screen',
+  'notes-screen', 'skills-screen', 'tandem-screen', 'tasks-screen', 'voice-hero',
+  'voice-screen', 'workflows-screen',
 ])
 
 export function packagedCatalogAssetName(filename) {
