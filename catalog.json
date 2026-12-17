@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated": "2026-11-23",
+  "updated": "2026-12-17",
   "note": "Sole registry of Mobius App Store membership and discovery copy. The Store bundles this file as its offline floor and fetches the published copy at mount so new entries can appear without a Store release. Version-coupled manifest snapshots belong only in manifest-snapshots.js. `category` (and `community_categories`, keyed by lowercase GitHub owner/repo, for community listings whose creators have not chosen one) place apps in the Apps and Games tabs.",
   "apps": [
     {
@@ -1001,6 +1001,39 @@
       "collection": "developer",
       "category": "developer",
       "summary": "Send notifications and posts to Slack and more."
+    },
+    {
+      "id": "openrouter",
+      "name": "OpenRouter",
+      "description": "Use OpenRouter models from GPT, Claude, Gemini, DeepSeek, Qwen and more in Möbius chats and helpers.",
+      "repo": "mobius-os/app-openrouter",
+      "manifest_url": "https://raw.githubusercontent.com/mobius-os/app-openrouter/main/mobius.json",
+      "raw_base": "https://raw.githubusercontent.com/mobius-os/app-openrouter/main/",
+      "categories": [
+        "system",
+        "agents"
+      ],
+      "keywords": [
+        "openrouter",
+        "models",
+        "model provider",
+        "llm",
+        "gpt",
+        "claude",
+        "gemini",
+        "deepseek",
+        "qwen",
+        "rankings"
+      ],
+      "capabilities": [
+        "add OpenRouter models to the Möbius model picker",
+        "browse OpenRouter's catalogue with prices and context",
+        "see OpenRouter's model and app rankings"
+      ],
+      "audience": "developer",
+      "collection": "developer",
+      "category": "developer",
+      "summary": "Use OpenRouter's models with one key."
     }
   ],
   "community_categories": {
