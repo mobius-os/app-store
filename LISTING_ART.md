@@ -8,11 +8,13 @@ Fourteen official apps have standalone, shell-free screenshots. Connect, Voice, 
 
 Browse keeps app cards compact and reserves accepted screenshots for each app's detail description. The bundled Spotlight order is Voice, Maps, Beat Machine, then Connect; the hosted editorial edition stays authoritative. Connect is not an Our picks entry and remains discoverable in Build & run Möbius. Detail pages keep the full screenshot gallery and captions below the descriptive copy.
 
-Included screenshots: artifacts, beat-machine, connect, connections, cuberun, habits, maps, news, notes, skills, tandem, tasks, voice, workflows.
+Included screenshots: artifacts, beat-machine, connect, connections, cuberun, habits, integrations-suggestions, maps, news, notes, skills, tandem, tasks, voice, workflows.
 
 ## Format
 
 Curated artwork ships as WebP, at most 1600 px wide. The bundled and hosted catalogs keep naming it by its original `.png` filename so Store versions that still package the PNGs keep resolving it; `PACKAGED_WEBP_ASSETS` in `ui/StoreImage.jsx` maps those names to the packaged `.webp`. New curated art adds its `.webp` file, its `static_assets` entry, and its name to that set.
+
+Installed Store builds read `listing.screenshots` from the live catalog on `main` and can only show art their own package ships, so a new image never goes in that list: older builds would show a broken tile. List it under `listing.packaged_screenshots` instead. Store builds that predate that list drop it, and newer builds show each entry only when their package ships the image. `tests/helpers.test.mjs` pins the art every Store package ships.
 
 ## Deliberate exclusions
 
@@ -30,6 +32,10 @@ A listing can ship without a screenshot. Do not replace these exclusions with ca
 - **LaTeX** — opens in the project workspace rather than a standalone app surface.
 
 Recapture an excluded app only with a truthful fixture or an app-owned demo/empty state that does not reveal owner data.
+
+## Integrations fixture provenance
+
+Both Integrations screenshots are the real applied app. The integration list was rendered with an isolated, browser-only list of public services (Notion, Linear, Sentry, Context7, Exa Search, DeepWiki) whose tool counts and schema sizes are illustrative. The suggestions screen is the app's own built-in catalog. No saved integrations, sign-ins, or keys were used or changed for the capture.
 
 ## Connect fixture provenance
 

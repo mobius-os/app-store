@@ -212,8 +212,9 @@ test('every curated listing asset is packaged by the App Store', async () => {
   for (const item of catalog.apps) {
     if (item.listing?.hero) referenced.add(item.listing.hero)
     for (const shot of item.listing?.screenshots || []) referenced.add(shot.src)
+    for (const shot of item.listing?.packaged_screenshots || []) referenced.add(shot.src)
   }
-  assert.equal(referenced.size, 18)
+  assert.equal(referenced.size, 19)
   for (const filename of referenced) {
     assert.equal(
       manifest.static_assets[`previews/${filename.replace(/\.png$/, '.webp')}`],
@@ -221,6 +222,29 @@ test('every curated listing asset is packaged by the App Store', async () => {
       `${filename} is missing from static_assets`,
     )
   }
+})
+
+// Installed Store builds read the live catalog's `screenshots` and only know
+// the art their own package shipped. Store packages released before
+// `packaged_screenshots` existed shipped exactly these; newer art belongs in
+// `packaged_screenshots`, which those builds drop, or they show a broken tile.
+const ART_IN_EVERY_STORE_PACKAGE = new Set([
+  'artifacts-screen.png', 'beat-machine-hero.png', 'beat-machine-screen.png', 'connect-hero.png',
+  'connect-screen.png', 'connections-screen.png', 'cuberun-screen.png', 'habits-screen.png',
+  'maps-hero.png', 'maps-screen.png', 'news-screen.png', 'notes-screen.png', 'skills-screen.png',
+  'tandem-screen.png', 'tasks-screen.png', 'voice-hero.png', 'voice-screen.png', 'workflows-screen.png',
+])
+
+test('art that older Store builds lack never reaches their screenshot list', async () => {
+  const catalog = JSON.parse(await readFile(new URL('../catalog.json', import.meta.url), 'utf8'))
+  for (const item of catalog.apps) {
+    for (const shot of item.listing?.screenshots || []) {
+      assert.ok(ART_IN_EVERY_STORE_PACKAGE.has(shot.src), `${item.id}: move ${shot.src} to packaged_screenshots`)
+    }
+  }
+  const integrations = catalog.apps.find(item => item.id === 'integrations')
+  assert.deepEqual(integrations.listing.screenshots.map(shot => shot.src), ['connections-screen.png'])
+  assert.deepEqual(integrations.listing.packaged_screenshots.map(shot => shot.src), ['integrations-suggestions-screen.png'])
 })
 
 test('community listings join the ordinary install path with source provenance', async () => {
