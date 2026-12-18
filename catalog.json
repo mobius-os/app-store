@@ -1052,7 +1052,7 @@
           },
           {
             "src": "openrouter-rankings-screen.png",
-            "alt": "OpenRouter Rankings page showing the week's top models by tokens processed",
+            "alt": "OpenRouter Rankings page showing the week's top models by tokens processed, with OpenRouter's source, as-of time and CC BY 4.0 credit",
             "label": "Check which models people use most this week."
           }
         ]
