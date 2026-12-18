@@ -786,6 +786,19 @@ export function hasAccessRows(preview) {
   return Array.isArray(preview?.access_rows) && Array.isArray(preview?.installed_access_rows)
 }
 
+// Whether an update leaves every access row the owner sees exactly as it is
+// installed. The platform builds some rows from manifest fields outside the
+// capability contract (project_templates becomes the builder row), so an empty
+// capability_diff alone does not prove this. Missing rows prove nothing.
+export function accessRowsUnchanged(preview) {
+  if (!hasAccessRows(preview)) return false
+  const rowKeys = rows => rows.map(row => JSON.stringify(Object.entries(row ?? {})
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)))).sort()
+  const installed = rowKeys(preview.installed_access_rows)
+  const proposed = rowKeys(preview.access_rows)
+  return installed.length === proposed.length && installed.every((row, index) => row === proposed[index])
+}
+
 // Get installs only after a live platform check, and sends that check's
 // capability digest so the installer refuses a manifest whose capability
 // contract changed since. The digest covers only that contract: access rows

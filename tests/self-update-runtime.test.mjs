@@ -275,7 +275,8 @@ const preview = (diff = { unknown_previous: false, added: [], removed: [], chang
   app_id: 1, source_digest: 'a'.repeat(64), upstream_commit: 'b'.repeat(40),
   capability_preview: {
     manifest: { version: '1.22.0' }, capability_digest: 'c'.repeat(64),
-    access_rows: [{ id: 'manage_apps', title: 'Install and remove apps' }], installed_access_rows: [],
+    access_rows: [{ id: 'manage_apps', title: 'Install and remove apps' }],
+    installed_access_rows: [{ id: 'manage_apps', title: 'Install and remove apps' }],
     capability_diff: diff,
   },
 })

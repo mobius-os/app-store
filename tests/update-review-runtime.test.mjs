@@ -1120,7 +1120,67 @@ test('Library Home has no update pop-up; Updates offers a reviewed shortcut for 
   }
 })
 
-test("Update all opens the App Store's own update sheet instead of installing it", async () => {
+test("Update all installs the App Store's own same-access update without a second review", async () => {
+  const { dom, restore } = useDom()
+  const installs = []
+  let root
+  try {
+    root = await mountApp(dom, async (path, options) => {
+      if (path === '/api/apps/') return json([voiceRow])
+      if (path === '/api/apps/update-batches') return json({ batches: [] })
+      if (/^\/api\/apps\/999\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'none' })
+      if (/^\/api\/apps\/999\/update-candidate-preview/.test(path)) return json({ ...candidate(999), capability_preview: { ...capabilityPreview, manifest: { version: '9.9.9' } } })
+      if (/^\/api\/apps\/11\/update-check/.test(path)) return json({ update_available: false, pending_update_state: 'none' })
+      if (path === '/api/apps/install') { installs.push(JSON.parse(options.body)); return json({ id: 999, mode: 'updated' }) }
+      return null
+    })
+    const doc = dom.window.document
+    const updateAll = doc.querySelector('button[aria-label="Update all 1 app"]')
+    assert.ok(updateAll, 'the Store update alone counts toward Update all')
+    await act(async () => { updateAll.click(); await wait(30) })
+    assert.equal(installs.length, 1, 'Update all installs the Store like any other same-access update')
+    assert.equal(installs[0].reviewed_upstream_commit, 'b'.repeat(40), 'it installs the exact previewed commit')
+    assert.equal(doc.querySelector('.st-selfupd-sheet'), null, 'no second review sheet opens')
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+test("the same-access group's Update includes the App Store's own same-access update", async () => {
+  const { dom, restore } = useDom()
+  const checked = []
+  let root
+  try {
+    root = await mountApp(dom, (path) => {
+      if (path === '/api/apps/') return json([voiceRow, memoryRow])
+      if (path === '/api/apps/update-batches') return json({ batches: [] })
+      if (/^\/api\/apps\/999\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'none', access_change: 'unchanged' })
+      if (/^\/api\/apps\/999\/update-candidate-preview/.test(path)) return json(candidate(999))
+      const id = Number(path.match(/^\/api\/apps\/(11|12)\//)?.[1])
+      if (id && path.includes('/update-check')) return json({
+        update_available: true, upstream_version: '2.0.0', pending_update_state: 'none',
+        access_change: id === 11 ? 'unchanged' : 'widens',
+      })
+      if (id && path.includes('/update-candidate-preview')) { checked.push(id); return json(candidate(id)) }
+      return null
+    })
+    const doc = dom.window.document
+    await act(async () => doc.querySelector('[data-library-tab="update"]').click())
+    const updateSame = doc.querySelector('button[aria-label="Review and update 2 apps that keep the same access"]')
+    assert.ok(updateSame, 'the Store counts with the other same-access app')
+    await act(async () => { updateSame.click(); await wait(30) })
+    assert.deepEqual(checked, [11], 'only the other app goes to the batch review')
+    assert.match(doc.querySelector('.st-update-review')?.textContent || '', /The App Store updates too, last/)
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+test("Update all opens the App Store's update sheet when that update changes its access", async () => {
   const { dom, restore } = useDom()
   let installs = 0
   let root
@@ -1129,17 +1189,387 @@ test("Update all opens the App Store's own update sheet instead of installing it
       if (path === '/api/apps/') return json([voiceRow])
       if (path === '/api/apps/update-batches') return json({ batches: [] })
       if (/^\/api\/apps\/999\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'none' })
-      if (/^\/api\/apps\/999\/update-candidate-preview/.test(path)) return json({ ...candidate(999), capability_preview: { ...capabilityPreview, manifest: { version: '9.9.9' } } })
+      if (/^\/api\/apps\/999\/update-candidate-preview/.test(path)) return json({ ...candidate(999), capability_preview: {
+        ...capabilityPreview, manifest: { version: '9.9.9' },
+        capability_diff: { unknown_previous: false, widens: true, added: ['data.manage_apps'], removed: [], changed: [] },
+      } })
       if (/^\/api\/apps\/11\/update-check/.test(path)) return json({ update_available: false, pending_update_state: 'none' })
       if (path === '/api/apps/install') { installs++; return json({ id: 999, mode: 'updated' }) }
       return null
     })
     const doc = dom.window.document
-    const updateAll = doc.querySelector('button[aria-label="Update all 1 app"]')
-    assert.ok(updateAll, 'the Store update alone counts toward Update all')
-    await act(async () => { updateAll.click(); await wait(30) })
-    assert.equal(installs, 0, 'nothing installs before the sheet is confirmed')
-    assert.match(doc.querySelector('.st-selfupd-sheet')?.textContent || '', /Version 9\.9\.9/, 'the update sheet opens for review')
+    await act(async () => { doc.querySelector('button[aria-label="Update all 1 app"]').click(); await wait(30) })
+    assert.equal(installs, 0, 'wider access is never installed without review')
+    assert.match(doc.querySelector('.st-selfupd-sheet')?.textContent || '', /changes what the App Store can access/)
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+// Update all with Voice and the App Store (and Memory, when `apps` lists it).
+// `voicePreview`, `memoryPreview` and `storePreview` answer each candidate
+// check; `batches` the batch list; `batchPhase` whether Voice's server batch
+// is still 'applying' or 'complete'.
+const voiceBatch = (id, phase) => ({ id, phase, entries: [{ app_id: 11, name: 'Voice', status: phase === 'complete' ? 'updated' : 'applying', error: '', warnings: [], version: '2.0.0' }] })
+function storeFollowRoutes({ installs, submitted, apps = [voiceRow], voicePreview = () => json(candidate(11)), memoryPreview = () => json({ detail: 'The publisher is unreachable' }, 502), memoryCheck = {}, storePreview = () => json(candidate(999)), batches = () => json({ batches: [] }), storeCheck = {}, batchPhase = () => 'complete', voiceInstall = null }) {
+  return async (path, options) => {
+    if (path === '/api/apps/') return json(apps)
+    if (path === '/api/apps/update-batches' && options?.method === 'POST') {
+      const payload = JSON.parse(options.body)
+      submitted.push(payload)
+      return json(voiceBatch(payload.id, batchPhase()))
+    }
+    if (path === '/api/apps/update-batches') return batches()
+    if (/^\/api\/apps\/update-batches\/[^/]+\/events$/.test(path)) return new Response(new ReadableStream({ start() {} }), { headers: { 'content-type': 'text/event-stream' } })
+    if (/^\/api\/apps\/update-batches\/[^/]+$/.test(path)) return json(voiceBatch(path.split('/').pop(), batchPhase()))
+    if (/^\/api\/apps\/12\/update-check/.test(path)) return json({ update_available: true, upstream_version: '2.0.0', pending_update_state: 'none', ...memoryCheck })
+    if (/^\/api\/apps\/12\/update-candidate-preview/.test(path)) return memoryPreview()
+    if (/^\/api\/apps\/999\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'none', ...storeCheck })
+    if (/^\/api\/apps\/11\/update-check/.test(path)) return json({ update_available: !installs.some(body => body.update_app_id === 11), pending_update_state: 'none' })
+    if (/^\/api\/apps\/999\/update-candidate-preview/.test(path)) return storePreview()
+    if (/^\/api\/apps\/11\/update-candidate-preview/.test(path)) return voicePreview()
+    if (path === '/api/apps/install') {
+      const body = JSON.parse(options.body)
+      installs.push(body)
+      if (body.update_app_id === 11 && voiceInstall) return voiceInstall()
+      return json({ id: body.update_app_id, version: '2.0.0', mode: 'update', divergence: 'fast_forward' })
+    }
+    return null
+  }
+}
+
+// The Store re-reads update batches when it comes back into view.
+const showStore = dom => {
+  Object.defineProperty(dom.window.document, 'visibilityState', { configurable: true, value: 'visible' })
+  dom.window.dispatchEvent(new dom.window.Event('focus'))
+}
+const reviewButton = (doc, label) => [...doc.querySelectorAll('.st-update-review-actions button')].find(button => button.textContent === label)
+
+test('the App Store follows the confirmed batch as soon as it finishes, with the results still open', async () => {
+  const { dom, restore } = useDom()
+  const installs = []
+  const submitted = []
+  let root
+  try {
+    root = await mountApp(dom, storeFollowRoutes({ installs, submitted }))
+    const doc = dom.window.document
+    await act(async () => { doc.querySelector('button[aria-label="Update all 2 apps"]').click(); await wait(30) })
+    assert.match(doc.querySelector('.st-update-review')?.textContent || '', /The App Store updates too, last/)
+    assert.equal(installs.length, 0, 'the Store waits for the other apps')
+    await act(async () => { doc.querySelector('.st-update-review-actions button.st-btn-primary').click(); await wait(60) })
+    assert.equal(submitted.length, 1, 'the other apps go to the server batch')
+    assert.ok(!submitted[0].updates.some(update => update.app_id === 999), 'the Store is not part of the server batch')
+    assert.match(doc.querySelector('.st-update-review-title')?.textContent || '', /Update results/, 'the results are still open')
+    assert.equal(installs.length, 1, 'the Store installs when the batch finishes, not when its dialog closes')
+    assert.equal(installs[0].update_app_id, 999)
+    assert.equal(installs[0].reviewed_upstream_commit, 'b'.repeat(40), 'it installs the exact previewed commit')
+    await act(async () => { doc.querySelector('.st-update-review-actions .st-btn-ghost').click(); await wait(30) })
+    assert.equal(installs.length, 1, 'closing the results never installs it a second time')
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+test('on a Möbius without server batches the App Store follows the per-app updates it was confirmed with', async () => {
+  const { dom, restore } = useDom()
+  const installs = []
+  const submitted = []
+  let root
+  try {
+    root = await mountApp(dom, storeFollowRoutes({ installs, submitted, batches: () => json({ detail: 'Not Found' }, 404) }))
+    const doc = dom.window.document
+    await act(async () => { doc.querySelector('button[aria-label="Update all 2 apps"]').click(); await wait(30) })
+    await act(async () => { doc.querySelector('.st-update-review-actions button.st-btn-primary').click(); await wait(60) })
+    assert.equal(submitted.length, 0, 'no server batch is posted')
+    assert.deepEqual(installs.map(body => body.update_app_id), [11, 999], 'Voice first, then the Store')
+    assert.match(doc.querySelector('.st-update-review')?.textContent || '', /1 updated · 0 need attention/, 'the results are still open')
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+test('closing the Update all review before confirming leaves the App Store as it is', async () => {
+  const { dom, restore } = useDom()
+  const installs = []
+  const submitted = []
+  let root
+  try {
+    root = await mountApp(dom, storeFollowRoutes({ installs, submitted }))
+    const doc = dom.window.document
+    await act(async () => { doc.querySelector('button[aria-label="Update all 2 apps"]').click(); await wait(30) })
+    await act(async () => { doc.querySelector('.st-update-review-actions .st-btn-ghost').click(); await wait(60) })
+    assert.ok(!doc.querySelector('.st-update-review'))
+    assert.equal(installs.length, 0, 'Not now installs nothing')
+    assert.ok(!doc.querySelector('.st-selfupd-sheet'), 'and opens nothing')
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+test('with no other update ready, the review confirms the App Store’s verified update on its own', async () => {
+  const { dom, restore } = useDom()
+  const installs = []
+  const submitted = []
+  let root
+  try {
+    root = await mountApp(dom, storeFollowRoutes({ installs, submitted, voicePreview: () => json({ detail: 'The publisher is unreachable' }, 502) }))
+    const doc = dom.window.document
+    await act(async () => { doc.querySelector('button[aria-label="Update all 2 apps"]').click(); await wait(60) })
+    const dialog = doc.querySelector('.st-update-review')
+    assert.match(dialog.textContent, /Only the App Store’s own update is ready/)
+    assert.doesNotMatch(dialog.textContent, /No updates are ready to confirm/, 'the dialog never says nothing is ready while offering the Store')
+    assert.doesNotMatch(dialog.textContent, /once these apps finish/, 'nothing else will run first')
+    const confirmStore = [...doc.querySelectorAll('.st-update-review-actions button')].find(button => button.textContent === 'Update App Store')
+    assert.ok(confirmStore, 'the owner can confirm the Store update')
+    await act(async () => { confirmStore.click(); await wait(30) })
+    assert.equal(submitted.length, 0, 'no empty server batch is started')
+    assert.deepEqual(installs.map(body => body.update_app_id), [999])
+    assert.ok(!doc.querySelector('.st-update-review'), 'the review closes')
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+test('with no other update ready, a Store update that changes access still goes to its own review', async () => {
+  const { dom, restore } = useDom()
+  const installs = []
+  const submitted = []
+  let root
+  try {
+    root = await mountApp(dom, storeFollowRoutes({
+      installs, submitted,
+      voicePreview: () => json({ detail: 'The publisher is unreachable' }, 502),
+      storePreview: () => json({ ...candidate(999), capability_preview: {
+        ...capabilityPreview, capability_diff: { unknown_previous: false, widens: true, added: ['data.manage_apps'], removed: [], changed: [] },
+      } }),
+    }))
+    const doc = dom.window.document
+    await act(async () => { doc.querySelector('button[aria-label="Update all 2 apps"]').click(); await wait(60) })
+    assert.match(doc.querySelector('.st-update-review').textContent, /needs your review before it installs/)
+    const reviewStore = [...doc.querySelectorAll('.st-update-review-actions button')].find(button => button.textContent === 'Review App Store update')
+    assert.ok(reviewStore)
+    await act(async () => { reviewStore.click(); await wait(30) })
+    assert.equal(installs.length, 0, 'wider access is never installed from this dialog')
+    assert.match(doc.querySelector('.st-selfupd-sheet')?.textContent || '', /changes what the App Store can access/)
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+test('a later review closed with Not now keeps the App Store update an earlier batch confirmed', async () => {
+  const { dom, restore } = useDom()
+  const installs = []
+  const submitted = []
+  let phase = 'applying'
+  let root
+  try {
+    // Contribute widens its access, so Memory's same access gets its own shortcut.
+    const contributeRow = { id: 13, slug: 'contribute', name: 'Contribute', version: '1.0.0',
+      source_manifest: { id: 'contribute', url: 'https://raw.githubusercontent.com/mobius-os/app-contribute/main/mobius.json' } }
+    const routes = storeFollowRoutes({
+      installs, submitted, apps: [voiceRow, memoryRow, contributeRow], batchPhase: () => phase,
+      memoryCheck: { access_change: 'unchanged' },
+      batches: () => json({ batches: submitted.map(payload => voiceBatch(payload.id, phase)) }),
+    })
+    root = await mountApp(dom, (path, options) => path.startsWith('/api/apps/13/update-check')
+      ? json({ update_available: true, pending_update_state: 'none', upstream_version: '2.0.0', access_change: 'widens' })
+      : routes(path, options))
+    const doc = dom.window.document
+    await act(async () => { doc.querySelector('button[aria-label="Update all 4 apps"]').click(); await wait(60) })
+    await act(async () => { reviewButton(doc, 'Confirm & update · 1').click(); await wait(60) })
+    await act(async () => { reviewButton(doc, 'Continue in background').click(); await wait(30) })
+    assert.ok(!doc.querySelector('.st-update-review'), 'Voice keeps running in the background')
+    // A second review while Voice runs: the Store is already on its way.
+    assert.ok(doc.querySelector('button[aria-label="Update all 2 apps"]'), 'the confirmed Store update is not counted again')
+    await act(async () => { doc.querySelector('button[aria-label^="Review and update"]').click(); await wait(60) })
+    assert.ok(doc.querySelector('.st-update-review'), 'the same-access review opens')
+    assert.ok(!/App Store/.test(doc.querySelector('.st-update-review').textContent), 'the second review does not take over the Store update')
+    await act(async () => { reviewButton(doc, 'Not now').click(); await wait(30) })
+    phase = 'complete'
+    await act(async () => { showStore(dom); await wait(60) })
+    assert.deepEqual(installs.map(body => body.update_app_id), [999], 'the Store follows the batch it was confirmed with')
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+test('a Store update confirmed for review opens its sheet, even if it verifies as same access before the batch finishes', async () => {
+  const { dom, restore } = useDom()
+  const installs = []
+  const submitted = []
+  let phase = 'applying'
+  let releasePreview
+  const held = new Promise(resolve => { releasePreview = resolve })
+  let root
+  try {
+    root = await mountApp(dom, storeFollowRoutes({
+      installs, submitted, batchPhase: () => phase,
+      storePreview: () => held.then(() => json(candidate(999))),
+      batches: () => json({ batches: submitted.map(payload => voiceBatch(payload.id, phase)) }),
+    }))
+    const doc = dom.window.document
+    await act(async () => { doc.querySelector('button[aria-label="Update all 2 apps"]').click(); await wait(60) })
+    assert.match(doc.querySelector('.st-update-review').textContent, /opens for you to review once these apps finish/)
+    await act(async () => { reviewButton(doc, 'Confirm update').click(); await wait(60) })
+    await act(async () => { releasePreview(); await wait(60) })
+    phase = 'complete'
+    await act(async () => { showStore(dom); await wait(60) })
+    assert.equal(submitted.length, 1)
+    assert.ok(!installs.some(body => body.update_app_id === 999), 'a promised review is never turned into an install')
+    assert.ok(doc.querySelector('.st-selfupd-sheet'), 'the Store update opens for review')
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+test('the App Store waits for open results that need attention to close before it reloads', async () => {
+  const { dom, restore } = useDom()
+  const installs = []
+  const submitted = []
+  let root
+  try {
+    root = await mountApp(dom, storeFollowRoutes({ installs, submitted, apps: [voiceRow, memoryRow] }))
+    const doc = dom.window.document
+    await act(async () => { doc.querySelector('button[aria-label="Update all 3 apps"]').click(); await wait(60) })
+    await act(async () => { reviewButton(doc, 'Confirm & update · 1').click(); await wait(60) })
+    const dialog = doc.querySelector('.st-update-review')
+    assert.match(dialog.textContent, /1 updated · 1 need attention/, 'the batch finished with Memory still failing')
+    assert.ok(reviewButton(doc, 'Done'), 'the results are open')
+    assert.ok([...dialog.querySelectorAll('button')].some(button => button.textContent === 'Try again'), 'Memory can still be tried again')
+    assert.match(dialog.textContent, /The App Store updates when you close these results/)
+    assert.equal(installs.length, 0, 'the Store does not reload over results it cannot restore')
+    await act(async () => { reviewButton(doc, 'Done').click(); await wait(60) })
+    assert.deepEqual(installs.map(body => body.update_app_id), [999], 'closing the results lets the Store follow')
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+test('on a Möbius without server batches a failed update stays readable until its results close', async () => {
+  const { dom, restore } = useDom()
+  const installs = []
+  const submitted = []
+  let root
+  try {
+    root = await mountApp(dom, storeFollowRoutes({
+      installs, submitted, batches: () => json({ detail: 'Not Found' }, 404),
+      voiceInstall: () => json({ detail: 'The update could not be applied.' }, 500),
+    }))
+    const doc = dom.window.document
+    await act(async () => { doc.querySelector('button[aria-label="Update all 2 apps"]').click(); await wait(60) })
+    await act(async () => { reviewButton(doc, 'Confirm update').click(); await wait(60) })
+    assert.equal(submitted.length, 0)
+    assert.match(doc.querySelector('.st-update-review').textContent, /0 updated · 1 need attention/)
+    assert.deepEqual(installs.map(body => body.update_app_id), [11], 'the Store waits while the failure is open')
+    await act(async () => { reviewButton(doc, 'Done').click(); await wait(60) })
+    assert.deepEqual(installs.map(body => body.update_app_id), [11, 999])
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+test('a Store update whose access rows change is reviewed, even with an empty contract diff', async () => {
+  const { dom, restore } = useDom()
+  const installs = []
+  let root
+  try {
+    root = await mountApp(dom, async (path, options) => {
+      if (path === '/api/apps/') return json([voiceRow])
+      if (path === '/api/apps/update-batches') return json({ batches: [] })
+      if (/^\/api\/apps\/999\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'none' })
+      // The builder row comes from project_templates, outside the contract.
+      if (/^\/api\/apps\/999\/update-candidate-preview/.test(path)) return json({ ...candidate(999), capability_preview: {
+        ...capabilityPreview,
+        access_rows: [{ id: 'project_builders', title: 'Build projects', text: 'Can start project builds.', level: null, rank: 1, critical: false }],
+        installed_access_rows: [],
+      } })
+      if (/^\/api\/apps\/11\/update-check/.test(path)) return json({ update_available: false, pending_update_state: 'none' })
+      if (path === '/api/apps/install') { installs.push(JSON.parse(options.body)); return json({ id: 999, mode: 'updated' }) }
+      return null
+    })
+    const doc = dom.window.document
+    const group = doc.querySelector('.st-lib-accessgroup[aria-label="Changes access"]')
+    assert.ok(group?.querySelector('.st-selfupd-row'), 'the Store is listed under Changes access')
+    await act(async () => { doc.querySelector('button[aria-label="Update all 1 app"]').click(); await wait(30) })
+    assert.equal(installs.length, 0, 'a changed access row is never installed without review')
+    assert.match(doc.querySelector('.st-selfupd-sheet')?.textContent || '', /changes what the App Store can access/)
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+test('a Store candidate without a pinned source is never installed without review', async () => {
+  const { dom, restore } = useDom()
+  const installs = []
+  let root
+  try {
+    root = await mountApp(dom, async (path, options) => {
+      if (path === '/api/apps/') return json([voiceRow])
+      if (path === '/api/apps/update-batches') return json({ batches: [] })
+      if (/^\/api\/apps\/999\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'none', access_change: 'unchanged' })
+      if (/^\/api\/apps\/999\/update-candidate-preview/.test(path)) return json({ ...candidate(999), source_digest: null })
+      if (/^\/api\/apps\/11\/update-check/.test(path)) return json({ update_available: false, pending_update_state: 'none' })
+      if (path === '/api/apps/install') { installs.push(JSON.parse(options.body)); return json({ id: 999, mode: 'updated' }) }
+      return null
+    })
+    const doc = dom.window.document
+    assert.ok(!doc.querySelector('.st-lib-accessgroup[aria-label="Same access as now"]'), 'an unpinned candidate is not called same access')
+    await act(async () => { doc.querySelector('button[aria-label="Update all 1 app"]').click(); await wait(30) })
+    assert.equal(installs.length, 0)
+    assert.ok(doc.querySelector('.st-selfupd-sheet'), 'the sheet opens instead')
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+test('when the update check and the preview disagree, the Store row and the same-access count agree', async () => {
+  const { dom, restore } = useDom()
+  let root
+  try {
+    root = await mountApp(dom, (path) => {
+      if (path === '/api/apps/') return json([voiceRow, memoryRow])
+      if (path === '/api/apps/update-batches') return json({ batches: [] })
+      // A newer check reports a changed candidate; the preview is older.
+      if (/^\/api\/apps\/999\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'none', access_change: 'changed', candidate_source_digest: 'd'.repeat(64) })
+      if (/^\/api\/apps\/999\/update-candidate-preview/.test(path)) return json(candidate(999))
+      const id = Number(path.match(/^\/api\/apps\/(11|12)\//)?.[1])
+      if (id && path.includes('/update-check')) return json({
+        update_available: true, upstream_version: '2.0.0', pending_update_state: 'none',
+        access_change: id === 11 ? 'unchanged' : 'widens',
+      })
+      if (id && path.includes('/update-candidate-preview')) return json(candidate(id))
+      return null
+    })
+    const doc = dom.window.document
+    const same = doc.querySelector('.st-lib-accessgroup[aria-label="Same access as now"]')
+    assert.ok(!same.querySelector('.st-selfupd-row'), 'the Store is not listed as same access')
+    assert.match(same.querySelector('.st-lib-grouptitle').textContent, /Same access as now 1/)
+    assert.ok(same.querySelector('button[aria-label="Review and update the app that keeps the same access"]'), 'the shortcut counts the same apps as its group')
+    assert.ok(doc.querySelector('.st-lib-accessgroup[aria-label="Changes access"] .st-selfupd-row'), 'the Store is listed where the check puts it')
   } finally {
     if (root) await act(async () => root.unmount())
     restore()
