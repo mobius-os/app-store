@@ -162,6 +162,7 @@ import { CatalogSkeleton } from './ui/CatalogSkeleton.jsx'
 import { DetailView } from './ui/DetailView.jsx'
 import { PublisherTab, publishStepHeading, publishedEntries, publishedOverview } from './ui/PublisherTab.jsx'
 import { SelfUpdateSheet, useSelfUpdate } from './ui/SelfUpdate.jsx'
+import { createLibraryUpdates } from './library-updates.js'
 import { UninstallConfirmModal } from './ui/UninstallConfirmModal.jsx'
 import { UpdateReviewModal, UpdateAgentChooser } from './ui/UpdateReviewModal.jsx'
 import { useCompactMenuLayout, useMobiusBars, usePhoneLayout } from './ui/phoneChrome.js'
@@ -469,6 +470,8 @@ function useNewestRead() {
 }
 
 export default function App({ appId, token }) {
+  // The Library's update knowledge behind the sidebar count (library-updates.js).
+  const libraryUpdates = useMemo(() => createLibraryUpdates({ appId, token }), [appId, token])
   const [savedLocation] = useState(() => {
     const nav = window.mobius?.nav
     return typeof nav?.setLocation === 'function' ? restoredStoreLocation(nav.location) : null
@@ -812,8 +815,9 @@ export default function App({ appId, token }) {
   }, [])
 
   // `force` checks exactly `apps` now, for a caller that needs the answer
-  // (a resolver that finished in its own chat).
-  const refreshUpdateChecks = useCallback((apps, { force = false } = {}) => {
+  // (a resolver that finished in its own chat). Otherwise `listClaim` is the
+  // sidebar count's generation claimed before `apps` was read.
+  const refreshUpdateChecks = useCallback((apps, { force = false, listClaim = null } = {}) => {
     const pendingIds = pendingCheckIdsRef.current
     const fullCheck = fullCheckPendingRef.current
     if (!catalogReadyRef.current || (!force && !fullCheck && document.visibilityState !== 'visible')) return
@@ -837,14 +841,22 @@ export default function App({ appId, token }) {
     const lookupDeadline = new AbortController()
     const lookupTimer = setTimeout(() => lookupDeadline.abort(), COMMUNITY_LISTING_LOOKUP_MS)
     const signal = lookupDeadline.signal
-    const round = (lookups.length
+    // The sidebar count's generation is claimed before any check is read. A
+    // round after an installed read uses the claim made before that read, so
+    // the list it records can't be older than its generation; a forced round
+    // checks a few rows, so it can't tell who left the Library.
+    const badgeClaim = force ? libraryUpdates.claim() : Promise.resolve(listClaim)
+    const present = force ? null : [...sourceBackedInstalledApps(apps).map(app => app.id), appId]
+    let resolvedListings = {}
+    const round = Promise.all([lookups.length
       ? resolveInstalledCommunityListings(lookups, rows, {
         loadListing: id => loadCommunityApp(token, id, { signal }),
         searchListings: query => loadCommunityApps(token, { query, limit: 50, signal }),
       })
-      : Promise.resolve({})
-    ).then(resolved => {
+      : Promise.resolve({}), badgeClaim]
+    ).then(([resolved]) => {
       clearTimeout(lookupTimer)
+      resolvedListings = resolved
       const listings = mergeInstalledCommunityListings(installedCommunityListingsRef.current, resolved)
       if (listings !== installedCommunityListingsRef.current) {
         installedCommunityListingsRef.current = listings
@@ -855,6 +867,12 @@ export default function App({ appId, token }) {
       const currentChecks = Object.fromEntries(Object.entries(checks)
         .filter(([id]) => checkGenerationsRef.current.get(id) === generation))
       setUpdateChecks(prev => mergeUpdateChecks(prev, currentChecks))
+      void badgeClaim.then(claimed => libraryUpdates.record(claimed, {
+        checks: currentChecks,
+        present,
+        listings: Object.fromEntries(Object.entries(resolvedListings)
+          .map(([id, item]) => [id, item?.community?.id || null])),
+      }))
       clearSettledUpdateArtifacts(itemIdsSettledByChecks(
         [...catalogRef.current, ...otherInstalledCatalogItems(apps, catalogRef.current, { excludeAppIds: [appId] })],
         apps, currentChecks,
@@ -876,7 +894,7 @@ export default function App({ appId, token }) {
       fullCheckRoundRef.current = round
     }
     return round
-  }, [appId, token, clearSettledUpdateArtifacts])
+  }, [appId, token, clearSettledUpdateArtifacts, libraryUpdates])
 
   // Every caller follows the latest authoritative read. Supersession is not a
   // failure, and a newer read never waits for an older read or background checks.
@@ -886,6 +904,7 @@ export default function App({ appId, token }) {
     const invalidation = ++checkGenerationRef.current
     for (const id of pendingCheckIdsRef.current) checkGenerationsRef.current.set(id, invalidation)
     const read = (async () => {
+      const listClaim = await libraryUpdates.claim()
       let apps
       try {
         apps = await loadInstalledApps(token)
@@ -900,12 +919,12 @@ export default function App({ appId, token }) {
       void fetchUninstalledApps(token).then(rows => {
         if (generation === installedReadGenerationRef.current) setUninstalledApps(rows)
       }).catch(() => {})
-      void refreshUpdateChecks(apps)
+      void refreshUpdateChecks(apps, { listClaim })
       return apps
     })()
     latestInstalledReadRef.current = read
     return read
-  }, [token, refreshUpdateChecks])
+  }, [token, refreshUpdateChecks, libraryUpdates])
 
   // Initial fetch: catalog manifests + installed apps.
   // Every await is guarded so a single failing network call can't leave the
@@ -2006,8 +2025,10 @@ export default function App({ appId, token }) {
         ? { available: false, pendingUpdateState: 'none', upstreamVersion: entry.version || null }
         : { available: true, pendingUpdateState: 'needs_resolution', upstreamVersion: entry.version || null }
     }
-    if (Object.keys(changes).length) setUpdateChecks(prev => mergeUpdateChecks(prev, changes))
-  }, [])
+    if (!Object.keys(changes).length) return
+    setUpdateChecks(prev => mergeUpdateChecks(prev, changes))
+    void libraryUpdates.confirm(changes)
+  }, [libraryUpdates])
 
   // A Möbius without server batches (no mobius#1843) gets the per-app
   // reviewed update the Store used before: the same /install request, bound
@@ -2028,11 +2049,13 @@ export default function App({ appId, token }) {
     const conflict = result.mode === 'conflict'
     const id = result.id || installedApp.id
     checkGenerationsRef.current.set(String(id), ++checkGenerationRef.current)
-    setUpdateChecks(prev => mergeUpdateChecks(prev, {
+    const outcome = {
       [id]: conflict
         ? { available: true, pendingUpdateState: 'needs_resolution', upstreamVersion: result.version || null }
         : { available: false, pendingUpdateState: 'none', upstreamVersion: result.version || null },
-    }))
+    }
+    setUpdateChecks(prev => mergeUpdateChecks(prev, outcome))
+    void libraryUpdates.confirm(outcome)
     if (!conflict) window.mobius?.signal?.('app_updated', { slug: id })
     return { status: conflict ? 'conflict' : 'updated', version: result.version || null, warnings: result.warnings || [] }
   }
@@ -2603,7 +2626,7 @@ export default function App({ appId, token }) {
   }, [displayCatalog, installed, updateChecks, installedLoadError, setupCompletions, systemSetupReady])
 
   // The Store's own update: a Library row, counted in Update all.
-  const selfUpdate = useSelfUpdate({ appId, token, readLibraryNotes: tab === 'library' && ['all', 'update'].includes(category) })
+  const selfUpdate = useSelfUpdate({ appId, token, libraryUpdates, readLibraryNotes: tab === 'library' && ['all', 'update'].includes(category) })
 
   // Invites: Accept answers GitHub's invitation, then the accepted app goes
   // through the Store's ordinary access review and install. Closing that
