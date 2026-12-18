@@ -214,7 +214,7 @@ test('every curated listing asset is packaged by the App Store', async () => {
     for (const shot of item.listing?.screenshots || []) referenced.add(shot.src)
     for (const shot of item.listing?.packaged_screenshots || []) referenced.add(shot.src)
   }
-  assert.equal(referenced.size, 19)
+  assert.equal(referenced.size, 21)
   for (const filename of referenced) {
     assert.equal(
       manifest.static_assets[`previews/${filename.replace(/\.png$/, '.webp')}`],
@@ -245,6 +245,9 @@ test('art that older Store builds lack never reaches their screenshot list', asy
   const integrations = catalog.apps.find(item => item.id === 'integrations')
   assert.deepEqual(integrations.listing.screenshots.map(shot => shot.src), ['connections-screen.png'])
   assert.deepEqual(integrations.listing.packaged_screenshots.map(shot => shot.src), ['integrations-suggestions-screen.png'])
+  const openrouter = catalog.apps.find(item => item.id === 'openrouter')
+  assert.equal(openrouter.listing.screenshots, undefined)
+  assert.deepEqual(openrouter.listing.packaged_screenshots.map(shot => shot.src), ['openrouter-models-screen.png', 'openrouter-rankings-screen.png'])
 })
 
 test('community listings join the ordinary install path with source provenance', async () => {
