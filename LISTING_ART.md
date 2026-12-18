@@ -35,7 +35,7 @@ Recapture an excluded app only with a truthful fixture or an app-owned demo/empt
 
 ## Integrations fixture provenance
 
-Both Integrations screenshots are the real applied app. The integration list was rendered with an isolated, browser-only list of public services (Notion, Linear, Sentry, Context7, Exa Search, DeepWiki) whose tool counts and schema sizes are illustrative. The suggestions screen is the app's own built-in catalog. No saved integrations, sign-ins, or keys were used or changed for the capture.
+Both Integrations screenshots are the real applied app. The integration list was rendered with an isolated, browser-only list of public services (Linear, Context7, DeepWiki, Hugging Face switched off, and Notion waiting for sign-in) whose tool counts and schema sizes are illustrative. The suggestions screen is the app's own built-in catalog. No saved integrations, sign-ins, or keys were used or changed for the capture.
 
 ## Connect fixture provenance
 
