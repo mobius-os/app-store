@@ -557,7 +557,7 @@ export const CSS = `
   content: ""; position: absolute; inset: 0; border-radius: inherit;
 }
 .st-card-open:focus-visible { outline: none; }
-.st-card-open:focus-visible::after {
+.st-card-open:focus-visible:not([data-quiet-focus])::after {
   outline: 2px solid var(--accent); outline-offset: 2px;
 }
 /* Interaction lift — gated on hover:hover so touch devices don't get stuck hover states. */
@@ -568,7 +568,7 @@ export const CSS = `
     border-color: var(--st-line-strong);
   }
 }
-.st-card:has(.st-card-open:focus-visible) {
+.st-card:has(.st-card-open:focus-visible:not([data-quiet-focus])) {
   transform: translateY(-1px);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 40%, transparent);
   border-color: var(--accent);
