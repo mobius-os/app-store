@@ -4,11 +4,11 @@ Curated artwork in this package is discovery media only. It never changes the de
 
 ## Included
 
-Fourteen official apps have standalone, shell-free screenshots. Connect, Voice, Maps, and Beat Machine also have generated feature heroes. Every catalog filename is restricted to a flat image name and served from this App Store package.
+Fifteen official apps have standalone, shell-free screenshots. Connect, Voice, Maps, and Beat Machine also have generated feature heroes. Every catalog filename is restricted to a flat image name and served from this App Store package.
 
 Browse keeps app cards compact and reserves accepted screenshots for each app's detail description. The bundled Spotlight order is Voice, Maps, Beat Machine, then Connect; the hosted editorial edition stays authoritative. Connect is not an Our picks entry and remains discoverable in Build & run Möbius. Detail pages keep the full screenshot gallery and captions below the descriptive copy.
 
-Included screenshots: artifacts, beat-machine, connect, connections, cuberun, habits, integrations-suggestions, maps, news, notes, skills, tandem, tasks, voice, workflows.
+Included screenshots: artifacts, beat-machine, connect, connections, cuberun, habits, integrations-suggestions, maps, news, notes, openrouter-models, openrouter-rankings, skills, tandem, tasks, voice, workflows.
 
 ## Format
 
@@ -36,6 +36,10 @@ Recapture an excluded app only with a truthful fixture or an app-owned demo/empt
 ## Integrations fixture provenance
 
 Both Integrations screenshots are the real applied app. The integration list was rendered with an isolated, browser-only list of public services (Notion, Linear, Sentry, Context7, Exa Search, DeepWiki) whose tool counts and schema sizes are illustrative. The suggestions screen is the app's own built-in catalog. No saved integrations, sign-ins, or keys were used or changed for the capture.
+
+## OpenRouter fixture provenance
+
+Both OpenRouter screenshots show the app's own pages as its published 1.0.0 renders them, browsing models without choosing them. The model list is the published manifest's own recommended models, swapped into the app's reply in the browser so no owner's own selection appears. The Models page's prices and details and the Rankings page come live from OpenRouter's public model list and Data API (rankings data © OpenRouter, CC BY 4.0). No account usage, limits, keys or saved choices appear in the art.
 
 ## Connect fixture provenance
 

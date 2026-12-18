@@ -1040,7 +1040,23 @@
       "audience": "developer",
       "collection": "developer",
       "category": "developer",
-      "summary": "Use OpenRouter's models with one key."
+      "summary": "Use OpenRouter's models with one key.",
+      "listing": {
+        "tagline": "Use OpenRouter's models with one key.",
+        "description": "Connect one OpenRouter key and its models join your Möbius model picker — with live prices, context sizes and OpenRouter's own usage rankings.",
+        "packaged_screenshots": [
+          {
+            "src": "openrouter-models-screen.png",
+            "alt": "OpenRouter Models page listing the models in the Möbius picker with context, prices and input types",
+            "label": "See every model in your picker with live prices."
+          },
+          {
+            "src": "openrouter-rankings-screen.png",
+            "alt": "OpenRouter Rankings page showing the week's top models by tokens processed",
+            "label": "Check which models people use most this week."
+          }
+        ]
+      }
     }
   ],
   "community_categories": {
