@@ -623,7 +623,7 @@ export const CSS = `
 }
 .st-installed-dot-inner { display: flex; align-items: center; justify-content: center; line-height: 0; }
 .st-installed-dot-inner svg { width: 11px; height: 11px; stroke-width: 2.5; }
-.st-card.is-catalog, .st-panel { --st-seal-ring: var(--surface); }
+.st-card.is-catalog { --st-seal-ring: var(--surface); }
 /* Featured cards sit on dark artwork in both themes. */
 .st-fcard-tile-slot { position: relative; flex: none; display: inline-flex; --st-seal-ring: #111; }
 .st-card-name {
@@ -2231,12 +2231,30 @@ export const CSS = `
   .st-rowshelf.is-fit > :nth-child(3) { border-top: 1px solid var(--border); }
 }
 
-/* Panels: Highest rated, Our picks. */
-.st-panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 20px; margin-top: 40px; }
-.st-panel { padding: 20px 20px 6px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); }
-.st-panel-title { margin: 0 0 6px; font-size: 22px; font-weight: 700; letter-spacing: -.02em; }
-/* Outranks the borderless .st-card.is-compact rows, as the shelves' divider does. */
-.st-panel .st-panel-rows > * + * { border-top: 1px solid var(--border); }
+/* Highlights: Our picks and Top rated. With both, the section titles are
+   the tabs and the inactive one recedes to muted text; the rows sit on the
+   page like every other shelf, with no boxed panel behind them. */
+.st-tabshelf-tabs { display: flex; align-items: baseline; gap: 4px 22px; flex-wrap: wrap; min-width: 0; }
+.st-tabshelf-tab {
+  position: relative; min-height: 44px; padding: 0; border: 0; background: none; cursor: pointer;
+  color: var(--muted); font: 700 22px/1.2 var(--font); letter-spacing: -.02em;
+  transition: color .15s ease;
+}
+.st-tabshelf-tab::after {
+  content: ''; position: absolute; left: 0; right: 0; bottom: 4px; height: 3px; border-radius: 3px;
+  background: var(--accent); transform: scaleX(0); transform-origin: left; transition: transform .2s ease;
+}
+.st-tabshelf-tab:hover { color: var(--text); }
+.st-tabshelf-tab[aria-selected="true"] { color: var(--text); }
+.st-tabshelf-tab[aria-selected="true"]::after { transform: scaleX(1); }
+.st-tabshelf-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 6px; }
+.st-tabshelf .st-sh { align-items: center; margin-bottom: 4px; }
+.st-tabshelf-panel { animation: st-tabshelf-in .22s ease both; }
+@keyframes st-tabshelf-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .st-tabshelf-panel { animation: none; }
+  .st-tabshelf-tab, .st-tabshelf-tab::after { transition: none; }
+}
 
 /* Featured cards on real listing art. White/near-black here is relative to the
    artwork (a dark shade over a photo), so it stays literal in both modes. */
@@ -2282,11 +2300,8 @@ export const CSS = `
 @media (max-width: 680px) {
   .st-sec { margin-top: 30px; }
   .st-sh-title { font-size: 20px; }
-  /* Phones: the panels read as ordinary sections on the page — no box, the
-     same title, rhythm and row dividers as the shelves below them. */
-  .st-panels { grid-template-columns: minmax(0, 1fr); gap: 30px; margin-top: 30px; }
-  .st-panel { --st-seal-ring: var(--bg); padding: 0; border: 0; border-radius: 0; background: none; }
-  .st-panel-title { margin: 0 0 12px; font-size: 20px; line-height: 1.2; }
+  .st-tabshelf-tab { font-size: 20px; }
+  .st-tabshelf-tabs { column-gap: 18px; }
   /* Phones: featured cards form one short swipeable row (the next card peeks
      in), so the app lists start on the first screen instead of two
      screen-tall pictures. */
@@ -2880,9 +2895,7 @@ button.st-dh-dev:hover { text-decoration: underline; }
   .st-pagehead { padding: 16px 0 12px; }
   .st-catalog-sections { gap: 24px; }
   .st-spotlight-slide { min-height: clamp(280px, 26vw, 360px); }
-  .st-panels { margin-top: 32px; gap: 20px; }
-  .st-panel { padding: 18px 20px 6px; }
-  .st-panel-title { margin-bottom: 4px; font-size: 20px; }
+  .st-tabshelf-tab { font-size: 20px; }
   .st-today { margin-top: 0; }
   .st-fcard { min-height: 300px; }
   .st-lib-installed-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; }

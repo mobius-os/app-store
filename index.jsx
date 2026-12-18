@@ -509,6 +509,9 @@ export default function App({ appId, token }) {
     savedLocation?.highlight ? { itemId: savedLocation.highlight } : null,
   )
   const [spotlightBackItem, setSpotlightBackItem] = useState(null)
+  // Discover's Our picks / Top rated tab. See all and an app's page replace
+  // the shelf, so it lives here for Back to return to the same tab.
+  const [highlightTab, setHighlightTab] = useState(null)
   const pendingLibraryRouteRef = useRef(null)
   // Library home can show one app's page or one collection in place.
   const [libraryPick, setLibraryPick] = useState(null)
@@ -3859,6 +3862,8 @@ export default function App({ appId, token }) {
                     onBrowseCategory={browseCategory}
                     spotlightFeed={spotlightFeed}
                     spotlightBackItem={spotlightBackItem}
+                    highlightTab={highlightTab}
+                    onHighlightTab={setHighlightTab}
                     activeCollection={discoveryTab ? activeCollection : null}
                     onOpenCollection={openCollection}
                     onCloseCollection={closeCollection}
