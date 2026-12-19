@@ -2091,6 +2091,16 @@ export default function App({ appId, token }) {
 
   const openUpdateBatch = (entries = []) => {
     if (updateBatchRef.current) return null
+    // A confirmed approval still being sent, or whose outcome is still
+    // unknown, holds new reviews: reopen it instead. Its check() does nothing
+    // while it is sending and says why nothing new starts once it is unknown.
+    const pending = [...batchControllersRef.current.values()].find(controller => controller.state.batchId
+      && (controller.uncertain || controller.state.phase === 'submitting'))
+    if (pending) {
+      updateBatchRef.current = pending
+      showTransaction(pending.state)
+      return pending
+    }
     const batch = createBatchController(entries)
     updateBatchRef.current = batch
     showTransaction(batch.state)
