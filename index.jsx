@@ -4,6 +4,7 @@ import { focusReturnOf, focusTransition, viewHeading } from './focus-return.js'
 import { restoredStoreLocation, storeLocation } from './store-location.js'
 import { highlightLibraryRow, libraryRoutesFor } from './store-library-route.js'
 import { watchCatalogFreshness, loadCommunityWindow } from './catalog-freshness.js'
+import { useSemanticSearch, mergeSearchResults } from './semantic-search.js'
 import { useStoredList } from './stored-list.js'
 // App Store — thin app shell. The module tree is declared in mobius.json's
 // source_files; the multi-file installer fetches each path and Rolldown bundles
@@ -2877,9 +2878,15 @@ export default function App({ appId, token }) {
   }, [updateTransaction, runningBatches.length, checkingAllUpdates])
 
 
+  const searchableCatalog = discoveryTab ? discoveryCatalog : displayCatalog
+  const semanticSearch = useSemanticSearch({ token, items: searchableCatalog, query })
   const visibleCatalog = useMemo(
-    () => filterCatalog(discoveryTab ? discoveryCatalog : displayCatalog, { query }),
-    [discoveryTab, discoveryCatalog, displayCatalog, query],
+    () => mergeSearchResults(
+      filterCatalog(searchableCatalog, { query }),
+      query.trim() ? semanticSearch.hits : null,
+      semanticSearch.itemsById,
+    ),
+    [searchableCatalog, query, semanticSearch.hits, semanticSearch.itemsById],
   )
 
   const libraryCatalog = useMemo(
@@ -3844,6 +3851,7 @@ export default function App({ appId, token }) {
                     loadingMore={discoveryTab && communityLoading && communityOffset > 0}
                     searchLoading={discoveryTab && communityLoading && communityOffset === 0}
                     sharedSearchStatus={communitySearch?.term === query.trim() ? communitySearch.status : 'loading'}
+                    meaningSearching={semanticSearch.searching}
                     onRetrySharedSearch={() => refreshCommunity()}
                     hasMore={discoveryTab && communityHasMore}
                     onLoadMore={() => refreshCommunity({ append: true })}

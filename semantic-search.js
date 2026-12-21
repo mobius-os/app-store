@@ -1,0 +1,230 @@
+// Meaning-based search through the local Search app, when it is installed.
+//
+// The literal filter (domain.js filterCatalog) stays the Store's search and
+// keeps its order, so exact-name matches still come first. This module only
+// adds the listings Search finds by meaning or by partial keywords that the
+// literal filter misses ("recipe" for "Mamini Recepti", "power outage" for a
+// Bosnian listing). Any failure (Search not installed, model still preparing,
+// a network error) adds nothing: the Store behaves exactly as without it.
+
+import { useEffect, useRef, useState } from 'react'
+import { loadCommunityApp } from './api.js'
+import { catalogSearchText, communityCatalogItems } from './domain.js'
+
+const SERVICE = '/api/services/search/collections/catalog'
+// The same pause the community search waits after typing.
+const DEBOUNCE_MS = 250
+
+// What Search indexes for one listing: its name as the title and the same
+// fields the literal filter reads as the text.
+export function catalogDocument(item) {
+  const m = item?.manifest || {}
+  return {
+    id: String(item.id),
+    title: String(m.name || item.name || item.id),
+    text: catalogSearchText(item),
+  }
+}
+
+// Literal matches first, in their own order; then each Search hit the
+// literal filter missed, in Search's order. Hits for listings this Store has
+// never shown are skipped.
+export function mergeSearchResults(literal, hits, itemsById) {
+  const seen = new Set(literal.map(item => item.id))
+  const extra = []
+  for (const hit of hits || []) {
+    const item = itemsById.get(hit.id)
+    if (!item || seen.has(hit.id)) continue
+    seen.add(hit.id)
+    extra.push(item)
+  }
+  return extra.length ? [...literal, ...extra] : literal
+}
+
+// A community listing Search found but this session has not loaded (a typed
+// query narrows the community window to the registry's literal matches), read
+// by id the way Library › Saved reads its listings. Resolves to the listing,
+// or null only when the registry says it is gone (404); any other failure
+// rejects, so the caller can try again on a later search.
+export function readCommunityListing(token, id, signal) {
+  if (!String(id).startsWith('community:')) return Promise.resolve(null)
+  return loadCommunityApp(token, id.slice('community:'.length), { signal }).then(
+    row => communityCatalogItems([row]).find(item => item.id === id) || null,
+    (error) => {
+      if (error?.status === 404) return null
+      throw error
+    },
+  )
+}
+
+export function createSearchClient(token, fetchImpl = (...args) => fetch(...args)) {
+  const post = async (path, body, signal) => {
+    const response = await fetchImpl(`${SERVICE}/${path}`, {
+      method: 'POST',
+      signal,
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    if (!response.ok) throw new Error(`Search answered ${response.status}`)
+    return response.json()
+  }
+  return {
+    // Resolves to Search's index outcome, or null when it refused; never rejects.
+    index: (documents, signal) => post('index', { documents }, signal).catch(() => null),
+    // Resolves to the ranked hits, or null when Search cannot answer.
+    search: (query, signal) => post('search', { query }, signal)
+      .then(payload => (Array.isArray(payload?.hits) ? payload.hits : null), () => null),
+  }
+}
+
+// Whether an index outcome changed what a search would find: documents
+// added, changed or removed (keyword index), or vectors filled (meaning).
+export function indexChangedResults(outcome) {
+  return ['added', 'updated', 'removed', 'embedded'].some(key => (outcome?.[key] || 0) > 0)
+}
+
+// Whether a follow-up index call moved on from the previous one: fewer
+// documents await a vector, or more of the model has downloaded (while it
+// downloads, the pending count cannot fall).
+export function continuationProgressed(previous, next) {
+  const downloaded = outcome => outcome?.model_download?.bytes || 0
+  return next.pending_embeddings < previous.pending_embeddings
+    || downloaded(next) > downloaded(previous)
+}
+
+// At most one search in flight and one waiting to replace it. Aborting a
+// fetch does not stop Search's work on the server (each request is a process
+// that loads the model), so a newer query does not start beside a running one:
+// it waits, replacing whatever was already waiting, and goes once the running
+// one answers, unless the user has since returned to that same query.
+// `run(request)` resolves to the hits; `settled(request, hits)` hears every
+// answer in order, so the last one reported is always the newest.
+export function createSearchQueue(run, settled) {
+  let running = null
+  let waiting = null
+  const start = (request) => {
+    running = request
+    Promise.resolve().then(() => run(request)).catch(() => null).then((hits) => {
+      running = null
+      settled(request, hits)
+      const next = waiting
+      waiting = null
+      if (next) start(next)
+    })
+  }
+  return {
+    request(request) {
+      if (!running) start(request)
+      else waiting = request.key === running.key ? null : request
+    },
+    // The query was cleared: nothing waiting goes; a running one still answers.
+    cancel() { waiting = null },
+  }
+}
+
+// Keeps Search's catalogue current with every listing this Store has shown
+// and returns the extra listings it finds for `query`. Listings accumulate
+// across the session; a hit for a listing not loaded yet is read by id, and
+// read again on a later search if that read failed for a transient reason.
+// Whenever indexing changes what Search would find, the current query is
+// searched again, so results appear as the model and embeddings arrive.
+export function useSemanticSearch({ token, items, query, readListing = readCommunityListing }) {
+  const knownRef = useRef(new Map())
+  const goneRef = useRef(new Set())
+  const sentRef = useRef(new Map())
+  const indexRunRef = useRef(0)
+  const lifetimeRef = useRef(null)
+  const [catalogVersion, setCatalogVersion] = useState(0)
+  const [indexVersion, setIndexVersion] = useState(0)
+  const [result, setResult] = useState({ query: '', hits: null })
+  const client = useRef(null)
+  if (!client.current || client.current.token !== token) {
+    client.current = { token, ...createSearchClient(token) }
+  }
+
+  // Indexing outlives a single render but not the Store: unmounting stops it.
+  useEffect(() => {
+    const lifetime = new AbortController()
+    lifetimeRef.current = lifetime
+    return () => lifetime.abort()
+  }, [])
+
+  useEffect(() => {
+    let grew = false
+    for (const item of items || []) {
+      if (!item?.id) continue
+      if (knownRef.current.get(item.id) !== item) grew = true
+      knownRef.current.set(item.id, item)
+    }
+    if (grew) setCatalogVersion(v => v + 1)
+  }, [items])
+
+  useEffect(() => {
+    if (!catalogVersion) return undefined
+    const timer = setTimeout(async () => {
+      const changed = []
+      for (const item of knownRef.current.values()) {
+        const doc = catalogDocument(item)
+        const key = `${doc.title}\n${doc.text}`
+        if (sentRef.current.get(doc.id) !== key) changed.push([doc, key])
+      }
+      if (!changed.length) return
+      // Only the newest run continues; an older one stops at its next step.
+      const run = ++indexRunRef.current
+      const { signal } = lifetimeRef.current
+      const current = () => run === indexRunRef.current && !signal.aborted
+      const settle = (outcome) => {
+        if (current() && indexChangedResults(outcome)) setIndexVersion(v => v + 1)
+      }
+      let outcome = await client.current.index(changed.map(([doc]) => doc), signal)
+      if (!outcome) return
+      for (const [doc, key] of changed) sentRef.current.set(doc.id, key)
+      settle(outcome)
+      // One request downloads and embeds what fits in its time budget; keep
+      // asking while each call still makes progress.
+      while (current() && outcome.pending_embeddings > 0) {
+        const next = await client.current.index([], signal)
+        if (!next || !current()) return
+        settle(next)
+        if (!continuationProgressed(outcome, next)) return
+        outcome = next
+      }
+    }, DEBOUNCE_MS)
+    return () => clearTimeout(timer)
+  }, [catalogVersion])
+
+  const term = String(query || '').trim()
+  const queueRef = useRef(null)
+  if (!queueRef.current) {
+    queueRef.current = createSearchQueue(async ({ term: asked }) => {
+      const { signal } = lifetimeRef.current
+      const hits = await client.current.search(asked, signal)
+      const missing = (hits || []).map(hit => hit.id)
+        .filter(id => !knownRef.current.has(id) && !goneRef.current.has(id))
+      await Promise.all(missing.map(id => readListing(client.current.token, id, signal).then(
+        (item) => {
+          if (item) knownRef.current.set(id, item)
+          else goneRef.current.add(id)
+        },
+        () => {}, // transient: not remembered, so a later search reads it again
+      )))
+      return hits
+    }, (request, hits) => {
+      if (!lifetimeRef.current?.signal.aborted) setResult({ query: request.term, key: request.key, hits })
+    })
+  }
+  const key = term ? `${indexVersion}\n${term}` : ''
+  useEffect(() => {
+    if (!term) { queueRef.current.cancel(); return undefined }
+    const timer = setTimeout(() => queueRef.current.request({ key, term }), DEBOUNCE_MS)
+    return () => clearTimeout(timer)
+  }, [key, term, token])
+
+  return {
+    hits: result.query === term ? result.hits : null,
+    // The newest query (or the index's newest state) has no answer yet. The
+    // literal matches stay on screen; this only drives a quiet note.
+    searching: !!term && result.key !== key,
+    itemsById: knownRef.current,
+  }
+}
