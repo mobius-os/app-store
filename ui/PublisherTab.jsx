@@ -245,7 +245,10 @@ export function PublisherTab({
   const commitValid = /^[0-9a-fA-F]{40,64}$/.test(commitSha.trim())
   const localRepositoryValid = /^[A-Za-z0-9_.-]{1,100}$/.test(localRepositoryName.trim())
   const published = publishedEntries(installed, publicationStates, publicationListings)
-  useEffect(() => { onRefreshPublicationStates() }, [onRefreshPublicationStates])
+  // Also after any app changes, so a new accepted version is noticed while
+  // this page is open.
+  const appsChanged = (installed || []).map((app) => `${app.id}:${app.updated_at || ''}`).join()
+  useEffect(() => { onRefreshPublicationStates() }, [onRefreshPublicationStates, appsChanged])
   const openEntry = published.find((entry) => entry.app.id === openAppId) || null
   // Your apps that are not in the Store can be shared privately instead.
   const canSharePrivately = privateSharing?.available === true
@@ -381,7 +384,7 @@ export function PublisherTab({
     if (result?.repository_name) setLocalRepositoryName(result.repository_name)
   }
 
-  async function prepare(app) {
+  async function prepare(app, { editListing = false } = {}) {
     const requestId = previewGateRef.current.begin()
     reviewReturnRef.current = focusReturnOf(document.activeElement)
     onNavigate?.()
@@ -403,6 +406,7 @@ export function PublisherTab({
       const result = await onPreviewLocal?.(app.id)
       if (!previewGateRef.current.isCurrent(requestId)) return
       showPreview(app, result)
+      setEditing(editListing)
     } catch (error) {
       if (!previewGateRef.current.isCurrent(requestId)) return
       setPreviewError(error instanceof Error ? error.message : 'This listing could not be prepared.')
@@ -908,6 +912,7 @@ export function PublisherTab({
           state={openEntry.state}
           onBack={() => { setView('home'); setOpenAppId(null) }}
           onPublishUpdate={() => prepare(openEntry.app)}
+          onEditListing={() => prepare(openEntry.app, { editListing: true })}
           publishDisabled={!!publishingId || !signedIn || !githubReady}
           onLoadReviews={onLoadReviews}
           onViewInStore={onViewInStore}

@@ -1637,6 +1637,8 @@ export function communityPublicationsByLocalApp(payload) {
       stats: publicationStats(row.stats),
       published_version: typeof row.published_version === 'string' ? row.published_version.trim() : '',
       published_at: typeof row.published_at === 'string' ? row.published_at : '',
+      revision_id: typeof row.revision_id === 'string' ? row.revision_id : '',
+      accepted_tree_sha: typeof row.accepted_tree_sha === 'string' ? row.accepted_tree_sha : '',
     }
   }
   return result
@@ -2190,9 +2192,22 @@ export function publicationListingFacts(app) {
     status: 'ready',
     published_version: typeof app?.manifest?.version === 'string' ? app.manifest.version.trim() : '',
     published_at: typeof app?.latest_revision?.created_at === 'string' ? app.latest_revision.created_at : '',
+    revision_id: typeof app?.latest_revision?.id === 'string' ? app.latest_revision.id : '',
+    tree_sha: typeof app?.latest_revision?.tree_sha === 'string' ? app.latest_revision.tree_sha : '',
     rating_average: ratings.rating_average,
     rating_count: ratings.rating_count,
   }
+}
+
+// Whether publishing now would change the listing: 'current' when the listed
+// release holds exactly the app's accepted source, 'changed' when it does not,
+// and '' when that cannot be told (an older Möbius, a listing that could not
+// be read, or one read before the release this publication names). Versions
+// are not compared: source can change without a version bump.
+function publicationFreshness(state, listing) {
+  if (!state.accepted_tree_sha || !listing.tree_sha) return ''
+  if (state.revision_id && state.revision_id !== listing.revision_id) return ''
+  return state.accepted_tree_sha === listing.tree_sha ? 'current' : 'changed'
 }
 
 // One published app as the creator dashboard shows it: the publication record
@@ -2207,6 +2222,7 @@ export function publishedAppView(state, listing) {
   return {
     ...state,
     listing: 'ready',
+    freshness: publicationFreshness(state, listing),
     published_version: listing.published_version || state.published_version,
     published_at: listing.published_at || state.published_at,
     stats: {
@@ -2219,6 +2235,8 @@ export function publishedAppView(state, listing) {
 
 // One plain sentence describing where a published app stands.
 export function publishedStatusLine(state, hosted) {
+  if (state?.freshness === 'current') return { text: 'Live · Up to date', tone: '' }
+  if (state?.freshness === 'changed') return { text: 'Live · Changes not published yet', tone: 'accent' }
   if (hosted?.has_unpublished_changes) return { text: 'You have changes that aren’t published yet', tone: 'accent' }
   const status = String(state?.status || '')
   if (status === 'live') return { text: 'Live', tone: '' }

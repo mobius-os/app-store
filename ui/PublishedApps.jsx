@@ -134,10 +134,12 @@ export function YourAppsList({ entries, onOpen }) {
 }
 
 export function PublishedAppPage({
-  app, state, onBack, onPublishUpdate, publishDisabled, onLoadReviews, onViewInStore,
+  app, state, onBack, onPublishUpdate, onEditListing, publishDisabled, onLoadReviews, onViewInStore,
 }) {
   const stats = state?.stats
   const live = state?.status === 'live'
+  // With nothing new to publish, the listing itself can still be edited.
+  const upToDate = state?.freshness === 'current'
   const listingUnavailable = state?.listing === 'unavailable'
   const communityId = state?.community_app_id || ''
   const publishedDate = state?.published_at ? new Date(state.published_at) : null
@@ -178,9 +180,9 @@ export function PublishedAppPage({
         {communityId && state?.status === 'live' && onViewInStore ? (
           <button type="button" className="st-btn st-btn-secondary" onClick={() => onViewInStore(communityId)}>View in Store</button>
         ) : null}
-        <button type="button" className="st-btn st-btn-primary" disabled={publishDisabled} data-focus-return={`publish:${app.id}`}
-                onClick={onPublishUpdate}>
-          Publish update
+        <button type="button" className={`st-btn ${upToDate ? 'st-btn-secondary' : 'st-btn-primary'}`} disabled={publishDisabled} data-focus-return={`publish:${app.id}`}
+                onClick={upToDate ? onEditListing : onPublishUpdate}>
+          {upToDate ? 'Edit listing' : 'Publish update'}
         </button>
       </header>
 
