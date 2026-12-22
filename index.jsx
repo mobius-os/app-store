@@ -162,7 +162,7 @@ import { CatalogSkeleton } from './ui/CatalogSkeleton.jsx'
 import { DetailView } from './ui/DetailView.jsx'
 import { PublisherTab, publishStepHeading, publishedEntries, publishedOverview } from './ui/PublisherTab.jsx'
 import { SelfUpdateSheet, useSelfUpdate } from './ui/SelfUpdate.jsx'
-import { createLibraryUpdates } from './library-updates.js'
+import { confirmsWithoutRelease, createLibraryUpdates } from './library-updates.js'
 import { UninstallConfirmModal } from './ui/UninstallConfirmModal.jsx'
 import { UpdateReviewModal, UpdateAgentChooser } from './ui/UpdateReviewModal.jsx'
 import { useCompactMenuLayout, useMobiusBars, usePhoneLayout } from './ui/phoneChrome.js'
@@ -342,17 +342,19 @@ const CANDIDATE_REJECTION_CODES = new Set(['identity_mismatch', 'repository_move
 // Use the same bounded pool as manifest refetches. fetchUpdateCheck never
 // throws; callers merge answered ids and leave unavailable rows unknown. Every
 // source-backed installed row shares this authority.
-async function fetchUpdateChecksFor(rows, token, catalogItems = [], communityListings = {}) {
+// `releaseUnknown`: ids of pinned installs whose listing couldn't be read now or before.
+async function fetchUpdateChecksFor(rows, token, catalogItems = [], communityListings = {}, releaseUnknown = new Set()) {
   if (!rows.length) return {}
   const candidateUrls = updateCandidateUrlsByInstalledId(rows, catalogItems)
   for (const app of rows) {
     const listing = communityListingForInstalled(communityListings, app)
     if (!candidateUrls[app.id] && listing?.manifest_url) candidateUrls[app.id] = listing.manifest_url
   }
-  const results = await mapWithConcurrency(rows, MANIFEST_FETCH_CONCURRENCY, async (app) => ({
-    id: app.id,
-    check: await fetchUpdateCheck(app.id, token, candidateUrls[app.id]),
-  }))
+  const results = await mapWithConcurrency(rows, MANIFEST_FETCH_CONCURRENCY, async (app) => {
+    const check = await fetchUpdateCheck(app.id, token, candidateUrls[app.id])
+    const answers = !releaseUnknown.has(String(app.id)) || confirmsWithoutRelease(check)
+    return { id: app.id, check: answers ? check : null }
+  })
   const out = {}
   for (const r of results) {
     // A transport/404 failure is not a fresh state answer. Preserve any prior
@@ -867,7 +869,9 @@ export default function App({ appId, token }) {
         installedCommunityListingsRef.current = listings
         setInstalledCommunityListings(listings)
       }
-      return fetchUpdateChecksFor(rows, token, catalogRef.current, listings)
+      const releaseUnknown = new Set(lookups.map(lookup => String(lookup.appId))
+        .filter(id => !(id in resolved) && !listings[id]))
+      return fetchUpdateChecksFor(rows, token, catalogRef.current, listings, releaseUnknown)
     }).then(checks => {
       const currentChecks = Object.fromEntries(Object.entries(checks)
         .filter(([id]) => checkGenerationsRef.current.get(id) === generation))

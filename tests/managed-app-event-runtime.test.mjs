@@ -751,6 +751,37 @@ test('a pinned community install is offered its listing\'s next commit, independ
   } finally { await view.close() }
 })
 
+test('while the registry is down, a pinned install is never read as current, and its waiting update still counts', async () => {
+  const source = {
+    id: 79, slug: 'pinned', name: 'Pinned', version: '1.0',
+    manifest_url: `https://raw.githubusercontent.com/test/pinned/${'a'.repeat(40)}#manifest-id=pinned`,
+    source_manifest: { id: 'pinned', url: `https://raw.githubusercontent.com/test/pinned/${'a'.repeat(40)}/mobius.json` },
+  }
+  let check = { update_available: false, pending_update_state: 'none' }
+  const checks = []
+  const view = await mount(async path => {
+    if (path === '/api/apps/') return json([source])
+    checks.push(path)
+    return json(check)
+  }, { communityFetch: () => json({}, 503), location: { tab: 'library', category: 'update', query: '' } })
+  const updates = () => view.dom.window.document.querySelector('[data-library-tab="update"] .st-libtab-count')?.textContent || '0'
+  try {
+    assert.deepEqual(checks, ['/api/apps/79/update-check'])
+    assert.equal(view.sidebar.file.apps[79], undefined, 'matching its own pinned source says nothing about the latest release')
+
+    check = { update_available: true, pending_update_state: 'replay_pending', upstream_version: '2.0' }
+    await view.message({ appId: 79 })
+    assert.equal(updates(), '1')
+    assert.equal(view.sidebar.file.apps[79].place, 'ready')
+    assert.equal(view.sidebar.reports.at(-1).count, 1)
+
+    check = { update_available: false, pending_update_state: 'none' }
+    await view.message({ appId: 79 })
+    assert.equal(updates(), '1')
+    assert.equal(view.sidebar.reports.at(-1).count, 1, 'the Library and the sidebar keep the last confirmed answer')
+  } finally { await view.close() }
+})
+
 test('a failed live manifest read keeps the baked manifest the card painted with', async () => {
   const view = await mount(async path => {
     if (path === '/api/apps/') return json(installed())

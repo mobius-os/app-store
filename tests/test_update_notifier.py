@@ -512,15 +512,30 @@ class CommunityUpdateSourceTests(unittest.TestCase):
 
     self.assertEqual(self.check_path(platform), "/api/apps/7/update-check")
 
-  def test_a_failed_registry_search_leaves_the_check_unknown(self):
+  def test_a_waiting_update_is_announced_while_the_registry_is_down(self):
+    # The platform answers from the receipt before it looks at any release.
+    commit_pinned = "https://raw.githubusercontent.com/someone/trip/" + "a" * 40 + "/mobius.json"
+    host_pinned = "https://registry.test/v1/community/source/app_trip/rev_old/mobius.json"
+    pending = {"update_available": True, "pending_update_state": "replay_pending", "upstream_version": "2.0"}
+    down = urllib.error.HTTPError("registry", 503, "Unavailable", {}, None)
+    for source, outage in ((commit_pinned, {"search": down}), (host_pinned, {"listings": {"app_trip": down}})):
+      with self.subTest(source=source):
+        platform = FakeMoebius([installed(7, "Trip", source)], {7: pending}, **outage).run()
+
+        self.assertEqual(self.check_path(platform), "/api/apps/7/update-check")
+        self.assertEqual(platform.badge["count"], 1)
+        self.assertEqual([push["title"] for push in platform.sent], ["1 app update available"])
+
+  def test_a_failed_registry_search_never_reads_as_current(self):
     pinned = "https://raw.githubusercontent.com/someone/trip/" + "a" * 40 + "/mobius.json"
     platform = FakeMoebius([installed(7, "Trip", pinned)], {7: CURRENT}, search=TimeoutError("offline"))
     platform.files[platform.STATE_PATH] = {"generation": 3, "apps": {"7": {"place": "ready", "generation": 2}}}
     platform.versions[platform.STATE_PATH] = 1
     platform.run()
 
-    self.assertFalse([path for path in platform.paths if "/update-check" in path])
-    self.assertEqual(platform.state()["apps"]["7"]["place"], "ready")
+    self.assertEqual(self.check_path(platform), "/api/apps/7/update-check")
+    self.assertEqual(platform.state()["apps"]["7"], {"place": "ready", "generation": 2})
+    self.assertEqual(platform.badge["count"], 1)
 
   def test_a_branch_tracking_install_keeps_the_platforms_own_source(self):
     platform = FakeMoebius([installed(7, "Trip")], {7: READY}, listings={"app_trip": self.listing()})
@@ -532,7 +547,7 @@ class CommunityUpdateSourceTests(unittest.TestCase):
 
     self.assertEqual(self.check_path(platform), "/api/apps/7/update-check")
 
-  def test_an_unreadable_listing_leaves_the_check_unknown(self):
+  def test_an_unreadable_listing_never_reads_as_current(self):
     pinned = "https://registry.test/v1/community/source/app_trip/rev_old/mobius.json"
     platform = FakeMoebius(
       [installed(7, "Trip", pinned)], {7: CURRENT}, listings={"app_trip": TimeoutError("offline")},
@@ -541,8 +556,9 @@ class CommunityUpdateSourceTests(unittest.TestCase):
     platform.versions[platform.STATE_PATH] = 1
     platform.run()
 
-    self.assertFalse([path for path in platform.paths if "/update-check" in path])
-    self.assertEqual(platform.state()["apps"]["7"]["place"], "ready")
+    self.assertEqual(self.check_path(platform), "/api/apps/7/update-check")
+    self.assertEqual(platform.state()["apps"]["7"], {"place": "ready", "generation": 2})
+    self.assertEqual(platform.badge["count"], 1)
 
 
 class InviteNotifierTests(unittest.TestCase):

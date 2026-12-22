@@ -59,6 +59,14 @@ export function libraryUpdatePlace(check, prior) {
   return 'ready'
 }
 
+// Whether a check made without knowing the app's latest release still answers.
+// The platform reads a pending update's receipt, and learns that a sharer took
+// access away, without that release; but the pinned source it falls back to can
+// only match the install, which never means the app is current.
+export function confirmsWithoutRelease(check) {
+  return check?.available === true || check?.sourceAccess === 'removed'
+}
+
 // Fold one round, claimed at `generation`, into `state`. `checks` maps app ids
 // to checks; `present`, when the round read the installed list after its
 // claim, holds every app id still listed, so any other app has definitively

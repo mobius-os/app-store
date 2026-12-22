@@ -235,8 +235,8 @@ def community_candidate_url(app, listings, rows) -> str:
   """The latest revision of a pinned install's listing, or "" for none. The
   listing is the one named by its source or the Library, otherwise the
   registry listing from the install's own repository that is this exact app
-  (domain.js resolveInstalledCommunityListings). A lookup that fails raises,
-  so the check stays unknown rather than answering from the pinned source."""
+  (domain.js resolveInstalledCommunityListings). A lookup that fails raises:
+  the latest release is then unknown, not absent."""
   if not installed_source_is_pinned(app):
     return ""
   for listing_id in community_listing_ids(app, listings):
@@ -265,13 +265,24 @@ def community_candidate_url(app, listings, rows) -> str:
   return ""
 
 
+def confirms_without_release(check) -> bool:
+  """Whether a check made without knowing the app's latest release still
+  answers. The platform reads a pending update's receipt, and learns that a
+  sharer took access away, without that release; but the pinned source it falls
+  back to can only match the install, which never means the app is current.
+  library-updates.js keeps the same rule."""
+  return isinstance(check, dict) and (
+    check.get("update_available") is True or check.get("source_access") == "removed"
+  )
+
+
 def check_installed_apps(listings=None):
   """Every installed app's update check, the Store's own included.
 
   Answers ``(present, checked)``: ``present`` is the ids of the installed apps
   the Library lists (source-backed) and the Store; ``checked`` has one entry
   {id, name, store, check} per app with a source, where ``check`` is None when
-  the probe failed or stalled.
+  the probe failed or stalled, or couldn't tell without the latest release.
   """
   listings = listings or {}
   apps = request("GET", "/api/apps/") or []
@@ -288,11 +299,15 @@ def check_installed_apps(listings=None):
       "store": is_store,
       "check": None,
     }
+    release_known = True
     try:
       candidate_url = (
         STORE_SELF_MANIFEST_URL if is_store
         else catalog_urls.get(int(app["id"])) or community_candidate_url(app, listings, rows)
       )
+    except (OSError, ValueError):
+      candidate_url, release_known = "", False
+    try:
       query = (
         "?" + urllib.parse.urlencode({"manifest_url": candidate_url})
         if candidate_url else ""
@@ -303,7 +318,8 @@ def check_installed_apps(listings=None):
       ) or {}
     except (OSError, ValueError, urllib.error.HTTPError):
       return entry
-    entry["check"] = check if isinstance(check, dict) else None
+    if release_known or confirms_without_release(check):
+      entry["check"] = check if isinstance(check, dict) else None
     return entry
 
   with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
