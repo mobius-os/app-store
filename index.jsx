@@ -540,6 +540,10 @@ export default function App({ appId, token }) {
     const timer = window.setTimeout(() => setCommunitySettled(true), COMMUNITY_SETTLE_CAP_MS)
     return () => window.clearTimeout(timer)
   }, [communitySettled])
+  // An unsearched browse window answered: the community listings loaded are
+  // the registry's whole window, so semantic search may send its complete set.
+  // (communitySettled also turns true on failure or after the cap.)
+  const [communityBrowsed, setCommunityBrowsed] = useState(false)
   const [communityHasMore, setCommunityHasMore] = useState(false)
   const [communityOffset, setCommunityOffset] = useState(0)
   const [communityIdentity, setCommunityIdentity] = useState(null)
@@ -1091,6 +1095,7 @@ export default function App({ appId, token }) {
       setCommunityOffset(page.nextOffset)
       setCommunityHasMore(page.hasMore)
       setCommunityError('')
+      if (!term && !append) setCommunityBrowsed(true)
       if (answersSearch) setCommunitySearch({ term, status: 'ready' })
     } catch (error) {
       if (communityRequestRef.current !== requestId || controller.signal.aborted) return
@@ -2498,37 +2503,6 @@ export default function App({ appId, token }) {
       : openDetail(item, undefined, { focus })
   }
 
-  // Set once the semantic search hook is mounted below; withdrawing a listing
-  // tells it to forget that listing.
-  const forgetSearchListingRef = useRef(null)
-  const handleCommunityWithdraw = useCallback(async () => {
-    const community = detail?.community
-    if (!community?.id || communityActionBusy || !communityIdentity?.linked) {
-      return false
-    }
-    setCommunityActionBusy(true)
-    setCommunityActionError({ key: community.id, message: '' })
-    try {
-      await withdrawCommunityApp(token, community.id)
-      forgetSearchListingRef.current?.(`community:${community.id}`)
-      closeDetail()
-      await refreshCommunity()
-      setToast({
-        kind: 'success',
-        message: `${detail?.name || 'Your app'} was withdrawn from the community.`,
-      })
-      return true
-    } catch (error) {
-      setCommunityActionError({
-        key: community.id,
-        message: error?.message || 'This app could not be withdrawn.',
-      })
-      return false
-    } finally {
-      setCommunityActionBusy(false)
-    }
-  }, [communityActionBusy, communityIdentity, detail, token, closeDetail, refreshCommunity])
-
   useLayoutEffect(() => {
     if (!detail && gridScrollRef.current) {
       gridScrollRef.current.scrollTop = savedGridScrollRef.current
@@ -2585,6 +2559,42 @@ export default function App({ appId, token }) {
       && (item.collection !== 'other-installed' || !listedAppIds.has(findInstalled(installed, item)?.id))
     )))
   }, [displayCatalog, installed, listedCatalog, privateSharing.sharedBy])
+  // The hook indexes and returns only public listings (isPublicListing):
+  // privately shared and local-only apps stay in Library. It is asked only on
+  // Discover, Apps and Games, the tabs that show its results.
+  const semanticSearch = useSemanticSearch({
+    token, items: discoveryCatalog, query: discoveryTab ? query : '', complete: communityBrowsed,
+  })
+  const forgetSearchListing = semanticSearch.forget
+
+  const handleCommunityWithdraw = useCallback(async () => {
+    const community = detail?.community
+    if (!community?.id || communityActionBusy || !communityIdentity?.linked) {
+      return false
+    }
+    setCommunityActionBusy(true)
+    setCommunityActionError({ key: community.id, message: '' })
+    try {
+      await withdrawCommunityApp(token, community.id)
+      forgetSearchListing(`community:${community.id}`)
+      closeDetail()
+      await refreshCommunity()
+      setToast({
+        kind: 'success',
+        message: `${detail?.name || 'Your app'} was withdrawn from the community.`,
+      })
+      return true
+    } catch (error) {
+      setCommunityActionError({
+        key: community.id,
+        message: error?.message || 'This app could not be withdrawn.',
+      })
+      return false
+    } finally {
+      setCommunityActionBusy(false)
+    }
+  }, [communityActionBusy, communityIdentity, detail, token, closeDetail, refreshCommunity, forgetSearchListing])
+
   const detailCommunityFeedback = communityFeedbackOf(detail)
   const detailCommunityFeedbackKey = detailCommunityFeedback
     ? `${detailCommunityFeedback.id}:${detailCommunityFeedback.revision_id}`
@@ -2883,11 +2893,6 @@ export default function App({ appId, token }) {
 
 
   const searchableCatalog = discoveryTab ? discoveryCatalog : displayCatalog
-  // The hook indexes and returns only public listings (isPublicListing):
-  // privately shared and local-only apps stay in Library. It is asked only on
-  // Discover, Apps and Games, the tabs that show its results.
-  const semanticSearch = useSemanticSearch({ token, items: discoveryCatalog, query: discoveryTab ? query : '' })
-  forgetSearchListingRef.current = semanticSearch.forget
   const visibleCatalog = useMemo(() => {
     const literal = filterCatalog(searchableCatalog, { query })
     if (!discoveryTab || !query.trim()) return literal

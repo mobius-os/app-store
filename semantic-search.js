@@ -77,8 +77,9 @@ export function mergeSearchResults(literal, hits, listingFor) {
   return extra.length ? [...literal, ...extra] : literal
 }
 
-// A community listing Search found but this session has not loaded (a typed
-// query narrows the community window to the registry's literal matches), read
+// A community listing Search found but this session has not loaded (a Store
+// opened on a saved query loads only the registry's literal matches, while
+// Search still holds what an earlier session indexed), read
 // by id the way Library › Saved reads its listings. Resolves to the listing,
 // or null only when the registry says it is gone (404); any other failure
 // rejects, so the caller can try again on a later search.
@@ -164,17 +165,27 @@ export function createSearchQueue(run, settled) {
 
 // Keeps Search's catalogue current with every public listing this Store has
 // shown and returns the extra listings it finds for `query`. Listings
-// accumulate across the session; each index call sends all of them with
-// `complete: true`, so Search drops anything else (a listing withdrawn here,
-// or local-only entries an older Store indexed). A hit for a listing not
-// loaded yet is read by id, and read again on a later search if that read
-// failed for a transient reason.
+// accumulate across the session. Until `complete` says the Store holds its
+// whole browse window, index calls only add or update what changed: the
+// curated listings alone (or a search's literal matches) must not tell Search
+// to drop every community listing an earlier session indexed. Once `complete`
+// holds, one call sends the whole set with `complete: true`, so Search drops
+// anything else (a listing withdrawn elsewhere, or local-only entries an older
+// Store indexed); after that, calls go back to changes only, until a listing
+// withdrawn here asks for another complete call.
+// A hit for a listing not loaded (the Store opened on a saved query, before
+// the browse window) is read by id, and read again on a later search if that
+// read failed for a transient reason.
 // Whenever indexing changes what Search would find, the current query is
 // searched again, so results appear as the model and embeddings arrive.
-export function useSemanticSearch({ token, items, query, readListing = readCommunityListing }) {
+export function useSemanticSearch({
+  token, items, query, complete = false, readListing = readCommunityListing, debounceMs = DEBOUNCE_MS,
+}) {
   const knownRef = useRef(new Map())
   const goneRef = useRef(new Set())
   const sentRef = useRef(new Map())
+  // A complete call is owed: none has landed yet, or a listing was withdrawn.
+  const completeDueRef = useRef(true)
   const indexRunRef = useRef(0)
   const lifetimeRef = useRef(null)
   const [catalogVersion, setCatalogVersion] = useState(0)
@@ -212,21 +223,27 @@ export function useSemanticSearch({ token, items, query, readListing = readCommu
         const doc = catalogDocument(item)
         return [doc, `${doc.title}\n${doc.text}`]
       })
-      const unchanged = all.length === sentRef.current.size
-        && all.every(([doc, key]) => sentRef.current.get(doc.id) === key)
-      if (unchanged) return
-      // Only the newest run continues; an older one stops at its next step.
+      const whole = complete && completeDueRef.current
+      const sending = whole ? all : all.filter(([doc, key]) => sentRef.current.get(doc.id) !== key)
+      if (!sending.length && !whole) return
+      // Only the newest run continues or records anything; an older one
+      // stops at its next step.
       const run = ++indexRunRef.current
       const { signal } = lifetimeRef.current
       const current = () => run === indexRunRef.current && !signal.aborted
       const settle = (outcome) => {
         if (current() && indexChangedResults(outcome)) setIndexVersion(v => v + 1)
       }
-      let outcome = await client.current.index(all.map(([doc]) => doc), signal, { complete: true })
-      if (signal.aborted) return
+      let outcome = await client.current.index(sending.map(([doc]) => doc), signal, { complete: whole })
+      if (!current()) return
       setAvailable(!!outcome)
       if (!outcome) return
-      sentRef.current = new Map(all.map(([doc, key]) => [doc.id, key]))
+      if (whole) {
+        sentRef.current = new Map(all.map(([doc, key]) => [doc.id, key]))
+        completeDueRef.current = false
+      } else {
+        for (const [doc, key] of sending) sentRef.current.set(doc.id, key)
+      }
       settle(outcome)
       // One request downloads and embeds what fits in its time budget; keep
       // asking while each call still makes progress.
@@ -237,9 +254,9 @@ export function useSemanticSearch({ token, items, query, readListing = readCommu
         if (!continuationProgressed(outcome, next)) return
         outcome = next
       }
-    }, DEBOUNCE_MS)
+    }, debounceMs)
     return () => clearTimeout(timer)
-  }, [catalogVersion])
+  }, [catalogVersion, complete, debounceMs])
 
   const term = String(query || '').trim()
   const queueRef = useRef(null)
@@ -266,15 +283,17 @@ export function useSemanticSearch({ token, items, query, readListing = readCommu
   const key = term ? `${indexVersion}\n${term}` : ''
   useEffect(() => {
     if (!term) { queueRef.current.cancel(); return undefined }
-    const timer = setTimeout(() => queueRef.current.request({ key, term }), DEBOUNCE_MS)
+    const timer = setTimeout(() => queueRef.current.request({ key, term }), debounceMs)
     return () => clearTimeout(timer)
-  }, [key, term, token])
+  }, [key, term, token, debounceMs])
 
-  // A listing withdrawn here: never shown again, and the next index call
-  // (complete) removes it from Search.
+  // A listing withdrawn here: never shown again, and the next complete index
+  // call removes it from Search.
   const forget = useCallback((id) => {
     goneRef.current.add(id)
-    if (knownRef.current.delete(id)) setCatalogVersion(v => v + 1)
+    completeDueRef.current = true
+    knownRef.current.delete(id)
+    setCatalogVersion(v => v + 1)
   }, [])
   // The copy stored for a listing the current catalogue may not include;
   // read through searchHitLookup, which prefers the current catalogue.

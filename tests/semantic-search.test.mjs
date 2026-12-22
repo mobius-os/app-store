@@ -146,3 +146,13 @@ test('the complete index call says so; continuation calls never do', async () =>
   assert.equal(bodies[0].complete, true)
   assert.equal('complete' in bodies[1], false)
 })
+
+test('the Store lets semantic search send its complete set only after an unsearched browse window answered', async () => {
+  const { readFileSync } = await import('node:fs')
+  const app = readFileSync(new URL('../index.jsx', import.meta.url), 'utf8')
+  assert.match(app, /useSemanticSearch\(\{[^}]*complete: communityBrowsed/)
+  const sets = [...app.matchAll(/setCommunityBrowsed\(true\)/g)]
+  assert.equal(sets.length, 1)
+  assert.match(app, /setCommunityError\(''\)\n\s+if \(!term && !append\) setCommunityBrowsed\(true\)/,
+    'set on the success path of an unsearched, first-page browse; not by the settle cap or a failure')
+})
