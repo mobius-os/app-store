@@ -353,10 +353,10 @@ export const CSS = `
   color: var(--text); background: var(--bg); border: 1px solid var(--border); font: inherit;
 }
 /* Focusable fields stay at 16px so phones do not zoom into them. */
-.st-publish-field textarea { font-size: 16px; font-weight: 400; resize: vertical; }
+.st-publish-field textarea { font-size: var(--t-body); font-weight: 400; resize: vertical; }
 .st-publish-history { display: grid; gap: 8px; }
 .st-publish-history p { margin: 0; }
-.st-publish-history .st-publish-history-lead { color: var(--text); font-weight: 650; }
+.st-publish-history .st-publish-history-lead { color: var(--text); font-weight: 600; }
 .st-publish-history-count { justify-self: end; margin-top: -4px; color: var(--muted); font-size: var(--t-small); }
 .st-publish-review-actions { flex-wrap: wrap; }
 .st-publisher-repository-name {
@@ -1194,7 +1194,7 @@ export const CSS = `
 .st-update-review-error-text, .st-selectable-error { user-select: text; cursor: text; }
 .st-update-review-error-text { margin-bottom: 6px; color: var(--danger-text, var(--danger)); }
 .st-update-review-notice .st-btn { margin: 3px 8px 3px 0; max-width: 100%; white-space: normal; }
-.st-update-history .st-update-history-lead { color: var(--text); font-weight: 650; }
+.st-update-history .st-update-history-lead { color: var(--text); font-weight: 600; }
 .st-update-history-reason { color: var(--text); user-select: text; }
 .st-update-review-warnings { margin: 6px 0; padding-left: 18px; color: var(--muted); font-size: var(--t-small); line-height: 1.5; overflow-wrap: anywhere; }
 .st-update-review-body .st-update-review-agent { align-self: flex-start; color: var(--st-link); padding-inline: 8px; font-size: var(--t-small); }
