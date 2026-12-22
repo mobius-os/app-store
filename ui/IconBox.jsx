@@ -167,7 +167,13 @@ function IconTile({ item, size, token, url, external }) {
     setErrored(false)
     loadIconBlob(url, token, width)
       .then(objectUrl => { if (!cancelled) setBlobUrl(objectUrl) })
-      .catch(() => { if (!cancelled) setErrored(true) })
+      .catch(() => {
+        if (cancelled) return
+        // A cover keeps the card's small copy when its own can't load.
+        const small = _resolvedIconBlobCache.get(url)
+        if (small) setBlobUrl(small)
+        else setErrored(true)
+      })
     return () => { cancelled = true }
   }, [url, external, token, near, width])
 

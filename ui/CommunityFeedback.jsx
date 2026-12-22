@@ -25,11 +25,18 @@ function Stars({ value, label }) {
   )
 }
 
+const FOCUS_TARGETS = {
+  write: ['textarea'],
+  retry: ['[type=submit]'],
+  closed: ['.st-review-edit', '.st-rating-picker [aria-pressed=true]', '.st-rating-picker button'],
+}
+
 export function CommunityFeedback({ feedback, account, canRate = false, onSubmitFeedback, onOpenMobiusAccount, busy, error }) {
   const [rating, setRating] = useState(feedback?.user_review?.stars || 0)
   const accountAction = reviewAccountAction(feedback?.review_eligibility, account)
   const [draft, setDraft] = useState(feedback?.user_review?.review_text || '')
   const [editing, setEditing] = useState(false)
+  const [focusNext, setFocusNext] = useState('')
   const formRef = useRef(null)
   useEffect(() => {
     setRating(feedback?.user_review?.stars || 0)
@@ -37,6 +44,17 @@ export function CommunityFeedback({ feedback, account, canRate = false, onSubmit
   useEffect(() => {
     setDraft(feedback?.user_review?.review_text || '')
   }, [feedback?.user_review?.review_text])
+  // Opening, closing and saving each remove or disable the focused control, so
+  // focus moves on once its next place is there and enabled.
+  useEffect(() => {
+    if (!focusNext || busy) return
+    setFocusNext('')
+    const form = formRef.current
+    const active = document.activeElement
+    if (!form || (active && active !== document.body && !form.contains(active))) return
+    const target = FOCUS_TARGETS[focusNext].map(selector => form.querySelector(selector)).find(Boolean)
+    target?.focus({ preventScroll: true })
+  }, [focusNext, busy])
   if (!feedback?.id || !feedback?.revision_id) return null
   const reviews = Array.isArray(feedback.reviews) ? feedback.reviews : []
   const average = feedback.rating_average > 0 ? feedback.rating_average.toFixed(1) : '—'
@@ -44,16 +62,14 @@ export function CommunityFeedback({ feedback, account, canRate = false, onSubmit
   const savedStars = feedback.user_review?.stars || 0
   const savedText = feedback.user_review?.review_text || ''
   const removingWrittenReview = !!savedText && !draft.trim()
-  // Stars alone until one is picked; the writing box follows that choice.
-  const open = editing || rating !== savedStars
   const close = () => {
     setEditing(false)
-    formRef.current?.querySelector('.st-rating-picker button')?.focus({ preventScroll: true })
+    setFocusNext('closed')
   }
   return (
     <section className="st-part st-community-feedback" aria-labelledby="st-community-feedback-title">
       <div className="st-part-head">
-        <h2 id="st-community-feedback-title" className="st-sh-title">Ratings &amp; reviews</h2>
+        <h2 id="st-community-feedback-title" className="st-sh-title" tabIndex={-1}>Ratings &amp; reviews</h2>
         {feedback.rating_count > 0 ? (
           <div className="st-rating-summary" aria-label={`${average} from ${ratings}`}>
             <strong aria-hidden="true">{average}</strong>
@@ -89,11 +105,13 @@ export function CommunityFeedback({ feedback, account, canRate = false, onSubmit
           className="st-review-form"
           onSubmit={async (event) => {
             event.preventDefault()
-            if (!open || !rating || busy) return
+            if (!editing || !rating || busy) return
             const body = draft.trim()
             if (await onSubmitFeedback?.(rating, body || null)) { setDraft(body); close() }
+            else setFocusNext('retry')
           }}
         >
+          {/* Stars alone until one is picked; the writing box then stays until Save or Cancel. */}
           <div className="st-rating-line">
             <div className="st-rating-picker" role="group" aria-label="Rate this app">
               <span>{savedStars ? 'Your rating' : 'Rate this app'}</span>
@@ -105,18 +123,18 @@ export function CommunityFeedback({ feedback, account, canRate = false, onSubmit
                     aria-label={`${value} ${value === 1 ? 'star' : 'stars'}`}
                     aria-pressed={rating === value}
                     disabled={busy}
-                    onClick={() => setRating(value)}
+                    onClick={() => { setRating(value); setEditing(true) }}
                   >
                     <StarIcon filled={value <= rating} />
                   </button>
                 ))}
               </span>
             </div>
-            {savedStars && !open ? (
-              <button type="button" className="st-lnk" onClick={() => setEditing(true)}>{savedText ? 'Edit your review' : 'Write a review'}</button>
+            {savedStars && !editing ? (
+              <button type="button" className="st-lnk st-review-edit" onClick={() => { setEditing(true); setFocusNext('write') }}>{savedText ? 'Edit your review' : 'Write a review'}</button>
             ) : null}
           </div>
-          {open ? (
+          {editing ? (
             <div className="st-review-write">
               <label htmlFor="st-review-draft">Add a written review (optional)</label>
               <textarea

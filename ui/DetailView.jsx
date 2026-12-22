@@ -301,7 +301,11 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
             {ratingCount ? (
               <button type="button" className="st-fact-rating"
                 aria-label={`Rated ${Number(detailFeedback.rating_average).toFixed(1)} out of 5 from ${ratingCount} ${ratingCount === 1 ? 'rating' : 'ratings'}. Go to reviews`}
-                onClick={() => document.getElementById('st-community-feedback-title')?.scrollIntoView({ block: 'start' })}>
+                onClick={() => {
+                  const reviews = document.getElementById('st-community-feedback-title')
+                  reviews?.focus({ preventScroll: true })
+                  reviews?.scrollIntoView({ block: 'start' })
+                }}>
                 <StarIcon filled />{Number(detailFeedback.rating_average).toFixed(1)} from {ratingCount} {ratingCount === 1 ? 'rating' : 'ratings'}
               </button>
             ) : null}

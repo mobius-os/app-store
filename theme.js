@@ -83,6 +83,7 @@ export const CSS = `
 /* Focus that followed a click draws no ring (focus-return.js). High-contrast mode keeps it. */
 @media (forced-colors: none) {
   [data-quiet-focus]:focus-visible,
+  .st-card-open[data-quiet-focus]:focus-visible::after,
   :is(.st-file-picker, .st-license-option, .st-spotlight-upload):has([data-quiet-focus]) { outline-style: none !important; }
 }
 
@@ -552,7 +553,7 @@ export const CSS = `
   content: ""; position: absolute; inset: 0; border-radius: inherit;
 }
 .st-card-open:focus-visible { outline: none; }
-.st-card-open:focus-visible:not([data-quiet-focus])::after {
+.st-card-open:focus-visible::after {
   outline: 2px solid var(--accent); outline-offset: 2px;
 }
 /* Interaction lift — gated on hover:hover so touch devices don't get stuck hover states. */

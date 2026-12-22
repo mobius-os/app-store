@@ -37,5 +37,8 @@ test('the focus ring follows the keyboard, never a click', () => {
 
 test('page titles draw no ring and quiet focus hides one everywhere', () => {
   assert.match(CSS, /:is\(h1, h2\)\[tabindex="-1"\]:focus-visible \{ outline: none; \}/)
-  assert.match(CSS, /\[data-quiet-focus\]:focus-visible,[^}]*outline-style: none !important/)
+  const quiet = CSS.match(/@media \(forced-colors: none\) \{([^{}]*)\{ outline-style: none !important; \}/)?.[1]
+  assert.match(quiet, /\[data-quiet-focus\]:focus-visible,/)
+  assert.match(quiet, /\.st-card-open\[data-quiet-focus\]:focus-visible::after,/)
+  assert.match(CSS, /\.st-card-open:focus-visible::after \{\s*outline: 2px solid/, 'high contrast keeps the card outline')
 })

@@ -174,6 +174,8 @@ test('the page names the maker beside the button and shows only real ratings and
 
     await show({ ...base, community_feedback: { id: 'example', revision_id: 'v1', rating_count: 2, rating_average: 4.5, reviews: [] } })
     assert.match(doc.querySelector('.st-fact-rating').textContent, /4\.5 from 2 ratings/)
+    await act(async () => doc.querySelector('.st-fact-rating').click())
+    assert.equal(doc.activeElement.id, 'st-community-feedback-title', 'the next Tab continues in the reviews')
   } finally {
     await act(async () => root.unmount()); restore()
     await rm(buildDir, { recursive: true, force: true })

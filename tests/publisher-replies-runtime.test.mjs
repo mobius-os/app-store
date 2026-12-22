@@ -71,6 +71,31 @@ test('reviews and ratings remain visible while all publisher reply UI is removed
     await act(async () => button('Update review').click())
     assert.deepEqual(sent, [[4, 'Handy']])
     assert.equal(doc.querySelector('textarea'), null, 'a saved review folds back to the stars')
+
+    // Changing the stars and back is still an edit, and keyboard focus is never lost along the way.
+    let finish
+    let busy = false
+    const edit = () => root.render(React.createElement(modules.CommunityFeedback.CommunityFeedback, {
+      key: 'edit', canRate: true, feedback: saved, busy, onSubmitFeedback: () => new Promise(resolve => { finish = resolve }) }))
+    const settle = ok => act(async () => { finish(ok); await null; busy = false; edit() })
+    const save = () => act(async () => { button('Update review').click(); busy = true; edit() })
+    await act(async () => edit())
+    button('5 stars').focus()
+    await act(async () => button('5 stars').click())
+    assert.equal(doc.activeElement, button('5 stars'), 'picking a star keeps focus on it')
+    await act(async () => button('4 stars').click())
+    assert.ok(doc.querySelector('textarea'), 'the editor stays until Save or Cancel')
+    await act(async () => button('Cancel').click())
+    assert.equal(doc.activeElement, button('Edit your review'))
+    await act(async () => button('Edit your review').click())
+    assert.equal(doc.activeElement, doc.querySelector('textarea'))
+    button('Update review').focus()
+    await save()
+    await settle(false)
+    assert.equal(doc.activeElement, button('Update review'), 'a failed save leaves the editor ready to retry')
+    await save()
+    await settle(true)
+    assert.equal(doc.activeElement, button('Edit your review'))
     assert.equal(dom.window.document.querySelector('[aria-label="Publisher reply"]'), null)
     assert.doesNotMatch(text(), /Legacy reply|Publisher reply/)
   } finally {
