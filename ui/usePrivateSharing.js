@@ -10,14 +10,14 @@ const repositoryKey = repository => String(repository || '').toLowerCase()
 
 // Private sharing state for the Store: invites waiting for the owner, the
 // installed apps someone shared with them, accepted shares not installed yet,
-// and (only while Your apps is open) the apps they share. `available` is null
+// and (on demand in Your apps and Sent) the apps they share. `available` is null
 // until the first answer, then false only on a Möbius without the routes;
 // callers show nothing new until it is true. Any other failed read keeps the
 // feature with what was last known and an `error` the Invites tab shows.
 export function usePrivateSharing({ token, sharesWanted = false }) {
   const [invites, setInvites] = useState({ available: null, privateAccess: true, items: [], error: null })
   const [received, setReceived] = useState({ available: null, apps: [], pending: [] })
-  const [shares, setShares] = useState({ available: null, github: null, items: [], error: '' })
+  const [shares, setShares] = useState({ available: null, github: null, items: [], loading: false, error: '' })
   // Accepts made this session, until the platform's pending list names them.
   // The platform's received records are the source of truth; nothing here is
   // stored, so no accepted app depends on the Store having saved it.
@@ -52,12 +52,13 @@ export function usePrivateSharing({ token, sharesWanted = false }) {
     result => setReceived(result.available
       ? { available: true, apps: result.apps, pending: result.pending || [] }
       : { available: false, apps: [], pending: [] })), [read])
-  const refreshShares = useCallback(async () => {
-    const result = await read('shares', loadPrivateShares, next => setShares(next.available
-      ? { available: true, github: next.github, items: next.shares, error: '' }
-      : { available: false, github: null, items: [], error: '' }))
-    if (result?.error) setShares(current => ({ ...current, error: result.error.message || 'Private shares could not be loaded.' }))
-    return result
+  const refreshShares = useCallback(() => {
+    setShares(current => ({ ...current, loading: true, error: '' }))
+    return read('shares', loadPrivateShares, next => setShares({
+      available: next.available, github: next.github ?? null, items: next.shares ?? [], loading: false, error: '',
+    }), error => setShares(current => ({
+      ...current, loading: false, error: error.message || 'Private shares could not be loaded.',
+    })))
   }, [read])
 
   useEffect(() => {

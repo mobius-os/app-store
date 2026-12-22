@@ -1891,6 +1891,7 @@ export function listingDraftFromPreview(preview, app) {
 export const LISTING_FIELD_LABELS = Object.freeze({
   tagline: 'tagline',
   description: 'description',
+  category: 'category',
   license: 'license',
   icon: 'icon',
   hero: 'banner image',

@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated": "2026-11-23",
+  "updated": "2026-12-17",
   "note": "Sole registry of Mobius App Store membership and discovery copy. The Store bundles this file as its offline floor and fetches the published copy at mount so new entries can appear without a Store release. Version-coupled manifest snapshots belong only in manifest-snapshots.js. `category` (and `community_categories`, keyed by lowercase GitHub owner/repo, for community listings whose creators have not chosen one) place apps in the Apps and Games tabs.",
   "apps": [
     {
@@ -126,6 +126,13 @@
             "src": "connections-screen.png",
             "alt": "Standalone Integrations app screen",
             "label": "See connected tools and their availability at a glance."
+          }
+        ],
+        "packaged_screenshots": [
+          {
+            "src": "integrations-suggestions-screen.png",
+            "alt": "Integrations suggestions listing provider-published services with their sign-in needs and catalog size",
+            "label": "Add a checked service from curated suggestions."
           }
         ]
       }
@@ -1001,6 +1008,60 @@
       "collection": "developer",
       "category": "developer",
       "summary": "Send notifications and posts to Slack and more."
+    },
+    {
+      "id": "openrouter",
+      "name": "OpenRouter",
+      "description": "Use OpenRouter models from GPT, Claude, Gemini, DeepSeek, Qwen and more in Möbius chats and helpers.",
+      "repo": "mobius-os/app-openrouter",
+      "manifest_url": "https://raw.githubusercontent.com/mobius-os/app-openrouter/main/mobius.json",
+      "raw_base": "https://raw.githubusercontent.com/mobius-os/app-openrouter/main/",
+      "categories": [
+        "system",
+        "agents"
+      ],
+      "keywords": [
+        "openrouter",
+        "models",
+        "model provider",
+        "llm",
+        "gpt",
+        "claude",
+        "gemini",
+        "deepseek",
+        "qwen",
+        "rankings"
+      ],
+      "capabilities": [
+        "add OpenRouter models to the Möbius model picker",
+        "browse OpenRouter's catalogue with prices and context",
+        "see OpenRouter's model and app rankings"
+      ],
+      "audience": "developer",
+      "collection": "developer",
+      "category": "developer",
+      "summary": "Use OpenRouter's models with one key.",
+      "listing": {
+        "tagline": "Use OpenRouter's models with one key.",
+        "description": "Connect one OpenRouter key and its models join your Möbius model picker — with live prices, context sizes and OpenRouter's own usage rankings. Rankings screenshot data: Source: OpenRouter (openrouter.ai/rankings), as of 2026-12-18 13:31 UTC. Licensed under CC BY 4.0.",
+        "packaged_screenshots": [
+          {
+            "src": "openrouter-picker-screen.png",
+            "alt": "Möbius chat menu with OpenRouter's GPT-6.2 Sol chosen as the chat's model, above more OpenRouter models",
+            "label": "Pick an OpenRouter model for any chat."
+          },
+          {
+            "src": "openrouter-models-screen.png",
+            "alt": "OpenRouter Models page listing the models in the Möbius picker with context, prices and input types",
+            "label": "See every model in your picker with live prices."
+          },
+          {
+            "src": "openrouter-rankings-screen.png",
+            "alt": "OpenRouter Rankings page showing the week's top models by tokens processed. Source: OpenRouter (openrouter.ai/rankings), as of 2026-12-18 13:31 UTC. Licensed under CC BY 4.0.",
+            "label": "Check which models people use most this week."
+          }
+        ]
+      }
     }
   ],
   "community_categories": {
@@ -1033,6 +1094,7 @@
     "ibrahimele/finance-desk": "money",
     "ibrahimele/rat-kingdom": "strategy",
     "ibrahimele/songio": "audio",
+    "irfancodecta/fireworks": "agent",
     "irfancodecta/give-me-money": "money",
     "irfancodecta/hackaton-2026": "news",
     "irfancodecta/pines-key-rush": "music",

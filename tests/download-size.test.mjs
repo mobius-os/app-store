@@ -23,5 +23,5 @@ test('an unknown download size shows nothing rather than a guess', () => {
 test('app information shows the reviewed download size', async () => {
   const detail = await readFile(join(root, '..', 'ui', 'DetailView.jsx'), 'utf8')
   assert.match(detail, /formatDownloadSize\(capabilityReview\?\.preview\?\.download_bytes\)/)
-  assert.match(detail, /infoRow\('Size', downloadSize\)/)
+  assert.match(detail, /\{downloadSize \? <span>\{downloadSize\}<\/span> : null\}/)
 })

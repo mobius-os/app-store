@@ -355,6 +355,103 @@ async function returnLater(env) {
   }
 }
 
+test('Sent loads on demand, reports only supported invitation outcomes, and can refresh', async () => {
+  const env = useDom()
+  let store
+  let replyStatus = 200
+  const invites = [
+    { login: 'closed', status: 'closed', invited_at: ago(5) },
+    { login: 'pending', status: 'invited', invited_at: ago(0) },
+    { login: 'joined', status: 'joined', invited_at: ago(1) },
+    { login: 'expired', status: 'expired', invited_at: ago(8) },
+  ]
+  try {
+    store = await mountStore(env, {
+      routes(method, path) {
+        if (path === '/api/private-invites') return json({ invites: [] })
+        if (path === '/api/private-invites/received') return json({ apps: [] })
+        if (path === '/api/private-shares') return replyStatus === 200
+          ? json({ github: { connected: true, private_access: true }, shares: [{ app_id: 16, app_name: 'Pocket List', sent_invites: invites }] })
+          : json({ detail: 'GitHub unavailable' }, replyStatus)
+      },
+    })
+    await click(env.doc.querySelector('[data-library-tab="invites"]'))
+    assert.ok(button(env.doc, 'Received').getAttribute('aria-pressed') === 'true')
+    assert.match(env.doc.body.textContent, /No invites right now/)
+    assert.equal(store.requests.filter(([, path]) => path === '/api/private-shares').length, 0)
+    await click(button(env.doc, 'Sent'))
+    await settle()
+    const list = env.doc.querySelector('[aria-label="Sent invitations"]')
+    const rows = [...list.querySelectorAll('[role="listitem"]')]
+    assert.deepEqual(rows.map(row => row.querySelector('.st-pv-pill').textContent),
+      ['Pending', 'Accepted', 'No longer pending', 'Expired'])
+    assert.match(rows[0].textContent, /Pocket List.*To @pending/)
+    assert.match(env.doc.body.textContent, /doesn’t mean it was declined/)
+    assert.equal(list.querySelector('button'), null, 'the sent rows do not answer an invite')
+    assert.equal(libraryBadge(env.doc), null, 'sent invites do not raise the Library badge')
+    replyStatus = 500
+    await click(button(env.doc, 'Refresh'))
+    await settle()
+    assert.match(env.doc.body.textContent, /Showing last known statuses/)
+    replyStatus = 200
+    invites[1].status = 'joined'
+    await click(button(env.doc, 'Refresh'))
+    await settle()
+    assert.deepEqual([...list.querySelectorAll('.st-pv-pill')].map(pill => pill.textContent),
+      ['Accepted', 'Accepted', 'No longer pending', 'Expired'])
+    await click(button(env.doc, 'Received'))
+    assert.match(env.doc.body.textContent, /No invites right now/)
+  } finally {
+    if (store) await act(async () => store.root.unmount())
+    env.restore()
+  }
+})
+
+test('Sent without private access rechecks on Refresh and on coming back from Settings', async () => {
+  const env = useDom()
+  let store
+  let access = false
+  const sharesRead = () => store.requests.filter(([, path]) => path === '/api/private-shares').length
+  try {
+    store = await mountStore(env, {
+      routes(method, path) {
+        if (path === '/api/private-invites') return json({ invites: [] })
+        if (path === '/api/private-invites/received') return json({ apps: [] })
+        if (path === '/api/private-shares') return json({
+          github: { connected: true, private_access: access },
+          shares: [{ app_id: 16, app_name: 'Pocket List', people_available: access,
+            sent_invites: [{ login: 'pal', status: access ? 'invited' : 'unknown', invited_at: ago(1) }] }],
+        })
+      },
+    })
+    await click(env.doc.querySelector('[data-library-tab="invites"]'))
+    await click(button(env.doc, 'Sent'))
+    await settle()
+    assert.match(env.doc.body.textContent, /Connect GitHub with private access/)
+    assert.ok(button(env.doc, 'Refresh'), 'the owner can recheck after connecting')
+    const before = sharesRead()
+    await click(button(env.doc, 'Refresh'))
+    await settle()
+    assert.equal(sharesRead(), before + 1)
+    assert.match(env.doc.body.textContent, /Connect GitHub with private access/)
+    // Connecting happens in Settings, outside the Store; coming back rechecks.
+    access = true
+    await act(async () => { env.dom.window.dispatchEvent(new env.dom.window.Event('focus')) })
+    await settle()
+    assert.doesNotMatch(env.doc.body.textContent, /Connect GitHub with private access/)
+    const pills = [...env.doc.querySelectorAll('[aria-label="Sent invitations"] .st-pv-pill')]
+    assert.deepEqual(pills.map(pill => pill.textContent), ['Pending'])
+    // With access on, returning no longer re-reads without a throttle.
+    const settled = sharesRead()
+    await act(async () => { env.dom.window.dispatchEvent(new env.dom.window.Event('focus')) })
+    await settle()
+    assert.equal(sharesRead(), settled)
+  } finally {
+    if (store) await act(async () => store.root.unmount())
+    env.restore()
+  }
+})
+
 test('on a Möbius without the routes there is no Invites tab and no Share privately', async () => {
   const env = useDom()
   let store

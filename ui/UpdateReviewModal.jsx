@@ -281,7 +281,7 @@ export function UpdateReviewModal({ review, agentReviewing = false, onClose, onC
   const { entries = [], phase = 'review', error = '' } = review
   const ready = entries.filter(entry => entry.status === 'ready')
   const updatedCount = entries.filter(entry => entry.status === 'updated').length
-  const attentionCount = entries.filter(entry => entry.status === 'conflict' || entry.status === 'failed').length
+  const attentionCount = entries.filter(entry => entry.status === 'conflict' || entry.status === 'failed' || entry.status === 'history_restart').length
   const unresolved = entries.filter(entry => entry.status === 'conflict' && !entry.resolver)
   const historyChoices = entries.filter(entry => entry.status === 'history_restart' || failedEntryActions(entry).acceptHistory)
   const progress = batchProgress(entries)

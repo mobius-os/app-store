@@ -337,6 +337,17 @@ export async function publishLocalAppToGithub(token, appId, repositoryName) {
   return { ...payload, published_commit: String(published).toLowerCase() }
 }
 
+// Looks on GitHub for the accepted version under this repository name, for a
+// publish whose answer was lost. It sends no source: `{ found, publication }`.
+export async function findPublishedSource(token, appId, repositoryName) {
+  const response = await fetch('/api/community/publications/github/find', {
+    method: 'POST',
+    headers: { ...communityHeaders(token), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ app_id: appId, repository_name: repositoryName }),
+  })
+  return communityResponse(response, 'GitHub could not be checked just now.')
+}
+
 export async function saveCommunityReview(token, appId, stars, reviewText = null) {
   const response = await fetch(`/api/community/apps/${encodeURIComponent(appId)}/review`, {
     method: 'PUT',
@@ -776,24 +787,34 @@ export async function fetchCatalog(url, token, opts = {}) {
   const normalizeListing = (listing) => {
     if (!listing || typeof listing !== 'object' || Array.isArray(listing)) return null
     const hero = cleanAsset(typeof listing.hero === 'string' ? listing.hero : listing.hero?.path)
-    const screenshots = []
-    if (Array.isArray(listing.screenshots)) {
-      for (const rawShot of listing.screenshots.slice(0, LISTING_LIMITS.screenshots)) {
+    const cleanShots = (list, limit) => {
+      const shots = []
+      if (!Array.isArray(list)) return shots
+      for (const rawShot of list.slice(0, Math.max(0, limit))) {
         const src = cleanAsset(typeof rawShot === 'string' ? rawShot : rawShot?.src)
         if (!src) continue
-        screenshots.push({
+        shots.push({
           src,
           alt: textWithinByteLimit(rawShot?.alt, LISTING_LIMITS.altBytes) || '',
           label: textWithinByteLimit(rawShot?.label, LISTING_LIMITS.captionBytes) || '',
         })
       }
+      return shots
     }
+    const screenshots = cleanShots(listing.screenshots, LISTING_LIMITS.screenshots)
+    // Store builds released before this list existed drop it here, so it can
+    // name curated art that only newer Store packages ship.
+    const packagedScreenshots = cleanShots(
+      listing.packaged_screenshots,
+      LISTING_LIMITS.screenshots - screenshots.length,
+    )
     const tagline = textWithinByteLimit(listing.tagline, LISTING_LIMITS.taglineBytes)
     const description = textWithinByteLimit(listing.description, LISTING_LIMITS.descriptionBytes)
-    if (!hero && screenshots.length === 0 && !tagline && !description) return null
+    if (!hero && screenshots.length === 0 && packagedScreenshots.length === 0 && !tagline && !description) return null
     return {
       ...(hero ? { hero } : {}),
       ...(screenshots.length ? { screenshots } : {}),
+      ...(packagedScreenshots.length ? { packaged_screenshots: packagedScreenshots } : {}),
       ...(tagline ? { tagline } : {}),
       ...(description ? { description } : {}),
       featured: listing.featured === true,
@@ -1447,6 +1468,7 @@ async function privateSharingRequest(token, path, { method = 'GET', body, fallba
 
 const trimmed = value => (typeof value === 'string' ? value.trim() : '')
 const PERSON_STATUSES = new Set(['invited', 'joined', 'expired'])
+const SENT_INVITE_STATUSES = new Set([...PERSON_STATUSES, 'closed', 'unknown'])
 const RECEIVED_ACCESS = new Set(['ok', 'removed', 'unknown'])
 
 // GET /api/private-shares `github`: {connected, login, private_access}.
@@ -1478,6 +1500,14 @@ export function privatePerson(raw) {
 // GitHub could not list them (then `people` is empty, not "nobody").
 export function privateShare(raw) {
   if (raw?.app_id == null || raw.app_id === '') return null
+  const people = (Array.isArray(raw.people) ? raw.people : []).map(privatePerson).filter(Boolean)
+  const sentInvites = Array.isArray(raw.sent_invites)
+    ? raw.sent_invites.flatMap(entry => {
+        const person = privatePerson(entry)
+        if (!person) return []
+        return [{ ...person, status: SENT_INVITE_STATUSES.has(entry.status) ? entry.status : 'unknown' }]
+      })
+    : people.filter(person => person.status !== 'joined' || person.invitedAt)
   return {
     appId: String(raw.app_id),
     appName: trimmed(raw.app_name),
@@ -1487,7 +1517,8 @@ export function privateShare(raw) {
     acceptedCommit: trimmed(raw.accepted_commit),
     hasUnsentChanges: raw.has_unsent_changes === true,
     sentAt: trimmed(raw.sent_at),
-    people: (Array.isArray(raw.people) ? raw.people : []).map(privatePerson).filter(Boolean),
+    people,
+    sentInvites,
     peopleAvailable: raw.people_available !== false,
   }
 }

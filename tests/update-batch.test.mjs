@@ -534,6 +534,69 @@ test('an empty access list from a platform that defaults it is not approvable', 
   batch.dispose()
 })
 
+test('a cancelled watch read cannot undo a completion received from the batch list', async () => {
+  const pending = gate()
+  const { batch } = harness({ read: () => pending.promise })
+  try {
+    batch.recover(snapshot('a', ['applying'], 'applying'))
+    batch.offer(snapshot('a', ['updated']))
+    pending.resolve(snapshot('a', ['applying'], 'applying'))
+    await tick()
+    assert.equal(batch.state.phase, 'review')
+    assert.deepEqual(status(batch), ['updated'])
+  } finally { batch.dispose() }
+})
+
+test('a delayed refresh from an older batch does not stop the current watcher', async () => {
+  const old = gate()
+  const current = gate()
+  let signal
+  const { batch } = harness({ read(id, options) {
+    if (id === 'old') return old.promise
+    signal = options.signal
+    return current.promise
+  } })
+  try {
+    batch.recover(snapshot('old', ['failed']))
+    const refreshing = batch.refreshSnapshot()
+    batch.recover(snapshot('new', ['applying'], 'applying'))
+    old.resolve(snapshot('old', ['updated']))
+    await refreshing
+    assert.equal(signal.aborted, false)
+    current.resolve(snapshot('new', ['updated']))
+    await tick()
+    assert.equal(batch.state.batchId, 'new')
+    assert.deepEqual(status(batch), ['updated'])
+  } finally { batch.dispose() }
+})
+
+test('terminal progress cannot roll back on equal or missing timestamps', () => {
+  for (const updated_at of [undefined, '2026-01-01T00:00:00Z']) {
+    const complete = { ...snapshot('a', ['updated']), updated_at }
+    const delayed = { ...snapshot('a', ['applying'], 'applying'), updated_at }
+    assert.equal(newestBatchSnapshot(complete, delayed), complete)
+    assert.equal(newestBatchSnapshot(delayed, complete), complete)
+    assert.equal(newestBatchSnapshot(complete, { ...delayed, id: 'b' }).id, 'b')
+  }
+})
+
+test('a late read for a superseded watch cannot take over a different batch', async () => {
+  const first = gate()
+  const second = gate()
+  const { batch } = harness({ read: id => id === 'a' ? first.promise : second.promise })
+  try {
+    batch.recover(snapshot('a', ['applying'], 'applying'))
+    batch.recover(snapshot('b', ['applying'], 'applying'))
+    first.resolve(snapshot('a', ['failed']))
+    await tick()
+    assert.equal(batch.state.batchId, 'b')
+    assert.deepEqual(status(batch), ['applying'])
+    second.resolve(snapshot('b', ['updated']))
+    await tick()
+    assert.deepEqual(status(batch), ['updated'])
+  } finally { batch.dispose() }
+})
+
 const restarted = (item, history_restart = { declared: true, reason: 'Moved to a new repository layout.' }) => {
   const value = prepared(item)
   return { ...value, item: { ...item }, preview: { ...value.preview, history_restart } }

@@ -543,7 +543,7 @@ test('a refused install says nothing was installed, in words that fit a fresh in
   }
 })
 
-test('a changed install access contract is shown and resubmitted only when the owner presses Get again', async () => {
+test('a changed install access contract is shown and resubmitted only when the owner presses the install button again', async () => {
   const { dom, restore } = useDom()
   const doc = dom.window.document
   const lowDigest = 'a'.repeat(64)
@@ -576,12 +576,12 @@ test('a changed install access contract is shown and resubmitted only when the o
     await click('#st-tab-browse')
     await click('.st-spotlight-open')
     const get = '.st-dh-acts .st-dbtn.is-primary'
-    assert.equal(doc.querySelector(get)?.textContent, 'Get')
+    assert.equal(doc.querySelector(get)?.textContent, 'Add to Möbius')
     await click(get)
     assert.equal(requests.length, 1)
     assert.equal(requests[0].reviewed_capability_digest, lowDigest)
     assert.match(doc.querySelector('.st-dh .st-detail-note').textContent, /Nothing was installed/)
-    assert.match(doc.querySelector('.st-dh .st-detail-note').textContent, /1 permission requested/)
+    assert.match(doc.querySelector('.st-dh .st-facts').textContent, /1 permission requested/)
     assert.equal(requests.length, 1, 'the changed access is never sent on its own')
     await click(get)
     assert.equal(doc.querySelector('[aria-modal=true]'), null)
