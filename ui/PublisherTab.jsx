@@ -558,8 +558,11 @@ export function PublisherTab({
     }
     if (String(result.accepted_commit || '') === String(live.preview.accepted_commit || '')
       && paymentsItem(result)?.message === paymentsItem(live.preview)?.message) return
-    // Check again goes with its row, so focus moves to the review it was in.
-    if (paymentsItem(live.preview) && !paymentsItem(result)) setReviewFocus({ destination: listingReview })
+    // Check again goes when the answer clears it or opens the other step, so
+    // focus moves to the review it was in.
+    if (paymentsItem(live.preview) && (!paymentsItem(result) || result.ready !== live.preview.ready)) {
+      setReviewFocus({ destination: listingReview })
+    }
     if (!live.draft) {
       showPreview(app, result)
       return
@@ -666,6 +669,9 @@ export function PublisherTab({
   }
 
   const listing = preview?.listing
+  // A ready listing carries this item only while Möbius couldn't check whether
+  // the owner can be paid. The publish asks again before anything goes public.
+  const uncheckedPayments = preview?.ready ? paymentsItem(preview) : null
   const licensing = {
     ...listingLicensing(preview),
     // A refusal holds for the app revision it was made against.
@@ -780,7 +786,7 @@ export function PublisherTab({
         <section className="st-listing-review" aria-label={`${candidate.name || 'App'} publishing review`}>
           <div className="st-listing-review-top">
             <button type="button" className="st-back-btn" onClick={closePreview} disabled={!!publishingId}>Back</button>
-            <span>{preview ? (preview.ready ? 'Ready to publish' : 'Not ready yet') : 'Accepted source only'}</span>
+            <span>{!preview ? 'Accepted source only' : !preview.ready ? 'Not ready yet' : uncheckedPayments ? 'Payouts not checked' : 'Ready to publish'}</span>
           </div>
           {!preview && !previewError ? (
             <div className="st-listing-loading" role="status">Preparing {candidate.name}…</div>
@@ -898,6 +904,21 @@ export function PublisherTab({
                             onClick={() => { setConfirmed(false); setEditing(true) }}>
                       Change
                     </button>
+                  </div>
+                ) : null}
+                {uncheckedPayments ? (
+                  <div>
+                    <div className="st-publish-license">
+                      <span>{uncheckedPayments.label}</span>
+                      <strong>Not checked</strong>
+                      <button type="button" className="st-link-btn" aria-label={`${uncheckedPayments.label}: check again`}
+                              aria-disabled={!!paymentsCheck?.checking || !!publishingId} aria-busy={!!paymentsCheck?.checking}
+                              onClick={publishingId ? undefined : checkPaymentsAgain}>
+                        {paymentsCheck?.checking ? 'Checking…' : 'Check again'}
+                      </button>
+                    </div>
+                    <p className="st-edit-hint">We couldn’t check whether you can be paid. Publishing checks again first, and no new source goes public without a yes.</p>
+                    {paymentsCheck?.failed ? <p className="st-edit-hint is-needed" role="alert">This could not be checked just now. Try again in a moment.</p> : null}
                   </div>
                 ) : null}
                 <PublishCheck state={checkState} check={check} busy={checkBusy}

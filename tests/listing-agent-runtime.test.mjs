@@ -569,6 +569,46 @@ test('a screenshot that finds every slot taken waits for the owner to choose', a
   })
 })
 
+test('a listing whose payouts could not be checked can still be published, and says so', async () => {
+  // Möbius holds the listing back only on a real no; while it is unknown the
+  // listing is ready and still carries the item.
+  const unknown = { ...listingAt('a', true), ready: true }
+  unknown.listing = unknown.draft
+  unknown.checklist[0].message = 'Möbius couldn’t check whether you can be paid.'
+  const stage = (ui) => ui.doc.querySelector('.st-listing-review-top span').textContent
+  await withHeldPreviews(async (ui) => {
+    await ui.prepare(7)
+    await ui.answer(ui.reads[0], unknown)
+    assert.equal(stage(ui), 'Payouts not checked')
+    // jsdom calls the page unfocused once a focused button is removed; browsers don't.
+    ui.doc.hasFocus = () => true
+    assert.ok(ui.doc.querySelector('.st-publisher-repository-name input'), 'the repository can be named')
+    assert.ok(ui.button('Publish…'))
+    // A failed check keeps the button, its focus and the way to publish.
+    ui.button('Check again').focus()
+    await ui.click('Check again')
+    assert.equal(ui.doc.activeElement.textContent, 'Checking…')
+    await ui.click('Checking…')
+    assert.equal(ui.reads.length, 2, 'one check at a time')
+    await ui.settle(() => ui.reads[1].reject(new Error('offline')))
+    assert.match(ui.doc.querySelector('[role="alert"]').textContent, /could not be checked just now/)
+    assert.equal(ui.doc.activeElement.textContent, 'Check again')
+    // A real no holds the listing back; not knowing again puts it on offer.
+    await ui.click('Check again')
+    await ui.answer(ui.reads[2], listingAt('a', true))
+    assert.equal(stage(ui), 'Not ready yet')
+    assert.equal(ui.button('Publish…'), undefined)
+    assert.ok(ui.doc.querySelector('.st-listing-review').contains(ui.doc.activeElement), 'focus stays in the review')
+    await ui.click('Check again')
+    await ui.answer(ui.reads[3], unknown)
+    assert.equal(stage(ui), 'Payouts not checked')
+    await ui.click('Check again')
+    await ui.answer(ui.reads[4], listingAt('a', false))
+    assert.equal(stage(ui), 'Ready to publish')
+    assert.equal(ui.button('Check again'), undefined)
+  })
+})
+
 test('Check again keeps keyboard focus while it waits and after it fails', async () => {
   await withHeldPreviews(async (ui) => {
     await ui.prepare(7)
