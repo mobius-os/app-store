@@ -50,7 +50,27 @@ test('reviews and ratings remain visible while all publisher reply UI is removed
     })))
     assert.match(text(), /Useful app/)
     assert.match(text(), /1 rating/)
-    assert.ok(dom.window.document.querySelector('textarea'), 'review composer stays')
+    const doc = dom.window.document
+    const button = name => [...doc.querySelectorAll('button')].find(b => (b.getAttribute('aria-label') || b.textContent) === name)
+    assert.equal(doc.querySelector('textarea'), null, 'only the stars show until one is picked')
+    await act(async () => button('4 stars').click())
+    assert.ok(doc.querySelector('textarea'), 'picking a star opens the review composer')
+    assert.equal(button('Post review').disabled, false)
+    await act(async () => button('Cancel').click())
+    assert.equal(doc.querySelector('textarea'), null)
+    assert.equal(button('4 stars').getAttribute('aria-pressed'), 'false', 'Cancel puts the stars back')
+
+    const sent = []
+    const saved = { id: 'app_12345678', revision_id: 'rev_12345678', rating_average: 4, rating_count: 1,
+      reviews_loaded: true, reviews: [review], user_review: { stars: 4, review_text: 'Handy' } }
+    await act(async () => root.render(React.createElement(modules.CommunityFeedback.CommunityFeedback, {
+      key: 'mine', canRate: true, feedback: saved, onSubmitFeedback: async (...args) => { sent.push(args); return true } })))
+    assert.equal(doc.querySelector('textarea'), null)
+    await act(async () => button('Edit your review').click())
+    assert.equal(doc.querySelector('textarea').value, 'Handy')
+    await act(async () => button('Update review').click())
+    assert.deepEqual(sent, [[4, 'Handy']])
+    assert.equal(doc.querySelector('textarea'), null, 'a saved review folds back to the stars')
     assert.equal(dom.window.document.querySelector('[aria-label="Publisher reply"]'), null)
     assert.doesNotMatch(text(), /Legacy reply|Publisher reply/)
   } finally {

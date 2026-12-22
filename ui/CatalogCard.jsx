@@ -287,15 +287,6 @@ export function CatalogCard({ item, installed, updateChecks = {}, onPick, onRetr
         type="button"
         className="st-card-open"
         data-focus-return={`card:${item.id}`}
-        onFocus={({ currentTarget }) => {
-          // Shift or Escape can make an already-clicked card match :focus-visible.
-          // Keep the focus cue it received on entry until keyboard activation.
-          currentTarget.toggleAttribute('data-quiet-focus',
-            !currentTarget.matches(':focus-visible') && !window.matchMedia?.('(forced-colors: active)').matches)
-        }}
-        onKeyDown={({ currentTarget, key }) => {
-          if (key === 'Enter' || key === ' ') currentTarget.removeAttribute('data-quiet-focus')
-        }}
         onClick={event => libraryRoute ? onOpenLibraryRoute(libraryRoute, event.currentTarget)
           : tapOpensApp ? primary.launch() : onPick(item)}
         title={name}

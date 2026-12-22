@@ -24,11 +24,15 @@ const _resolvedIconBlobCache = new Map()
 
 // Icons render at 44-128px, so the proxy is asked for a small copy.
 const ICON_WIDTH = 256
+// The app page's cover draws the icon at up to 240px.
+const COVER_ICON_WIDTH = 512
+const blobKey = (srcUrl, width) => (width === ICON_WIDTH ? srcUrl : `${width}|${srcUrl}`)
 
-function loadIconBlob(srcUrl, token) {
-  const cached = _iconBlobCache.get(srcUrl)
+function loadIconBlob(srcUrl, token, width = ICON_WIDTH) {
+  const key = blobKey(srcUrl, width)
+  const cached = _iconBlobCache.get(key)
   if (cached) return cached
-  const p = fetch(proxyUrl(srcUrl, { width: ICON_WIDTH }), {
+  const p = fetch(proxyUrl(srcUrl, { width }), {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   })
     .then(r => {
@@ -37,15 +41,15 @@ function loadIconBlob(srcUrl, token) {
     })
     .then(blob => {
       const objectUrl = URL.createObjectURL(blob)
-      _resolvedIconBlobCache.set(srcUrl, objectUrl)
+      _resolvedIconBlobCache.set(key, objectUrl)
       return objectUrl
     })
     .catch(err => {
       // Drop the failed promise so the next mount can retry.
-      if (_iconBlobCache.get(srcUrl) === p) _iconBlobCache.delete(srcUrl)
+      if (_iconBlobCache.get(key) === p) _iconBlobCache.delete(key)
       throw err
     })
-  _iconBlobCache.set(srcUrl, p)
+  _iconBlobCache.set(key, p)
   return p
 }
 
@@ -73,10 +77,11 @@ export function appIcon(item) {
 // row's updated_at changes whenever an install/update can replace the stored
 // icon, so including it in the URL lets the browser keep the bytes indefinitely
 // while a changed app naturally requests a new URL.
-export function installedIconUrl(app) {
+// `size` null asks for the full-size file, for the app page's large icon.
+export function installedIconUrl(app, size = 128) {
   if (!app?.id) return null
-  const version = app.updated_at ? `&v=${encodeURIComponent(app.updated_at)}` : ''
-  return `/api/apps/${app.id}/icon?size=128${version}`
+  const query = [size ? `size=${size}` : '', app.updated_at ? `v=${encodeURIComponent(app.updated_at)}` : ''].filter(Boolean).join('&')
+  return `/api/apps/${app.id}/icon${query ? `?${query}` : ''}`
 }
 
 // Real stores show every icon as the same rounded square. Many Möbius icons
@@ -122,24 +127,29 @@ const EDITORIAL_ICONS = {
   </svg>,
 }
 
+const TILE_CLASS = { hero: 'st-hero-icon', cover: 'st-cover-icon' }
+
 export function IconBox({ item, size = 'normal', token }) {
   const Art = EDITORIAL_ICONS[catalogRepoIdentity(item)]
-  if (Art) return <span className={size === 'hero' ? 'st-hero-icon' : 'st-icon-wrap'} aria-hidden="true"><Art /></span>
+  if (Art) return <span className={TILE_CLASS[size] || 'st-icon-wrap'} aria-hidden="true"><Art /></span>
   const { url, external } = appIcon(item)
   return <IconTile key={url} item={item} size={size} token={token} url={url} external={external} />
 }
 
 function IconTile({ item, size, token, url, external }) {
+  const width = size === 'cover' ? COVER_ICON_WIDTH : ICON_WIDTH
+  const tileClass = TILE_CLASS[size]
   const [errored, setErrored] = useState(false)
   // For external icons, the blob: object URL the proxy fetch produced.
   // Same-origin icons render directly from `url`.
+  // A cover starts from the card's small copy, if loaded, until its own arrives.
   const [blobUrl, setBlobUrl] = useState(() => (
-    external && url ? (_resolvedIconBlobCache.get(url) || null) : null
+    external && url ? (_resolvedIconBlobCache.get(blobKey(url, width)) || _resolvedIconBlobCache.get(url) || null) : null
   ))
   // A remote icon already fetched this session paints at once; otherwise it
   // waits until its spot is about to scroll into view.
   const [viewRef, near] = useNearView(!!(external && url && !blobUrl))
-  const letterClass = size === 'hero' ? 'st-hero-icon-letter' : 'st-icon-letter'
+  const letterClass = tileClass ? 'st-hero-icon-letter' : 'st-icon-letter'
   const name = (item.manifest && item.manifest.name) || item.name || '?'
   const letter = name.charAt(0).toUpperCase()
 
@@ -155,11 +165,11 @@ function IconTile({ item, size, token, url, external }) {
     if (!near) return
     let cancelled = false
     setErrored(false)
-    loadIconBlob(url, token)
+    loadIconBlob(url, token, width)
       .then(objectUrl => { if (!cancelled) setBlobUrl(objectUrl) })
       .catch(() => { if (!cancelled) setErrored(true) })
     return () => { cancelled = true }
-  }, [url, external, token, near])
+  }, [url, external, token, near, width])
 
   const src = external ? blobUrl : url
   const [painted, setPainted] = useState(false)
@@ -167,7 +177,7 @@ function IconTile({ item, size, token, url, external }) {
   useEffect(() => { setCutout(src ? _cutoutCache.get(src) : undefined) }, [src])
   if (src && !errored) {
     // wrapClass must be re-evaluated now that we know we have an image.
-    const imgWrapClass = `${size === 'hero' ? 'st-hero-icon' : 'st-icon-wrap'}${cutout ? ' is-cutout' : ''}${painted ? '' : ' st-icon-loading'}`
+    const imgWrapClass = `${tileClass || 'st-icon-wrap'}${cutout ? ' is-cutout' : ''}${painted ? '' : ' st-icon-loading'}`
     return (
       <div className={imgWrapClass}>
         <img src={src} alt="" className="st-icon-img" loading="lazy" decoding="async"
@@ -188,12 +198,10 @@ function IconTile({ item, size, token, url, external }) {
   // footprint reserved instead; letters are now only the true no-icon/error
   // fallback.
   if (url && external && !errored) {
-    const loadingWrapClass = size === 'hero'
-      ? 'st-hero-icon st-icon-loading'
-      : 'st-icon-wrap st-icon-loading'
+    const loadingWrapClass = `${tileClass || 'st-icon-wrap'} st-icon-loading`
     return <div ref={viewRef} className={loadingWrapClass} aria-hidden="true" />
   }
-  const letterWrapClass = size === 'hero' ? 'st-hero-icon is-letter' : 'st-icon-wrap st-icon-wrap--letter'
+  const letterWrapClass = tileClass ? `${tileClass} is-letter` : 'st-icon-wrap st-icon-wrap--letter'
   return (
     <div className={letterWrapClass}>
       <span className={letterClass}>{letter}</span>

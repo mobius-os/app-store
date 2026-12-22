@@ -534,7 +534,7 @@ test('ratings and optional reviews use one account gate and scoped errors', asyn
   assert.match(appSource, /communityActionError\.key === detailCommunityFeedbackKey/)
   assert.match(detailSource, /communityFeedback\?\.review_eligibility === 'eligible'/)
   assert.match(detailSource, /canRate=\{verifiedCommunityInstall\}/)
-  assert.match(feedbackSource, /disabled=\{busy \|\| !canRate\}/)
+  assert.match(feedbackSource, /\{canRate \? \(\s*<form/, 'the stars and form exist only for someone who can rate')
   assert.match(feedbackSource, /Add a written review \(optional\)/)
   assert.match(feedbackSource, /feedback\.user_review \? 'Update review' : 'Post review'/)
   assert.match(feedbackSource, /Saving with an empty box removes your public written review/)
@@ -2734,12 +2734,12 @@ test('app details leave the access list to first-open consent and keep source in
   const cta = source.indexOf('className="st-dh-acts"')
   assert.ok(cta >= 0)
   // The platform lists an app's access when it first opens; the page keeps
-  // only the one-line summary beside Get.
+  // only the one-line summary beside the install button.
   assert.doesNotMatch(source, /What it can access|<CapabilityContract/)
   assert.ok(source.indexOf('is-install-access') > cta)
   assert.ok(links > cta)
   assert.ok(disclosure > links)
-  assert.match(source, /Update source/)
+  assert.match(source, /Update check/)
   assert.match(source, /Installed source revision/)
   assert.match(source, /Last verified/)
   assert.doesNotMatch(source, /Access and agent integration/)

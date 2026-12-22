@@ -1,6 +1,6 @@
 import { mapWithConcurrency, createUpdateBatch, updateBatchBusy, newestBatchSnapshot, normalizeBatchSnapshot, batchProgress as batchProgressOf } from './update-batch.js'
 import { openDetailEntry, closeDetailEntry, backDetailEntry } from './store-navigation.js'
-import { focusReturnOf, focusTransition, viewHeading } from './focus-return.js'
+import { focusReturnOf, focusTransition, installFocusRings, viewHeading } from './focus-return.js'
 import { restoredStoreLocation, storeLocation } from './store-location.js'
 import { highlightLibraryRow, libraryRoutesFor } from './store-library-route.js'
 import { watchCatalogFreshness, loadCommunityWindow } from './catalog-freshness.js'
@@ -152,7 +152,7 @@ import { usePrivateSharing } from './ui/usePrivateSharing.js'
 import { InviteInstallSheet, PrivateInvitesPanel } from './ui/PrivateInvites.jsx'
 import { PrivateShareSheet } from './ui/PrivateShareSheet.jsx'
 import { CatalogList } from './ui/CatalogList.jsx'
-import { CatalogCard, appPrimaryAction } from './ui/CatalogCard.jsx'
+import { appPrimaryAction } from './ui/CatalogCard.jsx'
 import { IconBox, installedIconUrl } from './ui/IconBox.jsx'
 import { LibraryAppPage, LibraryCollectionPage, LibraryHome, LibraryInstalledGrid, LibraryJustUpdated, suggestedCollections, useLibraryCollections } from './ui/LibraryHome.jsx'
 import { YourAppsList } from './ui/PublishedApps.jsx'
@@ -469,6 +469,7 @@ function useNewestRead() {
 }
 
 export default function App({ appId, token }) {
+  useLayoutEffect(() => installFocusRings(), [])
   const [savedLocation] = useState(() => {
     const nav = window.mobius?.nav
     return typeof nav?.setLocation === 'function' ? restoredStoreLocation(nav.location) : null
@@ -584,7 +585,11 @@ export default function App({ appId, token }) {
   const [setupCompletions, setSetupCompletions] = useState(() => readSetupCompletions())
   const [systemSetupComplete, setSystemSetupComplete] = useState(() => readSystemSetupReady())
   const [providerStatus, setProviderStatus] = useState(null)
-  const [detail, setDetail] = useState(null)  // {id, manifest, raw_base}
+  const [openedItem, setDetail] = useState(null)  // {id, manifest, raw_base}
+  // A page opened from a link or refreshed in place holds its own copy of the
+  // listing, so it gets the Store's category assignment here like every list.
+  const detail = useMemo(() => openedItem && withAssignedCategories([openedItem], communityCategories)[0],
+    [openedItem, communityCategories])
   // Apps still recoverable after an uninstall. Read together with the installed apps (see refreshInstalled), so
   // both lists change on the same triggers and a note never outlives its app.
   const [uninstalledApps, setUninstalledApps] = useState([])
@@ -3285,17 +3290,6 @@ export default function App({ appId, token }) {
       similar: others.filter((entry) => catalogCategory(entry) === category && catalogPublisher(entry) !== developer),
     }
   }
-  const renderDetailRow = (item) => (
-    <CatalogCard key={item.id} item={item} installed={installed} updateChecks={updateChecks}
-      onPick={(next) => { if (next.manifest) openDetail(next, undefined, { push: true }) }}
-      libraryRoute={browseRouteFor(item.id)} onOpenLibraryRoute={openLibraryRoute}
-      updateStage={updateStages[item.id] || null}
-      onOpenInstalled={handleOpenInstalled} onRetryInstalled={handleRetryInstalled}
-      busy={busyItemId === item.id || updatingItemIds.includes(item.id)}
-      busyActionKind={busyItemId === item.id ? busyActionKind : updatingItemIds.includes(item.id) ? 'update' : null}
-      blocked={busy && busyItemId !== item.id} token={token} installedUnavailable={!!installedLoadError}
-      setupCompletions={setupCompletions} systemSetupReady={systemSetupReady} layout="row" />
-  )
   // What is beneath a layer opened from the current app page.
   const pageBeneath = () => ({ tab, collection: activeCollection, level: navDetailRef.current })
   const restorePage = (under, returnTo) => {
@@ -3403,7 +3397,7 @@ export default function App({ appId, token }) {
           setupCompletions={setupCompletions}
           systemSetupReady={systemSetupReady}
           related={relatedFor(detail)}
-          renderRow={renderDetailRow}
+          onOpenRelated={(next) => openDetail(next, undefined, { push: true })}
           shared={sharedFor(detail)}
           sourceRemoved={updateChecks[lifecycleById.get(detail.id)?.installedApp?.id]?.sourceAccess === 'removed'}
           onOpenDeveloper={openDeveloper}

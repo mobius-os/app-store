@@ -74,7 +74,7 @@ test('a pending update check reserves the detail action without flashing Open', 
   }
 })
 
-test('Get waits for access, supports retry, and binds the checked digest to a one-tap install', async () => {
+test('the install button waits for access, supports retry, and binds the checked digest to a one-tap install', async () => {
   const { dom, restore } = useDom()
   const { DetailView } = await bundleDetailView()
   const installs = []
@@ -100,7 +100,7 @@ test('Get waits for access, supports retry, and binds the checked digest to a on
     await show({ status: 'ready', preview: {
       capability_digest: 'a'.repeat(64), capability_contract: {}, access_rows: [], installed_access_rows: [],
     } })
-    assert.equal(cta.textContent, 'Get')
+    assert.equal(cta.textContent, 'Add to Möbius')
     assert.equal(cta.disabled, false)
     await act(async () => cta.click())
     assert.deepEqual(installs.map(([, opts]) => opts), [{ capabilityDigest: 'a'.repeat(64) }])
@@ -111,7 +111,7 @@ test('Get waits for access, supports retry, and binds the checked digest to a on
   }
 })
 
-test('scheduled and broad access is summarized next to Get and installs in one tap; first-open consent decides access', async () => {
+test('scheduled and broad access is summarized next to the install button and installs in one tap; first-open consent decides access', async () => {
   const { dom, restore } = useDom()
   const { DetailView } = await bundleDetailView()
   const installs = []
@@ -126,7 +126,7 @@ test('scheduled and broad access is summarized next to Get and installs in one t
   const cta = () => doc.querySelector('.st-dh-acts .st-dbtn.is-primary')
   try {
     await show([daily, { id: 'agent_role', title: 'Run AI agents', text: 'Runs agents.' }], { job: 'report.py', cron: '0 10 * * *' })
-    assert.match(doc.querySelector('.st-dh .st-detail-note').textContent, /Runs daily at 10:00 and can run AI agents/)
+    assert.match(doc.querySelector('.st-dh .st-facts').textContent, /Runs daily at 10:00 and can run AI agents/)
     assert.doesNotMatch(doc.body.textContent, /What it can access/, 'the page does not repeat the list the platform shows')
     // The Store adds no second confirmation of its own: the platform asks
     // which access to allow when the app first opens.
@@ -134,19 +134,19 @@ test('scheduled and broad access is summarized next to Get and installs in one t
     assert.equal(doc.querySelector('[aria-modal]'), null)
     assert.deepEqual(installs.map(([, opts]) => opts), [{ capabilityDigest: 'c'.repeat(64) }])
     await show([{ id: 'manage_apps', title: 'Install and remove apps', text: 'Can install apps.', critical: true }])
-    assert.match(doc.querySelector('.st-dh .st-detail-note').textContent, /1 permission requested/)
+    assert.match(doc.querySelector('.st-dh .st-facts').textContent, /1 permission requested/)
     await act(async () => cta().click())
     assert.equal(doc.querySelector('[aria-modal]'), null)
     assert.equal(installs.length, 2)
     await show([{ id: 'storage', title: 'Use shared memory', text: 'Reads memory.', critical: false }])
-    assert.match(doc.querySelector('.st-dh .st-detail-note').textContent, /1 permission requested/, 'a short plain list keeps its count too')
+    assert.match(doc.querySelector('.st-dh .st-facts').textContent, /1 permission requested/, 'a short plain list keeps its count too')
   } finally {
     await act(async () => root.unmount()); restore()
     await rm(buildDir, { recursive: true, force: true })
   }
 })
 
-test('a lone category shares the creator line without losing category navigation or real release facts', async () => {
+test('the page names the maker beside the button and shows only real ratings and release dates', async () => {
   const { dom, restore } = useDom()
   const { DetailView } = await bundleDetailView()
   const doc = dom.window.document
@@ -159,23 +159,126 @@ test('a lone category shares the creator line without losing category navigation
   const show = next => act(async () => root.render(React.createElement(DetailView, { ...props, item: next })))
   try {
     await show(base)
-    assert.equal(doc.querySelector('.st-strip'), null, 'one category never reserves a whole facts section')
-    const category = doc.querySelector('.st-dh-meta .st-dh-category')
+    const facts = () => doc.querySelector('.st-dh .st-facts').textContent
+    assert.match(facts(), /By mobius-os/)
+    assert.match(facts(), /Create/, 'the category sits beside the maker')
+    assert.doesNotMatch(facts(), /rating|Updated|undefined|—/, 'missing facts leave no placeholder')
+    const category = doc.querySelector('.st-dh .st-facts [data-focus-return="category"]')
     assert.equal(category.getAttribute('aria-label'), 'Category: Create')
     await act(async () => category.click())
     await act(async () => doc.querySelector('.st-dh-dev').click())
-    assert.deepEqual(opened.map(([kind]) => kind), ['category', 'developer'])
-    assert.equal(opened[0][1], 'create')
+    assert.deepEqual(opened, [['category', 'create'], ['developer', 'mobius-os']])
 
     await show({ ...base, published_at: '2026-11-01T12:00:00Z' })
-    assert.equal(doc.querySelector('.st-dh-category'), null, 'the category stays with other facts when a release date exists')
-    assert.match(doc.querySelector('.st-strip').textContent, /Category.*Create.*Updated/s)
+    assert.match(facts(), /Updated .*2026|Updated .*Nov/)
 
     await show({ ...base, community_feedback: { id: 'example', revision_id: 'v1', rating_count: 2, rating_average: 4.5, reviews: [] } })
-    assert.equal(doc.querySelector('.st-dh-category'), null)
-    assert.match(doc.querySelector('.st-strip').textContent, /2 ratings.*4.5.*Create/s,
-      'real ratings remain visible rather than being removed with the empty strip')
+    assert.match(doc.querySelector('.st-fact-rating').textContent, /4\.5 from 2 ratings/)
   } finally {
+    await act(async () => root.unmount()); restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+test('withdrawing a listing sits in Details and always asks first', async () => {
+  const { dom, restore } = useDom()
+  const { DetailView } = await bundleDetailView()
+  const doc = dom.window.document
+  const root = createRoot(doc.getElementById('root'))
+  let withdrawn = 0
+  const props = { installed: [], onBack() {}, onInstall() {}, token: 't', item, onCommunityWithdraw: async () => { withdrawn += 1; return true } }
+  const button = name => [...doc.querySelectorAll('.st-detail-foot button')].find(b => b.textContent === name)
+  try {
+    await act(async () => root.render(React.createElement(DetailView, props)))
+    assert.equal(button('Withdraw from community'), undefined, 'only the maker sees it')
+    await act(async () => root.render(React.createElement(DetailView, { ...props, canCommunityWithdraw: true })))
+    await act(async () => button('Withdraw from community').click())
+    assert.equal(withdrawn, 0, 'the first press only asks')
+    await act(async () => button('Cancel').click())
+    assert.equal(withdrawn, 0)
+    await act(async () => button('Withdraw from community').click())
+    await act(async () => button('Withdraw').click())
+    assert.equal(withdrawn, 1)
+  } finally {
+    await act(async () => root.unmount()); restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+test('the cover is the listing banner, and falls back to the app icon when there is none or it cannot load', async () => {
+  const { dom, restore } = useDom()
+  const { DetailView } = await bundleDetailView()
+  const doc = dom.window.document
+  const root = createRoot(doc.getElementById('root'))
+  const show = listing => act(async () => root.render(React.createElement(DetailView, {
+    item: { ...item, manifest_url: undefined, category: 'create', listing }, installed: [], storeAppId: 1, onBack() {}, onInstall() {}, token: 't',
+  })))
+  const event = type => new dom.window.Event(type)
+  try {
+    await show({ screenshots: ['screen.png'] })
+    assert.ok(doc.querySelector('.st-cover.is-icon .st-cover-icon'), 'a screenshot never becomes the cover')
+    await show({ hero: 'maps-hero.png' })
+    const art = doc.querySelector('.st-cover.is-art img')
+    assert.match(art.getAttribute('src'), /maps-hero\.webp$/)
+    await act(async () => art.dispatchEvent(event('load')))
+    assert.equal(doc.querySelector('.st-cover').dataset.state, 'ready')
+    await show({ hero: 'connect-hero.png' })
+    await act(async () => doc.querySelector('.st-cover.is-art img').dispatchEvent(event('error')))
+    assert.ok(doc.querySelector('.st-cover.is-icon .st-cover-icon'))
+  } finally {
+    await act(async () => root.unmount()); restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+test('a long description opens as a few lines and expands into the maker’s own paragraphs and lists', async () => {
+  const { dom, restore } = useDom()
+  const { DetailView } = await bundleDetailView()
+  const doc = dom.window.document
+  const root = createRoot(doc.getElementById('root'))
+  const show = (id, description) => act(async () => root.render(React.createElement(DetailView, {
+    item: { ...item, id, manifest_url: undefined, listing: { tagline: 'Find places.', description } }, installed: [], storeAppId: 1, onBack() {}, onInstall() {}, token: 't',
+  })))
+  const desc = () => doc.querySelector('#st-detail-desc')
+  try {
+    await show('one', 'First part.\n\nThings to do\n- Shake the tree\n- Ring the bell\n\nLast part.')
+    assert.equal(desc().textContent, 'First part.')
+    await act(async () => doc.querySelector('.st-detail-more').click())
+    assert.deepEqual([...desc().children].map(node => node.tagName), ['P', 'P', 'UL', 'P'])
+    assert.deepEqual([...desc().querySelectorAll('li')].map(node => node.textContent), ['Shake the tree', 'Ring the bell'])
+    await show('two', 'Another app.\n\nWith more to say.')
+    assert.equal(desc().textContent, 'Another app.', 'the next app starts folded')
+    await show('three', 'Just one line.')
+    assert.equal(doc.querySelector('.st-detail-more'), null)
+    await show('four', 'Find places.')
+    assert.equal(desc(), null, 'a description that only repeats the tagline is not shown twice')
+  } finally {
+    await act(async () => root.unmount()); restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+test('a page that refreshes while open shows its description once', async () => {
+  const { dom, restore } = useDom()
+  const { DetailView } = await bundleDetailView()
+  const doc = dom.window.document
+  const root = createRoot(doc.getElementById('root'))
+  const errors = []
+  const oldError = console.error
+  console.error = (...args) => { errors.push(args.join(' ')) }
+  const listing = { tagline: 'Find places.', description: 'Keep the maps your agent makes.' }
+  const show = repositoryUpdate => act(async () => root.render(React.createElement(DetailView, {
+    item: { ...item, manifest_url: undefined, manifest: { ...item.manifest, store: listing },
+      community: repositoryUpdate ? { repository_update: { commit_sha: '1234567890abcdef' } } : {} },
+    installed: [], storeAppId: 1, onBack() {}, onInstall() {}, token: 't',
+  })))
+  try {
+    for (const update of [false, true, false, true, false, true]) await show(update)
+    assert.equal(doc.querySelectorAll('.st-detail-desc-wrap').length, 1)
+    assert.equal(doc.querySelectorAll('.st-whats-new').length, 1)
+    assert.deepEqual(errors.filter(text => /same key/.test(text)), [])
+  } finally {
+    console.error = oldError
     await act(async () => root.unmount()); restore()
     await rm(buildDir, { recursive: true, force: true })
   }
@@ -197,7 +300,7 @@ test("What's new starts folded, keeps the notes and history link, and resets for
     let disclosure = doc.querySelector('.st-whats-new')
     assert.ok(disclosure)
     assert.equal(disclosure.open, false)
-    assert.match(disclosure.querySelector('summary').textContent, /What.s new.*Version/s)
+    assert.match(disclosure.querySelector('summary').textContent, /What.s new in v1\.0\.0/)
     await act(async () => disclosure.querySelector('summary').click())
     assert.equal(disclosure.open, true)
     assert.match(disclosure.querySelector('.st-wn-list').textContent, /Improve screenshot proportions/)
