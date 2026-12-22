@@ -140,6 +140,47 @@ test('Back finds the opener when a refresh added or removed Top rated while the 
   })
 })
 
+test('a chosen shelf that disappears hands the choice to the one on show, so its return moves nobody', async () => {
+  const { sections: { TabbedShelf } } = await modules()
+  await withDom(async ({ React, act, root, doc }) => {
+    // The Store keeps the choice while `tabs` (null for a view swap) come and go.
+    function Store({ tabs }) {
+      const [selected, setSelected] = React.useState(null)
+      return tabs ? React.createElement(TabbedShelf, { id: 'highlights', label: 'Store highlights', tabs,
+        selected, onSelect: setSelected, renderRow: renderRow(React), onSeeAll: () => {} }) : null
+    }
+    const show = tabs => act(async () => root.render(React.createElement(Store, { tabs })))
+    const chooseRatedThenLoseIt = async () => {
+      await show([picks, rated])
+      await act(async () => doc.getElementById('st-tabshelf-highlights-top-rated').click())
+      await show([picks])
+    }
+    const tab = () => doc.querySelector('[role="tab"][aria-selected="true"]')?.textContent
+
+    for (const opener of ['[data-focus-return="card:b"]', '.st-see']) {
+      await chooseRatedThenLoseIt()
+      doc.querySelector(opener).focus()
+      const returnTo = focusReturnOf(doc.activeElement)
+      await show(null)
+      await show([picks, rated])
+      assert.equal(tab(), 'Our picks', 'Back shows the shelf that was in use')
+      const focused = focusTransition(doc.getElementById('root'), { returnTo })
+      assert.ok(focused && focused === doc.querySelector(opener) && doc.activeElement === focused, `Back returns to ${opener}`)
+    }
+
+    await chooseRatedThenLoseIt()
+    const row = doc.querySelector('[data-focus-return="card:b"]')
+    row.focus()
+    await show([picks, rated])
+    assert.ok(doc.activeElement === row && row.isConnected, 'the focused row stays when Top rated comes back')
+
+    await act(async () => doc.getElementById('st-tabshelf-highlights-top-rated').click())
+    await show(null)
+    await show([picks, rated])
+    assert.equal(tab(), 'Top rated', 'a choice that never left the page is kept')
+  })
+})
+
 test('both tabs control a panel in the page; only the selected panel is shown and has rows', async () => {
   const { sections: { TabbedShelf } } = await modules()
   await withDom(async ({ React, act, root, doc }) => {

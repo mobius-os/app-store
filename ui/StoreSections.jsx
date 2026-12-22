@@ -71,7 +71,9 @@ export function RowShelf({ id, title, sub, items, renderRow, onSeeAll }) {
 // titles themselves switch the rows below, which sit on the page like every
 // other shelf instead of in a boxed panel. A single tab is a plain heading.
 // The owner keeps `selected`, because opening See all or an app replaces this
-// shelf and Back has to find the same tab and opener again.
+// shelf and Back has to find the same tab and opener again. A choice is always
+// the shelf on show: when a refresh takes the chosen one away, the shelf that
+// replaces it becomes the choice, so the old one can't return over it.
 export function TabbedShelf({ id, label, tabs, selected, onSelect, renderRow, onSeeAll }) {
   const tabRefs = useRef({})
   const seeAllRef = useRef(null)
@@ -96,6 +98,8 @@ export function TabbedShelf({ id, label, tabs, selected, onSelect, renderRow, on
     }
   })
   const current = tabs.find((tab) => tab.id === selected) || tabs[0]
+  const shown = current?.id
+  useLayoutEffect(() => { if (selected && shown && shown !== selected) onSelect(shown) }, [shown, selected, onSelect])
   if (!current) return null
   const tabId = (tab) => `st-tabshelf-${id}-${tab.id}`
   const choose = (index) => {
