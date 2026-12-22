@@ -74,6 +74,8 @@ test('reviews and ratings remain visible while all publisher reply UI is removed
 
     // Changing the stars and back is still an edit, and keyboard focus is never lost along the way.
     let finish
+    let storeHasFocus = true
+    doc.hasFocus = () => storeHasFocus
     let busy = false
     const edit = () => root.render(React.createElement(modules.CommunityFeedback.CommunityFeedback, {
       key: 'edit', canRate: true, feedback: saved, busy, onSubmitFeedback: () => new Promise(resolve => { finish = resolve }) }))
@@ -93,6 +95,18 @@ test('reviews and ratings remain visible while all publisher reply UI is removed
     await save()
     await settle(false)
     assert.equal(doc.activeElement, button('Update review'), 'a failed save leaves the editor ready to retry')
+    // Focus that went to the Möbius shell leaves this page's body active, and stays in the shell.
+    for (const ok of [false, true]) {
+      storeHasFocus = true
+      if (!doc.querySelector('textarea')) await act(async () => button('Edit your review').click())
+      doc.activeElement.blur()
+      await save()
+      storeHasFocus = false
+      await settle(ok)
+      assert.ok(doc.activeElement === doc.body, `a ${ok ? 'finished' : 'failed'} save does not pull focus back into the Store`)
+    }
+    storeHasFocus = true
+    await act(async () => button('Edit your review').click())
     await save()
     await settle(true)
     assert.equal(doc.activeElement, button('Edit your review'))

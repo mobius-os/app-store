@@ -45,13 +45,14 @@ export function CommunityFeedback({ feedback, account, canRate = false, onSubmit
     setDraft(feedback?.user_review?.review_text || '')
   }, [feedback?.user_review?.review_text])
   // Opening, closing and saving each remove or disable the focused control, so
-  // focus moves on once its next place is there and enabled.
+  // focus moves on once its next place is there and enabled. Someone who went
+  // elsewhere meanwhile, in the Store or the Möbius shell around it, stays there.
   useEffect(() => {
     if (!focusNext || busy) return
     setFocusNext('')
     const form = formRef.current
     const active = document.activeElement
-    if (!form || (active && active !== document.body && !form.contains(active))) return
+    if (!form || !document.hasFocus() || (active && active !== document.body && !form.contains(active))) return
     const target = FOCUS_TARGETS[focusNext].map(selector => form.querySelector(selector)).find(Boolean)
     target?.focus({ preventScroll: true })
   }, [focusNext, busy])
