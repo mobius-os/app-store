@@ -1588,8 +1588,10 @@ test('editing and accepting a new listing revision invalidate publish consent', 
   const adoptPreview = source.slice(source.indexOf('function adoptPreview('), source.indexOf('function showPreview('))
   assert.match(adoptPreview, /setConfirmed\(false\)/)
   assert.match(adoptPreview, /setConfirmingAnyway\(false\)/)
-  const outside = source.replace(adoptPreview, '')
-  assert.deepEqual([...new Set(outside.match(/setPreview\([^)]*\)/g))], ['setPreview(null)'],
+  const writePreview = source.slice(source.indexOf('function writePreview('), source.indexOf('function writeDraft('))
+  const outside = source.replace(adoptPreview, '').replace(writePreview, '')
+  assert.doesNotMatch(outside, /setPreview\(/, 'every write goes through writePreview')
+  assert.deepEqual([...new Set(outside.match(/writePreview\([^)]*\)/g))], ['writePreview(null)'],
     'only clearing the preview bypasses adoptPreview')
   assert.match(showPreview, /adoptPreview\(result\)/)
   assert.match(saveListing, /setConfirmed\(false\)/)

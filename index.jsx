@@ -122,6 +122,7 @@ import {
   loadInstalledApps,
   loadProviderStatus,
   loadUpdateCandidatePreview,
+  findPublishedSource,
   publishLocalAppToGithub,
   publishEditorialSpotlight,
   registerCommunityRevision,
@@ -250,6 +251,7 @@ export {
   loadCommunityPublications,
   loadLocalPublicationPreview,
   loadInstalledApps,
+  findPublishedSource,
   publishLocalAppToGithub,
   publishEditorialSpotlight,
   registerCommunityRevision,
@@ -3890,6 +3892,7 @@ export default function App({ appId, token }) {
             viewer={{ github: githubIdentity, error: githubIdentityError }}
             onRefreshViewer={refreshGithubIdentity}
             onPublishLocal={handlePublishLocal}
+            onFindPublished={(localAppId, repositoryName) => findPublishedSource(token, localAppId, repositoryName)}
             onPreviewLocal={(localAppId) => loadLocalPublicationPreview(token, localAppId)}
             onSaveListing={(localAppId, listing) => saveLocalListing(token, localAppId, listing)}
             onPrepareImage={prepareListingImage}

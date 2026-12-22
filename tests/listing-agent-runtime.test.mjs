@@ -267,3 +267,462 @@ test('the License row leads to the owner’s picker and never shows agent work',
 })
 
 test.after(() => rm(buildDir, { recursive: true, force: true }))
+
+test('a payouts answer is asked again without losing edits, and never handed to an agent', async () => {
+  const { PublisherTab } = await loadUi('PublisherTab.jsx')
+  await withDom(async (dom, root) => {
+    const doc = dom.window.document
+    const app = { id: 7, name: 'Scorekeeper', slug: 'scorekeeper', source_dir: '/data/apps/scorekeeper' }
+    const requests = []
+    const payments = (message) => ({ id: 'payments', label: 'Payments', done: false, automatic: true, message })
+    const draft = { tagline: 'Keep score.', description: 'Scores.', screenshots: [] }
+    const at = (list) => ({ ready: list.every((item) => item.done), accepted_commit: 'a'.repeat(40), draft,
+      listing: list.every((item) => item.done) ? draft : null, checklist: list })
+    const all = ['description', 'screenshots', 'license']
+    let preview = at([payments('Set up payouts first.'), ...checklist(['screenshots', 'license'])])
+    const buttons = (label) => [...doc.querySelectorAll('button')].filter(b => b.textContent.trim() === label)
+    async function click(label) {
+      const [button] = buttons(label)
+      assert.ok(button, label)
+      await act(async () => button.click())
+    }
+    const tagline = () => doc.querySelector('.st-edit-field > input')
+    await act(async () => root.render(React.createElement(inLibrary(PublisherTab), {
+      installed: [app], identity: { linked: true }, viewer: { github: { connected: true, login: 'owner' } },
+      onRefreshPublicationStates() {},
+      onListingAgent: async (...args) => { requests.push(args); return null },
+      onListingAgentStatus: async () => null,
+      onPreviewLocal: async () => { if (preview instanceof Error) throw preview; return preview },
+    })))
+    await click('Publish an app')
+    await click('Prepare listing')
+    await click('Do it all with an agent')
+    assert.match(requests[0][1], /Add description/)
+    assert.doesNotMatch(requests[0][1], /payouts/i)
+
+    // Only the payouts are left: nothing here is an agent's to do.
+    preview = at([payments('Set up payouts first.'), ...checklist(all)])
+    await click('Back')
+    await click('Prepare listing')
+    assert.equal(buttons('Do it all with an agent').length, 0)
+    assert.match(doc.body.textContent, /What’s left is about your payouts/)
+
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(tagline(), 'My words')
+      tagline().dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+    })
+    const blocked = preview
+    preview = new Error('offline')
+    await click('Check again')
+    assert.match(doc.body.textContent, /could not be checked just now/)
+    assert.match(doc.body.textContent, /Set up payouts first/)
+
+    // The same version, now with another answer: unknown, then yes.
+    preview = at([payments('Möbius couldn’t check whether you can be paid.'), ...checklist(all)])
+    assert.equal(preview.accepted_commit, blocked.accepted_commit)
+    await click('Check again')
+    assert.match(doc.body.textContent, /couldn’t check whether you can be paid/)
+    assert.doesNotMatch(doc.body.textContent, /could not be checked just now|Ready to publish/)
+    preview = at(checklist(all))
+    await click('Check again')
+    assert.equal(buttons('Check again').length, 0)
+    assert.match(doc.body.textContent, /Ready to publish/)
+    assert.equal(tagline().value, 'My words', 'unsaved edits stay open')
+    assert.equal(buttons('Save listing')[0].disabled, false)
+    await click('Back to publishing')
+    assert.match(doc.body.textContent, /Publish this version/)
+  })
+  await rm(buildDir, { recursive: true, force: true })
+})
+
+// Each preview read is held until the test answers it, in any order.
+async function withHeldPreviews(run, { agentStatus = null, props = {} } = {}) {
+  const { PublisherTab } = await loadUi('PublisherTab.jsx')
+  await withDom(async (dom, root) => {
+    const doc = dom.window.document
+    const apps = [7, 8].map((id) => ({ id, name: `App ${id}`, slug: `app-${id}`, source_dir: `/data/apps/app-${id}` }))
+    const reads = []
+    const images = []
+    const saves = []
+    const settle = async (change) => act(async () => {
+      change()
+      for (let i = 0; i < 20; i += 1) await Promise.resolve()
+    })
+    const button = (label) => [...doc.querySelectorAll('button')].find(b => b.textContent.trim() === label)
+    await act(async () => root.render(React.createElement(inLibrary(PublisherTab), {
+      installed: apps, identity: { linked: true }, viewer: { github: { connected: true, login: 'owner' } },
+      onRefreshPublicationStates() {},
+      onListingAgentStatus: async () => agentStatus,
+      onPreviewLocal: (id) => new Promise((resolve, reject) => reads.push({ id, resolve, reject })),
+      onSaveListing: async (...args) => { saves.push(args) },
+      onPrepareImage: () => new Promise((resolve, reject) => images.push({ resolve, reject })),
+      ...props,
+    })))
+    const ui = {
+      doc, reads, images, saves, settle, button,
+      async click(label) {
+        assert.ok(button(label), label)
+        await settle(() => button(label).click())
+      },
+      prepare: (id) => settle(() => doc.querySelector(`[data-focus-return="publish:${id}"]`).click()),
+      answer: (read, preview) => settle(() => read.resolve(preview)),
+      tagline: () => doc.querySelector('.st-edit-field > input'),
+      type: (value, field = ui.tagline()) => settle(() => {
+        Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(field, value)
+        field.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+      }),
+      pick: (label) => settle(() => {
+        const input = doc.querySelector(`input[aria-label="${label}"]`)
+        Object.defineProperty(input, 'files', { configurable: true, value: [{ name: 'a.png' }] })
+        input.dispatchEvent(new dom.window.Event('change', { bubbles: true }))
+      }),
+      appUpdated: (id) => settle(() => dom.window.dispatchEvent(new dom.window.MessageEvent('message', { source: dom.window,
+        data: { type: 'moebius:managed-app-event', event: { type: 'app_updated', appId: String(id) } } }))),
+    }
+    await ui.click('Publish an app')
+    await run(ui)
+  })
+  await rm(buildDir, { recursive: true, force: true })
+}
+
+test('a version sent before a payouts refusal can be looked for on GitHub, and opens again once found', async () => {
+  const lookups = []
+  let refreshed = 0
+  await withHeldPreviews(async (ui) => {
+    const name = () => ui.doc.querySelector('.st-find-sent input')
+    const status = () => ui.doc.querySelector('.st-find-sent [role="status"]').textContent
+    await ui.prepare(7)
+    // Something else is missing too, so this version was never sent.
+    const unfinished = listingAt('a', true)
+    unfinished.checklist[1].done = false
+    await ui.answer(ui.reads[0], unfinished)
+    assert.equal(name(), null)
+    await ui.click('Back')
+
+    await ui.prepare(7)
+    await ui.answer(ui.reads[1], listingAt('a', true))
+    await ui.type('chosen-by-hand', name())
+    await ui.click('Look on GitHub')
+    await ui.click('Looking…')
+    assert.deepEqual(lookups.map((lookup) => lookup.args), [[7, 'chosen-by-hand']], 'one search at a time')
+    await ui.settle(() => lookups[0].resolve({ found: false }))
+    assert.equal(status(), 'This version isn’t in owner/chosen-by-hand.')
+    assert.equal(ui.reads.length, 2, 'nothing changed, so nothing is read again')
+
+    await ui.click('Look on GitHub')
+    await ui.settle(() => lookups[1].reject(new Error('GitHub is busy.')))
+    assert.equal(status(), 'GitHub is busy.')
+
+    // Found, though the listing cannot be read again yet.
+    await ui.click('Look on GitHub')
+    const before = refreshed
+    await ui.settle(() => lookups[2].resolve({ found: true }))
+    await ui.settle(() => ui.reads[2].reject(new Error('offline')))
+    assert.match(status(), /Choose Check again/)
+    assert.equal(refreshed, before + 1, 'Your apps shows it as public')
+    await ui.click('Check again')
+    await ui.answer(ui.reads[3], listingAt('a', false))
+    assert.match(ui.doc.body.textContent, /Publish this version/)
+    assert.equal(ui.doc.querySelector('.st-publisher-repository-name input').value, 'chosen-by-hand',
+      'publishing goes on under the name it was found with')
+
+    // An answer for a review that was left changes nothing in the next one.
+    await ui.click('Back')
+    await ui.prepare(7)
+    await ui.answer(ui.reads[4], listingAt('a', true))
+    await ui.click('Look on GitHub')
+    await ui.click('Back')
+    await ui.prepare(8)
+    await ui.answer(ui.reads[5], listingAt('b', true))
+    await ui.settle(() => lookups[3].resolve({ found: false }))
+    assert.equal(status(), '')
+  }, { props: {
+    onFindPublished: (...args) => new Promise((resolve, reject) => lookups.push({ args, resolve, reject })),
+    onRefreshPublicationStates() { refreshed += 1 },
+  } })
+})
+
+const listingAt = (commit, blocked, fields = {}) => {
+  const draft = { tagline: 'Keep score.', description: 'Scores.', screenshots: [], ...fields }
+  return { ready: !blocked, accepted_commit: commit.repeat(40), draft, listing: blocked ? null : draft,
+    checklist: [...(blocked ? [{ id: 'payments', label: 'Payments', done: false, automatic: true, message: 'Set up payouts first.' }] : []),
+      ...checklist(['description', 'screenshots', 'license'])] }
+}
+
+test('a payouts check belongs to the review that asked, not to the next one', async () => {
+  await withHeldPreviews(async (ui) => {
+    await ui.prepare(7)
+    await ui.answer(ui.reads[0], listingAt('a', true))
+    await ui.click('Check again')
+    await ui.click('Back')
+
+    // The same app again: the late answer neither opens it early nor replaces it.
+    await ui.prepare(7)
+    await ui.answer(ui.reads[1], listingAt('a', true))
+    assert.ok(!ui.tagline(), 'still preparing')
+    await ui.answer(ui.reads[2], listingAt('a', false))
+    assert.match(ui.doc.body.textContent, /Ready to publish/)
+    await ui.click('Back')
+
+    // Another app: only its own check settles its button.
+    await ui.prepare(7)
+    await ui.answer(ui.reads[3], listingAt('a', true))
+    await ui.click('Check again')
+    await ui.click('Back')
+    await ui.prepare(8)
+    await ui.answer(ui.reads[5], listingAt('b', true))
+    await ui.click('Check again')
+    await ui.answer(ui.reads[4], listingAt('a', false))
+    assert.equal(ui.button('Checking…')?.getAttribute('aria-disabled'), 'true')
+    assert.match(ui.doc.body.textContent, /Not ready yet/)
+    await ui.settle(() => ui.reads[6].reject(new Error('offline')))
+    assert.match(ui.doc.body.textContent, /could not be checked just now/)
+  })
+})
+
+test('an older reading of a listing never replaces a newer one', async () => {
+  await withHeldPreviews(async (ui) => {
+    await ui.prepare(7)
+    await ui.answer(ui.reads[0], listingAt('a', true))
+    await ui.appUpdated(7)
+    await ui.click('Check again')
+    await ui.answer(ui.reads[2], listingAt('b', false, { tagline: 'Newer.' }))
+    assert.match(ui.doc.body.textContent, /Ready to publish/)
+    await ui.answer(ui.reads[1], listingAt('a', true))
+    assert.match(ui.doc.body.textContent, /Ready to publish/)
+    assert.match(ui.doc.body.textContent, /Newer\./)
+
+    // Opening the listing is a read like any other: an agent's newer one wins.
+    await ui.click('Back')
+    await ui.prepare(7)
+    await ui.appUpdated(7)
+    await ui.answer(ui.reads[4], listingAt('c', true))
+    await ui.type('My words')
+    await ui.answer(ui.reads[3], listingAt('b', true))
+    assert.equal(ui.tagline().value, 'My words')
+  }, { agentStatus: { id: 'c1', running: true } })
+})
+
+test('payouts clearing never drops an image that is still being prepared', async () => {
+  for (const [label, arrived] of [
+    ['Add a banner image', '.st-edit-hero img'],
+    ['Change app icon', '.st-edit-icon img'],
+    ['Add a screenshot', '.st-edit-shot img'],
+  ]) {
+    await withHeldPreviews(async (ui) => {
+      await ui.prepare(7)
+      await ui.answer(ui.reads[0], listingAt('a', true))
+      await ui.click('Check again')
+      await ui.pick(label)
+      await ui.answer(ui.reads[1], listingAt('a', false))
+      assert.match(ui.doc.body.textContent, /Ready to publish/)
+      assert.equal(ui.button('Back to publishing').disabled, true, `${label}: still being prepared`)
+      await ui.settle(() => ui.images[0].resolve({ url: 'blob:picked' }))
+      assert.equal(ui.doc.querySelector(arrived)?.getAttribute('src'), 'blob:picked', label)
+      assert.equal(ui.button('Save listing').disabled, false)
+      assert.equal(ui.button('Back to publishing').disabled, false)
+    })
+  }
+  await withHeldPreviews(async (ui) => {
+    await ui.prepare(7)
+    await ui.answer(ui.reads[0], listingAt('a', true))
+    await ui.click('Check again')
+    await ui.pick('Add a screenshot')
+    // A newer version brings a screenshot of its own: both are kept.
+    await ui.answer(ui.reads[1], listingAt('b', false, { screenshots: [{ src: 'static/store/a.png', alt: 'Scores', label: '' }] }))
+    await ui.settle(() => ui.images[0].resolve({ url: 'blob:picked' }))
+    assert.equal(ui.doc.querySelectorAll('.st-edit-shot').length, 2)
+    await ui.pick('Add a screenshot')
+    await ui.settle(() => ui.images[1].reject(new Error('Too large.')))
+    assert.match(ui.doc.body.textContent, /Too large\./)
+  })
+})
+
+test('an image and a payouts answer that land together are both kept', async () => {
+  for (const [label, arrived] of [
+    ['Add a banner image', '.st-edit-hero img'],
+    ['Change app icon', '.st-edit-icon img'],
+    ['Add a screenshot', '.st-edit-shot img'],
+  ]) {
+    for (const imageFirst of [true, false]) {
+      await withHeldPreviews(async (ui) => {
+        await ui.prepare(7)
+        await ui.answer(ui.reads[0], listingAt('a', true))
+        await ui.click('Check again')
+        await ui.pick(label)
+        await ui.settle(() => {
+          const land = [() => ui.images[0].resolve({ url: 'blob:picked', data: 'x' }), () => ui.reads[1].resolve(listingAt('a', false))]
+          for (const settle of imageFirst ? land : land.reverse()) settle()
+        })
+        assert.equal(ui.doc.querySelector(arrived)?.getAttribute('src'), 'blob:picked', label)
+        assert.equal(ui.button('Save listing').disabled, false, label)
+      })
+    }
+  }
+})
+
+test('an image chosen as the payouts answer lands is kept, and so is its error', async () => {
+  for (const outcome of ['image', 'error']) {
+    await withHeldPreviews(async (ui) => {
+      await ui.prepare(7)
+      await ui.answer(ui.reads[0], listingAt('a', true))
+      await ui.click('Check again')
+      // One turn: the file is chosen and the answer lands before any render.
+      await ui.settle(() => {
+        const input = ui.doc.querySelector('input[aria-label="Add a banner image"]')
+        Object.defineProperty(input, 'files', { configurable: true, value: [{ name: 'a.png' }] })
+        input.dispatchEvent(new ui.doc.defaultView.Event('change', { bubbles: true }))
+        ui.reads[1].resolve(listingAt('a', false))
+      })
+      await ui.settle(() => (outcome === 'image'
+        ? ui.images[0].resolve({ url: 'blob:picked', data: 'x' })
+        : ui.images[0].reject(new Error('Too large.'))))
+      if (outcome === 'image') assert.equal(ui.doc.querySelector('.st-edit-hero img')?.getAttribute('src'), 'blob:picked')
+      else assert.match(ui.doc.body.textContent, /Too large\./)
+    })
+  }
+})
+
+test('a category chosen but not saved survives a payouts answer', async () => {
+  const choose = (ui, title) => ui.settle(() => (
+    [...ui.doc.querySelectorAll('.st-cat-chip')].find((chip) => chip.textContent === title).click()))
+  const chosen = (ui) => ui.doc.querySelector('.st-cat-chip.is-active')?.textContent
+  const other = listingAt('a', true, { category: 'productivity' })
+  other.checklist[0].message = 'Payouts are paused.'
+  for (const answer of [listingAt('a', false, { category: 'productivity' }), other]) {
+    await withHeldPreviews(async (ui) => {
+      await ui.prepare(7)
+      await ui.answer(ui.reads[0], listingAt('a', true, { category: 'productivity' }))
+      await choose(ui, 'Everyday')
+      await ui.click('Check again')
+      await ui.answer(ui.reads[1], answer)
+      assert.equal(chosen(ui), 'Everyday')
+      assert.equal(ui.button('Save listing').disabled, false)
+    })
+  }
+  // An agent's category reaches the form, or is offered beside the owner's own.
+  await withHeldPreviews(async (ui) => {
+    await ui.prepare(7)
+    await ui.answer(ui.reads[0], listingAt('a', true, { category: 'productivity' }))
+    await ui.click('Check again')
+    await ui.answer(ui.reads[1], listingAt('b', true, { category: 'everyday' }))
+    assert.equal(chosen(ui), 'Everyday')
+    await choose(ui, 'Create')
+    await ui.click('Check again')
+    await ui.answer(ui.reads[2], listingAt('c', true, { category: 'explore' }))
+    assert.equal(chosen(ui), 'Create')
+    assert.match(ui.doc.querySelector('.st-agent-conflicts').textContent, /new category.*Learn & explore/)
+  })
+})
+
+test('a screenshot that finds every slot taken waits for the owner to choose', async () => {
+  const shots = (count) => ({ screenshots: Array.from({ length: count }, (_, index) => (
+    { src: `static/store/${index}.png`, alt: `Shot ${index}`, label: '' })) })
+  const fill = async (ui) => {
+    await ui.prepare(7)
+    await ui.answer(ui.reads[0], listingAt('a', true, shots(4)))
+    await ui.click('Check again')
+    await ui.pick('Add a screenshot')
+    await ui.answer(ui.reads[1], listingAt('b', true, shots(5)))
+    await ui.settle(() => ui.images[0].resolve({ url: 'blob:picked', data: 'x' }))
+    assert.equal(ui.doc.querySelectorAll('.st-edit-shot').length, 5)
+    assert.equal(ui.doc.querySelector('.st-edit-held img').getAttribute('src'), 'blob:picked')
+  }
+  await withHeldPreviews(async (ui) => {
+    await fill(ui)
+    await ui.type('My words')
+    assert.equal(ui.button('Save listing').disabled, true, 'saving would lose the new one')
+    await ui.settle(() => ui.doc.querySelector('[aria-label="Remove screenshot 2"]').click())
+    assert.equal(ui.doc.querySelector('.st-edit-held'), null)
+    const images = [...ui.doc.querySelectorAll('.st-edit-shot img')].map((image) => image.getAttribute('src'))
+    assert.equal(images.length, 5)
+    assert.equal(images.at(-1), 'blob:picked')
+    await ui.click('Save listing')
+    await ui.answer(ui.reads[2], listingAt('b', true, shots(5)))
+    assert.equal(ui.saves[0][1].screenshots.length, 5)
+  })
+  await withHeldPreviews(async (ui) => {
+    await fill(ui)
+    await ui.click('Don’t add it')
+    assert.equal(ui.doc.querySelector('.st-edit-held'), null)
+    assert.equal(ui.doc.querySelectorAll('.st-edit-shot').length, 5)
+  })
+})
+
+test('a listing whose payouts could not be checked can still be published, and says so', async () => {
+  // Möbius holds the listing back only on a real no; while it is unknown the
+  // listing is ready and still carries the item.
+  const unknown = { ...listingAt('a', true), ready: true }
+  unknown.listing = unknown.draft
+  unknown.checklist[0].message = 'Möbius couldn’t check whether you can be paid.'
+  const stage = (ui) => ui.doc.querySelector('.st-listing-review-top span').textContent
+  await withHeldPreviews(async (ui) => {
+    await ui.prepare(7)
+    await ui.answer(ui.reads[0], unknown)
+    assert.equal(stage(ui), 'Payouts not checked')
+    // jsdom calls the page unfocused once a focused button is removed; browsers don't.
+    ui.doc.hasFocus = () => true
+    assert.ok(ui.doc.querySelector('.st-publisher-repository-name input'), 'the repository can be named')
+    assert.ok(ui.button('Publish…'))
+    // A failed check keeps the button, its focus and the way to publish.
+    ui.button('Check again').focus()
+    await ui.click('Check again')
+    assert.equal(ui.doc.activeElement.textContent, 'Checking…')
+    await ui.click('Checking…')
+    assert.equal(ui.reads.length, 2, 'one check at a time')
+    await ui.settle(() => ui.reads[1].reject(new Error('offline')))
+    assert.match(ui.doc.querySelector('[role="alert"]').textContent, /could not be checked just now/)
+    assert.equal(ui.doc.activeElement.textContent, 'Check again')
+    // A real no holds the listing back; not knowing again puts it on offer.
+    await ui.click('Check again')
+    await ui.answer(ui.reads[2], listingAt('a', true))
+    assert.equal(stage(ui), 'Not ready yet')
+    assert.equal(ui.button('Publish…'), undefined)
+    assert.ok(ui.doc.querySelector('.st-listing-review').contains(ui.doc.activeElement), 'focus stays in the review')
+    await ui.click('Check again')
+    await ui.answer(ui.reads[3], unknown)
+    assert.equal(stage(ui), 'Payouts not checked')
+    await ui.click('Check again')
+    await ui.answer(ui.reads[4], listingAt('a', false))
+    assert.equal(stage(ui), 'Ready to publish')
+    assert.equal(ui.button('Check again'), undefined)
+  })
+})
+
+test('Check again keeps keyboard focus while it waits and after it fails', async () => {
+  await withHeldPreviews(async (ui) => {
+    await ui.prepare(7)
+    await ui.answer(ui.reads[0], listingAt('a', true))
+    const check = ui.button('Check again')
+    check.focus()
+    await ui.click('Check again')
+    assert.equal(check.disabled, false, 'a disabled button would drop focus to the page')
+    await ui.click('Checking…')
+    assert.equal(ui.reads.length, 2, 'waiting, it asks nothing more')
+    await ui.settle(() => ui.reads[1].reject(new Error('offline')))
+    assert.ok(ui.doc.activeElement === check)
+    await ui.click('Check again')
+    assert.equal(ui.reads.length, 3)
+  })
+})
+
+test('a banner that can’t be used is still to do; a left-out one is not', async () => {
+  const { ListingChecklist } = await loadUi('ListingEditor.jsx')
+  await withDom(async (dom, root) => {
+    const doc = dom.window.document
+    const show = (done) => act(async () => root.render(React.createElement(ListingChecklist, {
+      checklist: [...listingAt('a', true).checklist,
+        { id: 'hero', label: 'Banner image', optional: true, done, message: done ? '' : 'The banner image is missing.' }],
+      agentBusy: false, onAgent() {}, onViewAgent() {},
+    })))
+    await show(false)
+    assert.match(doc.body.textContent, /2 of 5 still needed/)
+    assert.match(doc.body.textContent, /Do it all with an agent/)
+    assert.doesNotMatch(doc.body.textContent, /What’s left is about your payouts/)
+    await show(true)
+    assert.match(doc.body.textContent, /1 of 4 still needed/)
+    assert.doesNotMatch(doc.body.textContent, /Do it all with an agent/)
+    assert.match(doc.body.textContent, /What’s left is about your payouts/)
+  })
+  await rm(buildDir, { recursive: true, force: true })
+})
