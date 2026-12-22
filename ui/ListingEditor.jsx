@@ -148,8 +148,9 @@ export function ListingEditor({
 }) {
   const [imageError, setImageError] = useState('')
   const [preparing, setPreparing] = useState('')
-  // A prepared screenshot that isn't in the draft yet. It waits for a free
-  // slot: a newer listing can fill the last one while the image is prepared.
+  // A prepared screenshot that isn't in the draft yet, under the key it will
+  // have there. It waits for a free slot: a newer listing can fill the last one
+  // while the image is prepared.
   const [readyShot, setReadyShot] = useState(null)
   const pickSession = useRef(0)
   useEffect(() => () => { pickSession.current += 1 }, [])
@@ -181,15 +182,19 @@ export function ListingEditor({
     screenshots: current.screenshots.map((shot) => (shot.key === key ? { ...shot, ...patch } : shot)),
   }))
   const shots = draft.screenshots
-  const shotHeld = !!readyShot && shots.length >= MAX_SCREENSHOTS
+  const shotAdded = !!readyShot && shots.some((shot) => shot.key === readyShot.key)
+  const shotHeld = !!readyShot && !shotAdded && shots.length >= MAX_SCREENSHOTS
   useEffect(() => {
-    if (!readyShot || shots.length >= MAX_SCREENSHOTS) return
-    setReadyShot(null)
-    setDraft((current) => ({
-      ...current,
-      screenshots: [...current.screenshots, { key: `new-${Date.now()}`, ...readyShot, alt: '', label: '' }],
-    }))
-  }, [readyShot, shots.length])
+    if (!readyShot) return
+    // It stops waiting only once the draft shows it.
+    if (shotAdded) { setReadyShot(null); return }
+    // Whether there is room is asked of the very draft it is added to, which
+    // can be newer than the one on screen.
+    setDraft((current) => (
+      current.screenshots.length >= MAX_SCREENSHOTS || current.screenshots.some((shot) => shot.key === readyShot.key)
+        ? current
+        : { ...current, screenshots: [...current.screenshots, readyShot] }))
+  }, [readyShot, shotAdded, shots])
   const overLimit = utf8Length(draft.tagline.trim()) > TAGLINE_MAX
     || utf8Length(draft.description.trim()) > DESCRIPTION_MAX
     || shots.some((shot) => utf8Length(shot.alt.trim()) > ALT_MAX || utf8Length(shot.label.trim()) > CAPTION_MAX)
@@ -264,7 +269,8 @@ export function ListingEditor({
           ))}
           {shots.length < MAX_SCREENSHOTS ? (
             <ImagePicker label="Add a screenshot" className="st-edit-add" disabled={busy}
-                         onPick={(file) => pick('shot', file, setReadyShot)}>
+                         onPick={(file) => pick('shot', file, (image) => (
+                           setReadyShot({ key: `new-${Date.now()}`, ...image, alt: '', label: '' })))}>
               <Plus width="20" height="20" aria-hidden="true" />
               <span>{preparing === 'shot' ? 'Preparing…' : 'Add screenshot'}</span>
             </ImagePicker>

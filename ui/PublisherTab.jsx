@@ -820,7 +820,11 @@ export function PublisherTab({
                 <ListingEditor
                   key={`${candidate.id}:${editorEpoch}`}
                   draft={draft}
-                  setDraft={(change) => writeDraft(change(openRef.current.draft), true)}
+                  setDraft={(change) => {
+                    const { draft: current } = openRef.current
+                    const next = change(current)
+                    if (next !== current) writeDraft(next, true)
+                  }}
                   app={candidate}
                   licensing={licensing}
                   detailsNeedAgent={(preview.checklist || []).some((item) => (
