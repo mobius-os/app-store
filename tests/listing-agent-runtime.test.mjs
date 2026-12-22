@@ -267,3 +267,70 @@ test('the License row leads to the owner’s picker and never shows agent work',
 })
 
 test.after(() => rm(buildDir, { recursive: true, force: true }))
+
+test('a payouts answer is asked again without losing edits, and never handed to an agent', async () => {
+  const { PublisherTab } = await loadUi('PublisherTab.jsx')
+  await withDom(async (dom, root) => {
+    const doc = dom.window.document
+    const app = { id: 7, name: 'Scorekeeper', slug: 'scorekeeper', source_dir: '/data/apps/scorekeeper' }
+    const requests = []
+    const payments = (message) => ({ id: 'payments', label: 'Payments', done: false, automatic: true, message })
+    const draft = { tagline: 'Keep score.', description: 'Scores.', screenshots: [] }
+    const at = (list) => ({ ready: list.every((item) => item.done), accepted_commit: 'a'.repeat(40), draft,
+      listing: list.every((item) => item.done) ? draft : null, checklist: list })
+    const all = ['description', 'screenshots', 'license']
+    let preview = at([payments('Set up payouts first.'), ...checklist(['screenshots', 'license'])])
+    const buttons = (label) => [...doc.querySelectorAll('button')].filter(b => b.textContent.trim() === label)
+    async function click(label) {
+      const [button] = buttons(label)
+      assert.ok(button, label)
+      await act(async () => button.click())
+    }
+    const tagline = () => doc.querySelector('.st-edit-field > input')
+    await act(async () => root.render(React.createElement(inLibrary(PublisherTab), {
+      installed: [app], identity: { linked: true }, viewer: { github: { connected: true, login: 'owner' } },
+      onRefreshPublicationStates() {},
+      onListingAgent: async (...args) => { requests.push(args); return null },
+      onListingAgentStatus: async () => null,
+      onPreviewLocal: async () => { if (preview instanceof Error) throw preview; return preview },
+    })))
+    await click('Publish an app')
+    await click('Prepare listing')
+    await click('Do it all with an agent')
+    assert.match(requests[0][1], /Add description/)
+    assert.doesNotMatch(requests[0][1], /payouts/i)
+
+    // Only the payouts are left: nothing here is an agent's to do.
+    preview = at([payments('Set up payouts first.'), ...checklist(all)])
+    await click('Back')
+    await click('Prepare listing')
+    assert.equal(buttons('Do it all with an agent').length, 0)
+    assert.match(doc.body.textContent, /What’s left is about your payouts/)
+
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(tagline(), 'My words')
+      tagline().dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+    })
+    const blocked = preview
+    preview = new Error('offline')
+    await click('Check again')
+    assert.match(doc.body.textContent, /could not be checked just now/)
+    assert.match(doc.body.textContent, /Set up payouts first/)
+
+    // The same version, now with another answer: unknown, then yes.
+    preview = at([payments('Möbius couldn’t check whether you can be paid.'), ...checklist(all)])
+    assert.equal(preview.accepted_commit, blocked.accepted_commit)
+    await click('Check again')
+    assert.match(doc.body.textContent, /couldn’t check whether you can be paid/)
+    assert.doesNotMatch(doc.body.textContent, /could not be checked just now|Ready to publish/)
+    preview = at(checklist(all))
+    await click('Check again')
+    assert.equal(buttons('Check again').length, 0)
+    assert.match(doc.body.textContent, /Ready to publish/)
+    assert.equal(tagline().value, 'My words', 'unsaved edits stay open')
+    assert.equal(buttons('Save listing')[0].disabled, false)
+    await click('Back to publishing')
+    assert.match(doc.body.textContent, /Publish this version/)
+  })
+  await rm(buildDir, { recursive: true, force: true })
+})

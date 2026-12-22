@@ -42,10 +42,13 @@ function ImagePicker({ label, onPick, disabled, children, className = '' }) {
 // for show its progress instead of a second request, and asking for another
 // part adds that part to the same agent's chat. The license is the owner's
 // own choice: its row leads to the editor's picker (`onChooseLicense`, given
-// only while that picker is shown) and is never handed to an agent.
-export function ListingChecklist({ checklist, agentBusy, agent = null, onAgent, onViewAgent, onChooseLicense }) {
+// only while that picker is shown) and is never handed to an agent. The
+// payments item is about the owner's payouts, which nothing in the listing
+// settles: its row asks again (`payments`: `{ checking, failed, onCheck }`).
+export function ListingChecklist({ checklist, agentBusy, agent = null, onAgent, onViewAgent, onChooseLicense, payments = null }) {
   const required = checklist.filter((item) => !item.optional)
   const done = required.filter((item) => item.done).length
+  const onlyPayments = done < required.length && required.every((item) => item.done || item.id === 'payments')
   const parts = agent?.parts || []
   const working = (id) => !!agent && (parts.includes('all') || parts.includes(id))
   // Möbius refuses new requests while the agent's question card is open.
@@ -61,25 +64,29 @@ export function ListingChecklist({ checklist, agentBusy, agent = null, onAgent, 
               ? (agent.awaitingOwner
                 ? 'The agent has a question for you in its chat.'
                 : 'An agent is working on this listing. Its parts appear here as it finishes them.')
-              : 'Fill these in below, or hand any part to an agent.'}
+              : onlyPayments
+                ? 'The listing itself is done. What’s left is about your payouts.'
+                : 'Fill these in below, or hand any part to an agent.'}
           </span>
         </div>
-        <div className="st-checklist-actions">
-          {agent ? (
-            <button type="button" className={`st-btn ${agent.awaitingOwner ? 'st-btn-primary' : 'st-btn-secondary'} st-agent-status`}
-                    onClick={onViewAgent}>
-              {agent.awaitingOwner ? null : <span className="st-agent-pulse" aria-hidden="true" />}
-              {agent.awaitingOwner ? 'Answer the agent' : 'View agent work'}
-            </button>
-          ) : null}
-          {!parts.includes('all') ? (
-            <button type="button" className="st-btn st-btn-secondary" disabled={askDisabled}
-                    onClick={() => onAgent('')}>
-              <Sparkles width="16" height="16" aria-hidden="true" />
-              {agentBusy ? 'Opening agent…' : agent ? 'Do the rest too' : 'Do it all with an agent'}
-            </button>
-          ) : null}
-        </div>
+        {agent || !onlyPayments ? (
+          <div className="st-checklist-actions">
+            {agent ? (
+              <button type="button" className={`st-btn ${agent.awaitingOwner ? 'st-btn-primary' : 'st-btn-secondary'} st-agent-status`}
+                      onClick={onViewAgent}>
+                {agent.awaitingOwner ? null : <span className="st-agent-pulse" aria-hidden="true" />}
+                {agent.awaitingOwner ? 'Answer the agent' : 'View agent work'}
+              </button>
+            ) : null}
+            {!parts.includes('all') && !onlyPayments ? (
+              <button type="button" className="st-btn st-btn-secondary" disabled={askDisabled}
+                      onClick={() => onAgent('')}>
+                <Sparkles width="16" height="16" aria-hidden="true" />
+                {agentBusy ? 'Opening agent…' : agent ? 'Do the rest too' : 'Do it all with an agent'}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
       <ul>
         {checklist.map((item) => {
@@ -94,8 +101,16 @@ export function ListingChecklist({ checklist, agentBusy, agent = null, onAgent, 
                   {item.label}{item.optional ? <small> · optional</small> : null}
                 </span>
                 {!item.done && item.message ? <span className="st-check-note">{item.message}</span> : null}
+                {!item.done && item.id === 'payments' && payments?.failed ? (
+                  <span className="st-check-note" role="alert">This could not be checked just now. Try again in a moment.</span>
+                ) : null}
               </div>
-              {item.done || automatic ? <span /> : item.id === 'license' ? (
+              {!item.done && item.id === 'payments' && payments ? (
+                <button type="button" className="st-check-agent" disabled={payments.checking} aria-busy={payments.checking}
+                        aria-label={`${item.label}: check again`} onClick={payments.onCheck}>
+                  {payments.checking ? 'Checking…' : 'Check again'}
+                </button>
+              ) : item.done || automatic ? <span /> : item.id === 'license' ? (
                 onChooseLicense ? (
                   <button type="button" className="st-check-agent" onClick={onChooseLicense}>
                     Choose below

@@ -132,6 +132,7 @@ function AgentConflicts({ conflicts, onResolve }) {
 // chooser's heading or a published app's name, and the listing review itself.
 export const publishStepHeading = root => root.querySelector('.st-publisher [data-publish-step-heading]')
 const listingReview = root => root.querySelector('.st-listing-review')
+const paymentsItem = preview => (preview?.checklist || []).find((item) => item.id === 'payments' && !item.done)
 
 export function PublisherTab({
   installed,
@@ -215,6 +216,8 @@ export function PublisherTab({
   // focus where the person is.
   const reviewReturnRef = useRef(null)
   const [reviewFocus, setReviewFocus] = useState(null)
+  // The app whose payout check is being asked again, and whether that failed.
+  const [paymentsCheck, setPaymentsCheck] = useState(null)
   useLayoutEffect(() => {
     if (!reviewFocus || !document.hasFocus()) return
     focusTransition(publisherRef.current, reviewFocus)
@@ -388,6 +391,7 @@ export function PublisherTab({
     setCandidate(app)
     setReviewFocus({ destination: listingReview })
     setAgentRun(null)
+    setPaymentsCheck(null)
     setAgentConflicts({})
     onListingAgentStatus?.(app).then((status) => {
       if (liveRef.current.candidate?.id !== app.id) return
@@ -466,6 +470,7 @@ export function PublisherTab({
     setDraft(null)
     setSaveError('')
     setAgentRun(null)
+    setPaymentsCheck(null)
     setAgentConflicts({})
   }
 
@@ -498,16 +503,23 @@ export function PublisherTab({
 
   // A newer accepted listing (the agent applied a part) merges into the open
   // form: untouched fields take it, the owner's edits stay. Skipped while a
-  // save is in flight, whose own reload is authoritative.
+  // save is in flight, whose own reload is authoritative. The same version is
+  // taken again only for a new payouts answer, which no version carries.
+  // Returns the preview it read, or null when that failed.
   async function refreshListingFromSource(app) {
     const epoch = saveEpochRef.current
-    if (liveRef.current.saving) return
+    if (liveRef.current.saving) return null
     let result
     try {
       result = await onPreviewLocal?.(app.id)
     } catch {
-      return
+      return null
     }
+    adoptListing(app, result, epoch)
+    return result || null
+  }
+
+  function adoptListing(app, result, epoch) {
     const live = liveRef.current
     if (!result || live.candidate?.id !== app.id || live.saving || epoch !== saveEpochRef.current) return
     if (!live.preview) {
@@ -515,7 +527,8 @@ export function PublisherTab({
       showPreview(app, result)
       return
     }
-    if (String(result.accepted_commit || '') === String(live.preview.accepted_commit || '')) return
+    if (String(result.accepted_commit || '') === String(live.preview.accepted_commit || '')
+      && paymentsItem(result)?.message === paymentsItem(live.preview)?.message) return
     if (!live.draft) {
       showPreview(app, result)
       return
@@ -536,6 +549,18 @@ export function PublisherTab({
     // A listing that just became ready opens on Publish, unless that would
     // hide edits the owner has not saved.
     if (merged.dirty) setEditing(true)
+  }
+
+  async function checkPaymentsAgain() {
+    const app = candidate
+    if (!app || paymentsCheck?.checking) return
+    setPaymentsCheck({ appId: app.id, checking: true, failed: false })
+    const result = await refreshListingFromSource(app)
+    setPaymentsCheck({ appId: app.id, checking: false, failed: !result })
+    // The button goes with its row, so focus moves to the review it was in.
+    if (result && !paymentsItem(result) && liveRef.current.candidate?.id === app.id) {
+      setReviewFocus({ destination: listingReview })
+    }
   }
 
   function resolveAgentConflict(field, useAgent) {
@@ -608,7 +633,7 @@ export function PublisherTab({
 
   function askAgentForListing(focus) {
     const missing = (preview?.checklist || [])
-      .filter((item) => !item.done && item.message && item.id !== 'license')
+      .filter((item) => !item.done && item.message && item.id !== 'license' && item.id !== 'payments')
       .map((item) => `${item.label}: ${item.message}`)
       .join(' ')
     askAgent(focus ? '' : missing, focus)
@@ -758,7 +783,12 @@ export function PublisherTab({
               <ListingChecklist checklist={preview.checklist || []} agentBusy={askingAgent}
                                 agent={agentActive ? agentRun : null}
                                 onAgent={askAgentForListing} onViewAgent={viewAgent}
-                                onChooseLicense={typeof draft?.license === 'string' ? chooseLicense : null} />
+                                onChooseLicense={typeof draft?.license === 'string' ? chooseLicense : null}
+                                payments={{
+                                  checking: saving || (paymentsCheck?.appId === candidate.id && paymentsCheck.checking),
+                                  failed: paymentsCheck?.appId === candidate.id && paymentsCheck.failed,
+                                  onCheck: checkPaymentsAgain,
+                                }} />
               <AgentConflicts conflicts={agentConflicts} onResolve={resolveAgentConflict} />
               {draft ? (
                 <ListingEditor
