@@ -127,21 +127,7 @@ test('scheduled and broad access is summarized next to Get and installs in one t
   try {
     await show([daily, { id: 'agent_role', title: 'Run AI agents', text: 'Runs agents.' }], { job: 'report.py', cron: '0 10 * * *' })
     assert.match(doc.querySelector('.st-dh .st-detail-note').textContent, /Runs daily at 10:00 and can run AI agents/)
-    const access = doc.getElementById('st-detail-access')
-    const region = doc.getElementById('st-detail-access-body')
-    const jumpStates = []
-    access.scrollIntoView = () => jumpStates.push(region.hidden)
-    const jump = () => act(async () => doc.querySelector('.st-install-access-link').click())
-    assert.equal(region.hidden, true)
-    await jump()
-    assert.ok(doc.activeElement === access)
-    assert.equal(region.hidden, false)
-    assert.deepEqual(jumpStates, [false], 'scroll measures the expanded listing, not the folded one')
-    await jump()
-    assert.deepEqual(jumpStates, [false, false], 'the shortcut also scrolls when access is already open')
-    await act(async () => access.click())
-    assert.equal(region.hidden, true)
-    assert.deepEqual(jumpStates, [false, false], 'using the disclosure itself does not replay the jump')
+    assert.doesNotMatch(doc.body.textContent, /What it can access/, 'the page does not repeat the list the platform shows')
     // The Store adds no second confirmation of its own: the platform asks
     // which access to allow when the app first opens.
     await act(async () => cta().click())
@@ -152,6 +138,8 @@ test('scheduled and broad access is summarized next to Get and installs in one t
     await act(async () => cta().click())
     assert.equal(doc.querySelector('[aria-modal]'), null)
     assert.equal(installs.length, 2)
+    await show([{ id: 'storage', title: 'Use shared memory', text: 'Reads memory.', critical: false }])
+    assert.match(doc.querySelector('.st-dh .st-detail-note').textContent, /1 permission requested/, 'a short plain list keeps its count too')
   } finally {
     await act(async () => root.unmount()); restore()
     await rm(buildDir, { recursive: true, force: true })

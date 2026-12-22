@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Check, ChevronDown, ChevronLeft, ChevronRight, Code, Flag, SavedFilledXs, SavedXs, Share, ShieldCheck, X } from '@openai/apps-sdk-ui/components/Icon'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Code, Flag, SavedFilledXs, SavedXs, Share, X } from '@openai/apps-sdk-ui/components/Icon'
 import { appLifecycleFor, busyLabelForAction, catalogCategory, catalogKind, catalogPublisher, checkedInstallDigest, communityFeedbackOf, formatDownloadSize, storeCategory, hasAccessRows, isTrustedHost, MISSING_ACCESS_ROWS, recoveryNote, scheduleSummary, showsSnapshotManifest, sourceAvailabilityStatus, shortDate, storeDisplayName } from '../domain.js'
-import { CapabilityContract, capabilityRows } from './CapabilityContract.jsx'
 import { CategoryIcon } from './CategoryBrowse.jsx'
 import { IconBox, installedIconUrl } from './IconBox.jsx'
 import { CommunityFeedback, StarIcon } from './CommunityFeedback.jsx'
@@ -120,7 +119,6 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
       : (!storeInstalled || lifecycle.setupNeedsAttention)
   )
   const canOpenSetup = showSetup && (setup.scope === 'system' || storeInstalled)
-  const accessChanged = capabilityReview?.status === 'changed' || capabilityReview?.status === 'refused'
   const sourceCheck = storeInstalled ? updateChecks[storeInstalled.id] : null
   // Only the source check supplies the candidate label; the listing and the
   // pending Git revision can disagree, including same-version source updates.
@@ -149,32 +147,6 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
     return () => { live = false }
   }, [item.manifest_url, changesFrom, token])
   const checkedAt = checkedAtText(sourceCheck?.checkedAt)
-  const [accessOpen, setAccessOpen] = useState(accessChanged)
-  const accessToggle = useRef(null)
-  const accessJumpPending = useRef(false)
-  const focusAccess = useCallback(() => {
-    accessToggle.current?.scrollIntoView({ block: 'start' })
-    accessToggle.current?.focus({ preventScroll: true })
-  }, [])
-  const revealAccess = () => {
-    if (accessOpen) { focusAccess(); return }
-    accessJumpPending.current = true
-    setAccessOpen(true)
-  }
-  // Scroll to the access details only after
-  // opening it, when its permission rows contribute to the scroll range.
-  useLayoutEffect(() => {
-    if (!accessOpen || !accessJumpPending.current) return
-    accessJumpPending.current = false
-    focusAccess()
-  }, [accessOpen, focusAccess])
-  const accessRows = capabilityReview?.preview?.access_rows
-    ? capabilityRows(capabilityReview.preview.access_rows, capabilityReview.preview.capability_contract)
-    : null
-  const sensitiveCount = accessRows ? accessRows.filter(row => row.critical).length : 0
-  const accessSummary = !accessRows ? 'Checked by your Möbius before anything is installed.'
-    : !accessRows.length ? 'No special access.'
-      : `${accessRows.length} ${accessRows.length === 1 ? 'permission' : 'permissions'}`
   const verifiedRows = checkedDigest ? capabilityReview.preview.access_rows : []
   const runsAgents = verifiedRows.some(row => ['agent_role', 'agent_start'].includes(row.id))
   const backgroundText = scheduleText || (checkedDigest && capabilityReview.preview.capability_contract.background
@@ -184,15 +156,6 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
     ? `${backgroundText}${runsAgents ? ' and can run AI agents' : ''}.`
     : permissionCount ? `${permissionCount} ${permissionCount === 1 ? 'permission requested' : 'permissions requested'}.`
       : 'No special permissions requested.'
-  const plainAccessCount = !!permissionCount && !backgroundText
-    && !checkingInstall && !retryAccess && capabilityReview?.status !== 'refused'
-  // Before installing, a short plain list answers "is this safe?" without a
-  // tap: up to three ordinary rows start open. Background work, sensitive or
-  // longer lists, and installed apps start folded unless their access changed.
-  const accessAutoOpen = plainAccessCount && !storeInstalled && accessRows.length <= 3 && !sensitiveCount
-  useEffect(() => {
-    setAccessOpen(accessChanged || accessAutoOpen)
-  }, [item?.id, accessChanged, accessAutoOpen])
   // Until a live manifest arrives (the access preview reads one), the bundled
   // snapshot's version must not look authoritative.
   const catalogVersion = m === item.manifest && showsSnapshotManifest(item)
@@ -353,15 +316,14 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
             {storeInstalled && (shared?.access === 'removed' || sourceRemoved) ? (
               <SharedAccessRemoved shared={shared} onUninstall={() => onUninstall(storeInstalled)} />
             ) : null}
-            {isFreshInstall && !accessAutoOpen ? (
+            {/* One line only: the platform lists the access and asks for it when the
+                app first opens, so the page does not repeat the list. */}
+            {isFreshInstall ? (
               <div className="st-detail-note is-install-access">
                 <strong role="status">{checkingInstall ? 'Checking this app’s access before installing.'
                   : retryAccess ? (capabilityReview?.status === 'error' ? 'Couldn’t verify access. Nothing was installed.' : MISSING_ACCESS_ROWS)
                     : installAccessHeading}</strong>
-                {capabilityReview?.status === 'refused' ? <span role="alert">Access changed. Nothing was installed.</span> : null}
-                {permissionCount ? <button type="button" className="st-see st-install-access-link" onClick={revealAccess}>
-                  View {permissionCount === 1 ? 'permission' : `all ${permissionCount} permissions`}
-                </button> : null}
+                {capabilityReview?.status === 'refused' ? <span role="alert">Access changed. Nothing was installed. Tap Get to try again.</span> : null}
               </div>
             ) : null}
             {isFreshInstall && installError ? (
@@ -373,41 +335,6 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
             ) : null}
           </div>
         </header>
-
-        <section className={`st-sec st-access-sec${accessChanged ? ' is-attention' : ''}${accessOpen ? ' is-open' : ''}`} aria-labelledby="st-detail-access">
-          <h2 className="st-access-head">
-            <button ref={accessToggle} type="button" id="st-detail-access" className="st-access-summary"
-              aria-expanded={accessOpen} aria-controls="st-detail-access-body" onClick={() => setAccessOpen(open => !open)}>
-              <span className="st-access-summary-text">
-                <span className="st-sh-title">What it can access</span>
-                <span className="st-sh-sub">{accessChanged ? 'This version asks for different access.' : accessSummary}</span>
-                <span className="st-access-badges">
-                  {sensitiveCount ? <StatusBadge tone="warning">{sensitiveCount} sensitive</StatusBadge> : null}
-                  {hasUpdate && sourceCheck?.accessChange === 'widens' ? <StatusBadge tone="warning">Update requests broader access</StatusBadge>
-                    : hasUpdate && sourceCheck?.accessChange === 'changed' ? <StatusBadge tone="warning">Update changes access</StatusBadge> : null}
-                </span>
-              </span>
-              <ChevronDown className="st-access-chev" width={20} height={20} aria-hidden="true" />
-            </button>
-          </h2>
-          <div id="st-detail-access-body" className="st-access" hidden={!accessOpen}>
-            <p className="st-access-note is-lead">Checked by your Möbius before anything is installed.</p>
-            <CapabilityContract review={capabilityReview} onRetry={onRetryCapabilityReview} isInstalled={!!storeInstalled} />
-            {/* The platform's "Run on a schedule" row above already says when it runs. */}
-            {scheduleText && capabilityReview.preview.capability_contract.background.user_configurable ? (
-              <p className="st-access-note">You can change the time in the app.</p>
-            ) : null}
-            {m.runtime?.esm_deps?.length > 0 ? (
-              <p className="st-access-note">Loads {m.runtime.esm_deps.length === 1 ? 'one library' : `${m.runtime.esm_deps.length} libraries`} from esm.sh on first open: {m.runtime.esm_deps.join(', ')}.</p>
-            ) : null}
-            {!storeInstalled ? (
-              <p className="st-access-note is-reassure">
-                <ShieldCheck width={16} height={16} aria-hidden="true" />
-                <span>You confirm access before anything installs. Uninstall anytime; its data is kept for 7 days.</span>
-              </p>
-            ) : null}
-          </div>
-        </section>
 
         {detailFeedback?.rating_count || releasedAt ? (
         <div className="st-strip">

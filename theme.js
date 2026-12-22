@@ -2326,7 +2326,6 @@ export const CSS = `
 .st-dh .st-hero-icon { width: 104px; height: 104px; border-radius: 24px; flex: none; box-shadow: 0 0 0 1px var(--border); }
 .st-dh-text { min-width: 0; flex: 1; }
 .st-dh .st-detail-note { margin-top: 12px; grid-column: 1 / -1; }
-.st-detail-note .st-install-access-link { justify-self: start; padding: 0; color: var(--st-link); font-size: inherit; min-height: 44px; }
 .st-dh p.st-detail-note.is-recovery { margin: 8px 0 0; color: var(--muted); }
 .st-dh-name { margin: 0; font-size: 30px; line-height: 1.1; font-weight: 700; letter-spacing: -.035em; }
 .st-dh-meta { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; margin: 4px 0 2px; min-height: 30px; grid-column: 2; }
@@ -2395,18 +2394,7 @@ button.st-dh-dev:hover { text-decoration: underline; }
 .st-wn-list time { margin-left: 8px; color: var(--muted); font-size: 12px; opacity: .8; white-space: nowrap; }
 .st-wn-all { margin-top: 10px; font-size: 14px; }
 .st-detail-v2 .st-detail-desc { font-size: 15px; color: var(--muted); margin: 0; }
-/* What it can access: one divided list, not cards inside a box. A change
-   to an app's access keeps a highlighted outline so it is not missed. */
-.st-access { padding: 0; }
-.st-access .st-capability-list { gap: 0; }
-.st-access .st-permission-row { margin: 0; padding: 12px 0; border: 0; border-top: 1px solid var(--border); border-radius: 0; background: none; }
-.st-access .st-capability-list > .st-permission-row:first-child { border-top: 0; }
-.st-sec.is-attention .st-access { padding: 6px 20px 14px; border: 1px solid var(--st-warning); border-radius: 16px; }
-.st-access-note { margin: 10px 0 0; color: var(--muted); font-size: 14px; }
-.st-access-note.is-lead { margin: 0 0 4px; }
-.st-access-note.is-reassure { display: flex; gap: 8px; align-items: flex-start; margin-top: 14px; font-size: 13.5px; line-height: 1.45; }
-.st-access-note.is-reassure svg { flex: none; margin-top: 1px; color: var(--green, var(--st-link)); }
-/* Permissions fold at the end of the app page; the button is the section head. */
+/* Folded sections on the app page (What's new, Update source); the summary is the section head. */
 .st-access-head { margin: 0; font: inherit; }
 .st-access-summary {
   width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 16px;
@@ -2416,13 +2404,8 @@ button.st-dh-dev:hover { text-decoration: underline; }
 .st-access-summary-text { display: grid; gap: 2px; min-width: 0; }
 .st-access-summary .st-sh-title { display: block; font-size: 18px; }
 .st-access-chev { flex: none; color: var(--muted); transition: transform .2s ease; }
-.st-access-sec.is-open .st-access-summary { border-bottom-color: transparent; }
-.st-access-sec.is-open .st-access-chev { transform: rotate(180deg); }
-.st-access-sec.is-open > .st-access { padding-top: 4px; padding-bottom: 8px; }
-.st-access[hidden] { display: none; }
 @media (hover: hover) { .st-access-summary:hover .st-sh-title { color: var(--st-link); } }
 .st-access-summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
-.st-access-sec.is-attention .st-access-summary .st-sh-sub { color: var(--st-warning-text); }
 @media (prefers-reduced-motion: reduce) { .st-access-chev { transition: none; } }
 .st-detail-v2 .st-community-feedback { margin-top: 40px; padding-top: 0; border-top: 0; }
 .st-detail-v2 .st-community-feedback h2 { font-size: 22px; }
@@ -2901,7 +2884,6 @@ button.st-dh-dev:hover { text-decoration: underline; }
   .st-detail-v2 .st-community-feedback { margin-top: 32px; }
   .st-info-row { padding: 11px 0; }
   .st-info-links { margin-top: 12px; }
-  .st-access .st-permission-row { padding: 12px 0; }
   .st-scroll.is-detail { padding-bottom: 40px; }
 }
 /* A long About folds to a few lines on phones, with More to read the rest. */
@@ -3038,13 +3020,6 @@ button.st-pv-go:focus-visible { outline: 2px solid var(--accent); outline-offset
 }
 .st-card-update-summary .st-access-widening-icon { flex: none; }
 .st-fcard-copy > .st-status-badge { margin-top: 7px; }
-.st-access-badges:not(:empty) { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
-@media (min-width: 681px) {
-  .st-access-sec .st-access-summary-text { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-  .st-access-sec .st-access-summary-text > .st-sh-title { flex-basis: 100%; }
-  .st-access-sec .st-sh-sub, .st-access-sec .st-access-badges:not(:empty) { margin-top: 0; }
-}
-.st-detail-v2 .st-access-sec { margin-top: 12px; }
 .st-detail-gallery[data-single] .st-shot { max-width: 100%; }
 .st-detail-gallery[data-single] .st-shot[data-state="ready"] .st-detail-gallery-image {
   height: auto; width: auto; max-width: 100%; max-height: min(60vh, 560px);

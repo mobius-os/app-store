@@ -2727,26 +2727,18 @@ test('successful updates clear stale git update checks and inline errors', async
   assert.doesNotMatch(detailSource, /isUpdate: true|onReviewUpdate/, 'app details do not submit or review an update directly')
 })
 
-test('app details show access beside the main action and keep source information secondary', async () => {
+test('app details leave the access list to first-open consent and keep source information secondary', async () => {
   const source = await readFile(join(root, '..', 'ui', 'DetailView.jsx'), 'utf8')
-  const similar = source.indexOf('id="st-detail-similar"')
-  const access = source.indexOf('>What it can access</span>')
-  const capability = source.indexOf('<CapabilityContract', access)
   const links = source.indexOf('className="st-info-links"')
   const disclosure = source.indexOf('className="st-technical-details"')
-  // Access is discoverable before related apps and folded unless it changed.
   const cta = source.indexOf('className="st-dh-acts"')
   assert.ok(cta >= 0)
-  assert.ok(access > cta && similar > access)
-  assert.match(source, /sensitiveCount.*sensitive/)
-  assert.ok(capability > access)
-  assert.ok(links > capability)
+  // The platform lists an app's access when it first opens; the page keeps
+  // only the one-line summary beside Get.
+  assert.doesNotMatch(source, /What it can access|<CapabilityContract/)
+  assert.ok(source.indexOf('is-install-access') > cta)
+  assert.ok(links > cta)
   assert.ok(disclosure > links)
-  assert.match(source, /aria-expanded=\{accessOpen\}/)
-  assert.match(source, /hidden=\{!accessOpen\}/)
-  assert.match(source, /setAccessOpen\(accessChanged \|\| accessAutoOpen\)\n  \}, \[item\?\.id, accessChanged, accessAutoOpen\]\)/)
-  // Only a short, plain, pre-install list starts open.
-  assert.match(source, /accessAutoOpen = plainAccessCount && !storeInstalled && accessRows\.length <= 3 && !sensitiveCount/)
   assert.match(source, /Update source/)
   assert.match(source, /Installed source revision/)
   assert.match(source, /Last verified/)

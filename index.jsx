@@ -1723,8 +1723,8 @@ export default function App({ appId, token }) {
       // can use the back arrow / device-back to dismiss when ready.
     } catch (e) {
       if (e.code === 'capability_changed') {
-        // The platform refused before installing. The changed access is shown
-        // next to Get, and is submitted only when the owner presses Get again.
+        // The platform refused before installing. The page says access changed;
+        // the new access is submitted only when the owner presses Get again.
         setCapabilityReviews(prev => ({ ...prev, [item.id]: { status: 'refused', preview: e.preview } }))
         return { ok: false, reason: 'access_changed' }
       }
