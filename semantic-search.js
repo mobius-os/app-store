@@ -165,14 +165,18 @@ export function createSearchQueue(run, settled) {
 
 // Keeps Search's catalogue current with every public listing this Store has
 // shown and returns the extra listings it finds for `query`. Listings
-// accumulate across the session. Until `complete` says the Store holds its
-// whole browse window, index calls only add or update what changed: the
-// curated listings alone (or a search's literal matches) must not tell Search
-// to drop every community listing an earlier session indexed. Once `complete`
-// holds, one call sends the whole set with `complete: true`, so Search drops
-// anything else (a listing withdrawn elsewhere, or local-only entries an older
-// Store indexed); after that, calls go back to changes only, until a listing
-// withdrawn here asks for another complete call.
+// accumulate across the session, but nothing goes to Search until the owner
+// searches: opening the Store sends no request (Search loads its model for
+// each one), and indexing then follows changes only while a query is active.
+// A search still finds what earlier sessions indexed. Until `complete` says
+// the Store holds the registry's whole catalogue, index calls only add or
+// update what changed: the curated listings alone (or a search's literal
+// matches) must not tell Search to drop every community listing an earlier
+// session indexed. Once `complete` holds, one call sends the whole set with
+// `complete: true`, so Search drops anything else (a listing withdrawn
+// elsewhere, or local-only entries an older Store indexed); after that, calls
+// go back to changes only, until a listing withdrawn here asks for another
+// complete call.
 // A hit for a listing not loaded (the Store opened on a saved query, before
 // the browse window) is read by id, and read again on a later search if that
 // read failed for a transient reason.
@@ -186,6 +190,9 @@ export function useSemanticSearch({
   const sentRef = useRef(new Map())
   // A complete call is owed: none has landed yet, or a listing was withdrawn.
   const completeDueRef = useRef(true)
+  // Counts withdrawals, so a complete call that was already in flight when a
+  // listing was withdrawn leaves another complete call owed.
+  const forgetCountRef = useRef(0)
   const indexRunRef = useRef(0)
   const lifetimeRef = useRef(null)
   const [catalogVersion, setCatalogVersion] = useState(0)
@@ -216,14 +223,17 @@ export function useSemanticSearch({
     if (grew) setCatalogVersion(v => v + 1)
   }, [items])
 
+  const term = String(query || '').trim()
+  const searching = !!term
   useEffect(() => {
-    if (!catalogVersion) return undefined
+    if (!catalogVersion || !searching) return undefined
     const timer = setTimeout(async () => {
       const all = [...knownRef.current.values()].filter(isPublicListing).map((item) => {
         const doc = catalogDocument(item)
         return [doc, `${doc.title}\n${doc.text}`]
       })
       const whole = complete && completeDueRef.current
+      const forgetCount = forgetCountRef.current
       const sending = whole ? all : all.filter(([doc, key]) => sentRef.current.get(doc.id) !== key)
       if (!sending.length && !whole) return
       // Only the newest run continues or records anything; an older one
@@ -240,7 +250,7 @@ export function useSemanticSearch({
       if (!outcome) return
       if (whole) {
         sentRef.current = new Map(all.map(([doc, key]) => [doc.id, key]))
-        completeDueRef.current = false
+        if (forgetCountRef.current === forgetCount) completeDueRef.current = false
       } else {
         for (const [doc, key] of sending) sentRef.current.set(doc.id, key)
       }
@@ -256,9 +266,8 @@ export function useSemanticSearch({
       }
     }, debounceMs)
     return () => clearTimeout(timer)
-  }, [catalogVersion, complete, debounceMs])
+  }, [catalogVersion, complete, searching, debounceMs])
 
-  const term = String(query || '').trim()
   const queueRef = useRef(null)
   if (!queueRef.current) {
     queueRef.current = createSearchQueue(async ({ term: asked }) => {
@@ -291,6 +300,7 @@ export function useSemanticSearch({
   // call removes it from Search.
   const forget = useCallback((id) => {
     goneRef.current.add(id)
+    forgetCountRef.current += 1
     completeDueRef.current = true
     knownRef.current.delete(id)
     setCatalogVersion(v => v + 1)

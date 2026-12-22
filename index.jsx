@@ -540,9 +540,9 @@ export default function App({ appId, token }) {
     const timer = window.setTimeout(() => setCommunitySettled(true), COMMUNITY_SETTLE_CAP_MS)
     return () => window.clearTimeout(timer)
   }, [communitySettled])
-  // An unsearched browse window answered: the community listings loaded are
-  // the registry's whole window, so semantic search may send its complete set.
-  // (communitySettled also turns true on failure or after the cap.)
+  // An unsearched browse answered with no more pages: the community listings
+  // loaded are the registry's whole catalogue, so semantic search may send its
+  // complete set. (communitySettled also turns true on failure or after the cap.)
   const [communityBrowsed, setCommunityBrowsed] = useState(false)
   const [communityHasMore, setCommunityHasMore] = useState(false)
   const [communityOffset, setCommunityOffset] = useState(0)
@@ -1095,7 +1095,7 @@ export default function App({ appId, token }) {
       setCommunityOffset(page.nextOffset)
       setCommunityHasMore(page.hasMore)
       setCommunityError('')
-      if (!term && !append) setCommunityBrowsed(true)
+      if (!term) setCommunityBrowsed(!page.hasMore)
       if (answersSearch) setCommunitySearch({ term, status: 'ready' })
     } catch (error) {
       if (communityRequestRef.current !== requestId || controller.signal.aborted) return

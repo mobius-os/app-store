@@ -6,7 +6,6 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
-import { createRoot } from 'react-dom/client'
 
 import { continuationProgressed, createSearchQueue, readCommunityListing, useSemanticSearch } from '../semantic-search.js'
 
@@ -17,6 +16,9 @@ const settle = () => act(() => new Promise(resolve => setTimeout(resolve, 60)))
 const item = (id, name, description = '') => ({ id, name, description, manifest: { name } })
 const CATALOG = [item('notes', 'Notes', 'Markdown notes.'), item('recepti', 'Mamini Recepti', 'Kuharica.')]
 const json = body => ({ ok: true, status: 200, json: async () => body })
+// React DOM is loaded only once a document exists, so it listens for real
+// typing (it checks for input-event support when it loads).
+const createRoot = async container => (await import('react-dom/client')).createRoot(container)
 
 // Mounts the hook with Search answered by `answer(path, body)`; returns the
 // calls Search received and the latest hits the hook reported.
@@ -40,7 +42,7 @@ async function mount(answer, { query = 'recipe', readListing, ...initial } = {})
     seen.state = state
     return null
   }
-  const root = createRoot(dom.window.document.getElementById('root'))
+  const root = await createRoot(dom.window.document.getElementById('root'))
   let props = { query, ...initial }
   await act(async () => root.render(React.createElement(Probe, props)))
   return {
@@ -236,8 +238,7 @@ const ids = call => call.body.documents.map(doc => doc.id).sort()
 test('before the browse window loads, index calls only add what changed and never say complete', async () => {
   const local = { ...item('other-installed-7', 'Recipe Box'), collection: 'other-installed' }
   const shared = item('other-installed-9', 'Private Recipes')
-  const store = await mount(path => (path === 'search' ? { hits: [] } : { added: 1, pending_embeddings: 0 }),
-    { query: '' })
+  const store = await mount(path => (path === 'search' ? { hits: [] } : { added: 1, pending_embeddings: 0 }))
   try {
     await settle() // the curated listings alone
     await store.rerender({ items: [...CATALOG, local, shared, item('community:abc', 'Status Šehera')] })
@@ -254,7 +255,7 @@ test('once the browse window has loaded, one complete call sends every public li
   const local = { ...item('other-installed-7', 'Recipe Box'), collection: 'other-installed' }
   const community = Array.from({ length: 3 }, (_, n) => item(`community:c${n}`, `Listing ${n}`))
   const store = await mount(path => (path === 'search' ? { hits: [] } : { added: 1, pending_embeddings: 0 }),
-    { query: '', items: [...CATALOG, local] })
+    { items: [...CATALOG, local] })
   try {
     await settle()
     // The window answers: the community listings and `complete` arrive together.
@@ -276,7 +277,7 @@ test('once the browse window has loaded, one complete call sends every public li
 test('a withdrawn listing is forgotten and dropped by another complete index', async () => {
   const listing = item('community:abc', 'Status Šehera')
   const store = await mount(path => (path === 'search' ? { hits: [] } : { added: 1, pending_embeddings: 0 }),
-    { query: '', items: [...CATALOG, listing], complete: true })
+    { items: [...CATALOG, listing], complete: true })
   try {
     await settle()
     await act(async () => store.seen.state.forget('community:abc'))
@@ -297,14 +298,12 @@ test('a late reply from a superseded index run changes nothing', async () => {
       return null // the older run's late answer reads as a refusal
     }
     return { added: 1, pending_embeddings: 0 }
-  }, { query: '' })
+  })
   try {
     await settle() // run 1 (curated) is waiting on Search
     await store.rerender({ items: [...CATALOG, item('community:abc', 'Status Šehera')] })
     await settle() // run 2 supersedes it and answers
     await act(async () => { gates.shift()() })
-    await settle()
-    await store.rerender({ query: 'recipe' })
     await settle()
     assert.equal(store.seen.searching, true, 'the stale refusal did not mark Search unavailable')
     // Run 2's record stands: the next change sends only the new listing.
@@ -314,12 +313,59 @@ test('a late reply from a superseded index run changes nothing', async () => {
   } finally { await store.unmount(); store.restore() }
 })
 
-test('without a query the hook never asks Search to search', async () => {
-  const store = await mount(path => (path === 'search' ? { hits: [] } : { pending_embeddings: 0 }), { query: '' })
+test('without a query the hook sends Search nothing, not even an index call', async () => {
+  const store = await mount(path => (path === 'search' ? { hits: [] } : { added: 2, pending_embeddings: 0 }),
+    { query: '', complete: true })
   try {
     await settle()
-    assert.equal(store.calls.filter(call => call.path === 'search').length, 0)
+    await store.rerender({ items: [...CATALOG, item('community:abc', 'Status Šehera')] })
+    await settle()
+    assert.deepEqual(store.calls, [], 'opening the Store makes Search load nothing')
     assert.equal(store.seen.searching, false)
+  } finally { await store.unmount(); store.restore() }
+})
+
+test('the first search indexes what the Store holds; changes wait while the query is cleared', async () => {
+  const store = await mount(path => (path === 'search' ? { hits: [] } : { added: 1, pending_embeddings: 0 }),
+    { query: '', complete: true })
+  try {
+    await settle()
+    await store.rerender({ query: 'recipe' })
+    await settle()
+    const first = indexCalls(store)
+    assert.equal(first.length, 1)
+    assert.equal(first[0].body.complete, true)
+    assert.deepEqual(ids(first[0]), ['notes', 'recepti'])
+    await store.rerender({ query: '' })
+    await store.rerender({ items: [...CATALOG, item('community:late', 'Late')] })
+    await settle()
+    assert.equal(indexCalls(store).length, 1, 'no index call while nothing is searched')
+    await store.rerender({ query: 'notes' })
+    await settle()
+    assert.deepEqual(ids(indexCalls(store).at(-1)), ['community:late'])
+    assert.equal('complete' in indexCalls(store).at(-1).body, false)
+  } finally { await store.unmount(); store.restore() }
+})
+
+test('a listing withdrawn while a complete call is in flight leaves another complete call owed', async () => {
+  const gates = []
+  const store = await mount(async (path, body) => {
+    if (path === 'search') return { hits: [] }
+    if (body.complete && body.documents.some(doc => doc.id === 'community:abc')) {
+      await new Promise(resolve => gates.push(resolve))
+    }
+    return { added: 1, pending_embeddings: 0 }
+  }, { items: [...CATALOG, item('community:abc', 'Status Šehera')], complete: true, debounceMs: 30 })
+  try {
+    await settle() // the first complete call (with the listing) waits on Search
+    assert.equal(gates.length, 1)
+    await act(async () => store.seen.state.forget('community:abc'))
+    // It answers inside the next run's debounce, before that run starts.
+    await act(async () => { gates.shift()() })
+    await settle()
+    const complete = indexCalls(store).filter(call => call.body.complete === true)
+    assert.equal(complete.length, 2, 'the withdrawal still gets its own complete call')
+    assert.deepEqual(ids(complete.at(-1)), ['notes', 'recepti'])
   } finally { await store.unmount(); store.restore() }
 })
 
@@ -333,11 +379,11 @@ test('the meaning note stays hidden once Search turns out not to be installed', 
     seen.searching = useSemanticSearch({ token: 't', items: CATALOG, query, debounceMs: 0 }).searching
     return null
   }
-  const root = createRoot(dom.window.document.getElementById('root'))
+  const root = await createRoot(dom.window.document.getElementById('root'))
   try {
-    await act(async () => root.render(React.createElement(Probe, { query: '' })))
-    await settle()
     await act(async () => root.render(React.createElement(Probe, { query: 'recipe' })))
+    await settle() // the first search finds Search missing
+    await act(async () => root.render(React.createElement(Probe, { query: 'recipes' })))
     assert.equal(seen.searching, false)
   } finally { await act(async () => root.unmount()); Object.assign(globalThis, saved) }
 })
@@ -367,7 +413,7 @@ test('while a meaning search runs with no results, the screen and its live statu
   const old = Object.fromEntries(keys.map(key => [key, globalThis[key]]))
   Object.assign(globalThis, { window: dom.window, document: dom.window.document,
     HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true })
-  const root = createRoot(dom.window.document.getElementById('root'))
+  const root = await createRoot(dom.window.document.getElementById('root'))
   const render = props => act(async () => root.render(React.createElement(CatalogList, {
     items: [], allItems: CATALOG, installed: [], view: 'search', searchQuery: 'power outage',
     onBrowseCategory: () => {}, ...props,
@@ -389,4 +435,111 @@ test('while a meaning search runs with no results, the screen and its live statu
     await act(async () => root.unmount())
     Object.assign(globalThis, old)
   }
+})
+
+// ── The whole Store ─────────────────────────────────────────────────────────
+
+let storeBuild
+function storeApp() {
+  storeBuild ||= (async () => {
+    const require = createRequire(join(process.env.MOBIUS_FRONTEND_NODE_MODULES, 'package.json'))
+    const { rolldown } = await import(pathToFileURL(require.resolve('rolldown')).href)
+    await mkdir(buildDir, { recursive: true })
+    const build = await rolldown({ input: join(here, '..', 'index.jsx'), platform: 'node', tsconfig: false,
+      external: ['react', 'react/jsx-runtime'],
+      resolve: { alias: { '@openai/apps-sdk-ui/components/Icon': join(here, 'runtime-icon-stub.mjs') } },
+      transform: { jsx: 'react-jsx' } })
+    const output = join(buildDir, 'store.mjs')
+    await build.write({ file: output, format: 'es' }); await build.close()
+    return (await import(pathToFileURL(output).href)).default
+  })()
+  return storeBuild
+}
+
+const listingRow = n => ({
+  id: `l${n}`, manifest: { id: `l${n}`, name: `Listing ${n}` },
+  latest_revision: { manifest_url: `https://example.test/l${n}/mobius.json`, raw_base: `https://example.test/l${n}/` },
+})
+
+// Mounts the real Store against a registry whose unsearched browse has
+// `more` pages beyond the first; returns the Search requests it sent.
+async function openStore({ more }) {
+  const App = await storeApp()
+  const dom = new JSDOM('<div id="root"></div>', { url: 'https://store.test/' })
+  const keys = ['window', 'document', 'HTMLElement', 'IS_REACT_ACT_ENVIRONMENT', 'fetch', 'ResizeObserver']
+  const old = Object.fromEntries(keys.map(key => [key, globalThis[key]]))
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document,
+    HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true })
+  globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }
+  dom.window.ResizeObserver = globalThis.ResizeObserver
+  dom.window.HTMLElement.prototype.scrollIntoView = () => {}
+  dom.window.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} })
+  dom.window.mobius = { signal() {} }
+  const searchCalls = []
+  const respond = (value, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } })
+  globalThis.fetch = async (url, options = {}) => {
+    const path = String(url)
+    if (path.startsWith('/api/services/search/')) {
+      const body = JSON.parse(options.body)
+      searchCalls.push({ path: path.split('/').pop(), body })
+      return respond(path.endsWith('/search') ? { hits: [] } : { added: 1, pending_embeddings: 0 })
+    }
+    if (path.startsWith('/api/community/apps?')) {
+      const params = new URL(path, 'https://store.test').searchParams
+      if (params.get('q')) return respond({ items: [] })
+      const offset = Number(params.get('offset'))
+      const limit = Number(params.get('limit'))
+      const items = Array.from({ length: limit }, (_, n) => listingRow(offset + n))
+      return respond(more ? { items, next_offset: offset + limit } : { items })
+    }
+    if (path === '/api/apps/') return respond([])
+    if (path.startsWith('/api/proxy?') && decodeURIComponent(path).endsWith('/catalog.json')) return respond({ schema: 1, apps: [] })
+    return respond({}, 404)
+  }
+  const root = await createRoot(dom.window.document.getElementById('root'))
+  await act(async () => root.render(React.createElement(App, { appId: 999, token: 'tok' })))
+  const pause = ms => act(() => new Promise(resolve => setTimeout(resolve, ms)))
+  return {
+    searchCalls,
+    pause,
+    async type(text) {
+      const input = dom.window.document.querySelector('#st-catalog-search')
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(input, text)
+        input.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+      })
+    },
+    async close() {
+      await act(async () => root.unmount())
+      Object.assign(globalThis, old)
+      dom.window.close()
+    },
+  }
+}
+
+test('opening the Store sends Search nothing; the first search indexes the whole catalogue it loaded', async () => {
+  const store = await openStore({ more: false })
+  try {
+    await store.pause(700) // well past the 250 ms debounce after the catalogue loads
+    assert.deepEqual(store.searchCalls, [], 'no Search request, so Search loads no model on open')
+    await store.type('recipe')
+    await store.pause(700)
+    const index = store.searchCalls.filter(call => call.path === 'index' && call.body.documents.length)
+    assert.equal(index.length, 1)
+    assert.equal(index[0].body.complete, true, 'the registry had no more pages, so the set is complete')
+    assert.ok(index[0].body.documents.some(doc => doc.id === 'community:l0'))
+  } finally { await store.close() }
+})
+
+test('a browse that stopped before the registry\'s last page never tells Search the set is complete', async () => {
+  const store = await openStore({ more: true })
+  try {
+    await store.pause(700)
+    assert.deepEqual(store.searchCalls, [])
+    await store.type('recipe')
+    await store.pause(700)
+    const index = store.searchCalls.filter(call => call.path === 'index' && call.body.documents.length)
+    assert.ok(index.length >= 1, 'the loaded listings are still added')
+    assert.ok(index.every(call => !('complete' in call.body)), 'Search keeps listings the Store has not loaded')
+  } finally { await store.close() }
 })

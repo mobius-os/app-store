@@ -147,12 +147,12 @@ test('the complete index call says so; continuation calls never do', async () =>
   assert.equal('complete' in bodies[1], false)
 })
 
-test('the Store lets semantic search send its complete set only after an unsearched browse window answered', async () => {
+test('the Store lets semantic search send its complete set only once an unsearched browse has every page', async () => {
   const { readFileSync } = await import('node:fs')
   const app = readFileSync(new URL('../index.jsx', import.meta.url), 'utf8')
-  assert.match(app, /useSemanticSearch\(\{[^}]*complete: communityBrowsed/)
-  const sets = [...app.matchAll(/setCommunityBrowsed\(true\)/g)]
+  assert.match(app, /useSemanticSearch\(\s*\{[^}]*\bcomplete\s*:\s*communityBrowsed\b/)
+  const sets = [...app.matchAll(/setCommunityBrowsed\(/g)]
   assert.equal(sets.length, 1)
-  assert.match(app, /setCommunityError\(''\)\n\s+if \(!term && !append\) setCommunityBrowsed\(true\)/,
-    'set on the success path of an unsearched, first-page browse; not by the settle cap or a failure')
+  assert.match(app, /setCommunityError\(\s*''\s*\)\s*;?\s*if\s*\(\s*!term\s*\)\s*setCommunityBrowsed\(\s*!page\.hasMore\s*\)/,
+    'set on the success path of an unsearched browse, true only when the registry has no more pages; not by the settle cap or a failure')
 })
