@@ -1,6 +1,6 @@
 /* PublisherTab turns an accepted local app revision into one reviewable public listing. */
 import { ChevronLeft, FileUpload, Search } from '@openai/apps-sdk-ui/components/Icon'
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { focusReturnOf, focusTransition } from '../focus-return.js'
 import {
   LISTING_AGENT_POLL_MS,
@@ -592,6 +592,11 @@ export function PublisherTab({
     setPaymentsCheck((current) => (current === check ? { checking: false, failed } : current))
   }
 
+  const noteImagePending = useCallback((pending) => {
+    liveRef.current.imagePending = pending
+    setImagePending(pending)
+  }, [])
+
   function resolveAgentConflict(field, useAgent) {
     const value = agentConflicts[field]
     setAgentConflicts(({ [field]: _resolved, ...rest }) => rest)
@@ -845,7 +850,7 @@ export function PublisherTab({
                       : 'The agent is still working. Save when it finishes, or stop it in its chat.')
                     : ''}
                   onPrepareImage={onPrepareImage}
-                  onImagePending={setImagePending}
+                  onImagePending={noteImagePending}
                   onSave={saveListing}
                 />
               ) : null}

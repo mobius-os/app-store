@@ -503,6 +503,28 @@ test('an image and a payouts answer that land together are both kept', async () 
   }
 })
 
+test('an image chosen as the payouts answer lands is kept, and so is its error', async () => {
+  for (const outcome of ['image', 'error']) {
+    await withHeldPreviews(async (ui) => {
+      await ui.prepare(7)
+      await ui.answer(ui.reads[0], listingAt('a', true))
+      await ui.click('Check again')
+      // One turn: the file is chosen and the answer lands before any render.
+      await ui.settle(() => {
+        const input = ui.doc.querySelector('input[aria-label="Add a banner image"]')
+        Object.defineProperty(input, 'files', { configurable: true, value: [{ name: 'a.png' }] })
+        input.dispatchEvent(new ui.doc.defaultView.Event('change', { bubbles: true }))
+        ui.reads[1].resolve(listingAt('a', false))
+      })
+      await ui.settle(() => (outcome === 'image'
+        ? ui.images[0].resolve({ url: 'blob:picked', data: 'x' })
+        : ui.images[0].reject(new Error('Too large.'))))
+      if (outcome === 'image') assert.equal(ui.doc.querySelector('.st-edit-hero img')?.getAttribute('src'), 'blob:picked')
+      else assert.match(ui.doc.body.textContent, /Too large\./)
+    })
+  }
+})
+
 test('a category chosen but not saved survives a payouts answer', async () => {
   const choose = (ui, title) => ui.settle(() => (
     [...ui.doc.querySelectorAll('.st-cat-chip')].find((chip) => chip.textContent === title).click()))

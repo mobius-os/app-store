@@ -166,6 +166,9 @@ export function ListingEditor({
     const session = pickSession.current
     setImageError('')
     setPreparing(slot)
+    // Said at once: an answer landing before the next render must not close
+    // the form this image is on its way into.
+    onImagePending?.(true)
     try {
       const image = await onPrepareImage(file)
       if (session === pickSession.current) apply(image)
