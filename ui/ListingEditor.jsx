@@ -46,7 +46,9 @@ function ImagePicker({ label, onPick, disabled, children, className = '' }) {
 // payments item is about the owner's payouts, which nothing in the listing
 // settles: its row asks again (`payments`: `{ checking, failed, onCheck }`).
 export function ListingChecklist({ checklist, agentBusy, agent = null, onAgent, onViewAgent, onChooseLicense, payments = null }) {
-  const required = checklist.filter((item) => !item.optional)
+  // An optional part left out is done. One that isn't done has a problem (a
+  // banner that can't be used), and holds back publishing like any other.
+  const required = checklist.filter((item) => !item.optional || !item.done)
   const done = required.filter((item) => item.done).length
   const onlyPayments = done < required.length && required.every((item) => item.done || item.id === 'payments')
   const parts = agent?.parts || []
@@ -137,16 +139,21 @@ export function ListingChecklist({ checklist, agentBusy, agent = null, onAgent, 
 }
 
 // `saveBlocked` explains why saving waits (an agent is still changing this
-// listing's source); the owner can keep editing meanwhile.
+// listing's source); the owner can keep editing meanwhile. `onImagePending`
+// hears whether a chosen image is still being prepared, and so not in `draft`.
 export function ListingEditor({
   draft, setDraft, app, detailsNeedAgent, saving, saveError, dirty, saveBlocked = '',
-  onPrepareImage, onSave,
+  onPrepareImage, onImagePending, onSave,
   licensing,
 }) {
   const [imageError, setImageError] = useState('')
   const [preparing, setPreparing] = useState('')
   const pickSession = useRef(0)
   useEffect(() => () => { pickSession.current += 1 }, [])
+  useEffect(() => {
+    onImagePending?.(!!preparing)
+    return () => onImagePending?.(false)
+  }, [preparing, onImagePending])
   const ids = useId()
   const busy = saving || !!preparing
 
@@ -244,9 +251,10 @@ export function ListingEditor({
           ))}
           {shots.length < MAX_SCREENSHOTS ? (
             <ImagePicker label="Add a screenshot" className="st-edit-add" disabled={busy}
-                         onPick={(file) => pick('shot', file, (image) => update({
-                           screenshots: [...shots, { key: `new-${Date.now()}`, ...image, alt: '', label: '' }],
-                         }))}>
+                         onPick={(file) => pick('shot', file, (image) => setDraft((current) => ({
+                           ...current,
+                           screenshots: [...current.screenshots, { key: `new-${Date.now()}`, ...image, alt: '', label: '' }],
+                         })))}>
               <Plus width="20" height="20" aria-hidden="true" />
               <span>{preparing === 'shot' ? 'Preparing…' : 'Add screenshot'}</span>
             </ImagePicker>
