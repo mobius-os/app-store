@@ -26,11 +26,12 @@ async function mount(answer, { query = 'recipe', readListing } = {}) {
     if (init.signal?.aborted) throw new DOMException('aborted', 'AbortError')
     return json(await answer(path, body, calls))
   }
-  const seen = { hits: null, searching: false }
+  const seen = { hits: null, searching: false, state: null }
   function Probe(props) {
     const state = useSemanticSearch({ token: 't', items: CATALOG, readListing, ...props })
     seen.hits = state.hits
     seen.searching = state.searching
+    seen.state = state
     return null
   }
   const root = createRoot(dom.window.document.getElementById('root'))
@@ -217,4 +218,65 @@ test('a failed search still frees the queue for the next query', async () => {
   queue.request({ key: 'y', term: 'y' })
   await new Promise(resolve => setTimeout(resolve, 0))
   assert.deepEqual(runs, ['x', 'y'])
+})
+
+test('every index call sends the whole public set with complete:true, never a local-only or private app', async () => {
+  const local = { ...item('other-installed-7', 'Recipe Box'), collection: 'other-installed' }
+  const shared = item('other-installed-9', 'Private Recipes')
+  const store = await mount(path => (path === 'search' ? { hits: [] } : { added: 1, pending_embeddings: 0 }),
+    { query: '' })
+  try {
+    await store.rerender({ items: [...CATALOG, local, shared] })
+    await settle()
+    await store.rerender({ items: [...CATALOG, item('community:abc', 'Status Šehera'), local] })
+    await settle()
+    const full = store.calls.filter(call => call.path === 'index' && call.body.documents.length)
+    assert.ok(full.length >= 2)
+    for (const call of full) {
+      assert.equal(call.body.complete, true)
+      assert.ok(call.body.documents.every(doc => !doc.id.startsWith('other-installed-')))
+    }
+    assert.deepEqual(full.at(-1).body.documents.map(doc => doc.id).sort(), ['community:abc', 'notes', 'recepti'],
+      'listings seen earlier in the session stay in the complete set')
+  } finally { await store.unmount(); store.restore() }
+})
+
+test('a withdrawn listing is forgotten and dropped from the next complete index', async () => {
+  const listing = item('community:abc', 'Status Šehera')
+  const store = await mount(path => (path === 'search' ? { hits: [] } : { added: 1, pending_embeddings: 0 }),
+    { query: '', items: [...CATALOG, listing] })
+  try {
+    await settle()
+    await act(async () => store.seen.state.forget('community:abc'))
+    await settle()
+    const last = store.calls.filter(call => call.path === 'index').at(-1)
+    assert.equal(last.body.complete, true)
+    assert.deepEqual(last.body.documents.map(doc => doc.id).sort(), ['notes', 'recepti'])
+    assert.equal(store.seen.state.storedListing('community:abc'), null)
+  } finally { await store.unmount(); store.restore() }
+})
+
+test('without a query the hook never asks Search to search', async () => {
+  const store = await mount(path => (path === 'search' ? { hits: [] } : { pending_embeddings: 0 }), { query: '' })
+  try {
+    await settle()
+    assert.equal(store.calls.filter(call => call.path === 'search').length, 0)
+    assert.equal(store.seen.searching, false)
+  } finally { await store.unmount(); store.restore() }
+})
+
+test('the meaning note stays hidden once Search turns out not to be installed', async () => {
+  const dom = new JSDOM('<div id="root"></div>')
+  const saved = { window: globalThis.window, document: globalThis.document, fetch: globalThis.fetch }
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true })
+  globalThis.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) })
+  const seen = {}
+  function Probe({ query }) { seen.searching = useSemanticSearch({ token: 't', items: CATALOG, query }).searching; return null }
+  const root = createRoot(dom.window.document.getElementById('root'))
+  try {
+    await act(async () => root.render(React.createElement(Probe, { query: '' })))
+    await settle()
+    await act(async () => root.render(React.createElement(Probe, { query: 'recipe' })))
+    assert.equal(seen.searching, false)
+  } finally { await act(async () => root.unmount()); Object.assign(globalThis, saved) }
 })

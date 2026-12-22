@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { catalogDocument, createSearchClient, mergeSearchResults } from '../semantic-search.js'
+import { catalogDocument, createSearchClient, isPublicListing, mergeSearchResults, searchHitLookup } from '../semantic-search.js'
 import { filterCatalog } from '../domain.js'
 
 const item = (id, name, description = '') => ({ id, name, description, manifest: { name } })
@@ -10,7 +10,7 @@ const CATALOG = [
   item('recepti', 'Mamini Recepti', 'Kuharica s receptima.'),
   item('noted', 'Noted Music', 'A music player.'),
 ]
-const byId = new Map(CATALOG.map(entry => [entry.id, entry]))
+const byId = searchHitLookup(CATALOG)
 
 test('exact-name literal matches stay first and keep their order', () => {
   const literal = filterCatalog(CATALOG, { query: 'notes' })
@@ -90,4 +90,59 @@ test('a community hit outside the loaded window is read by id, and a vanished on
   } finally {
     globalThis.fetch = original
   }
+})
+
+test('local-only and privately shared apps are never public listings', () => {
+  assert.equal(isPublicListing(item('notes', 'Notes')), true)
+  assert.equal(isPublicListing(item('community:abc', 'Shared')), true)
+  assert.equal(isPublicListing({ ...item('other-installed-7', 'Mine'), collection: 'other-installed' }), false)
+  assert.equal(isPublicListing(item('other-installed-9', 'Shared with me')), false, 'the id alone marks it local-only')
+  assert.equal(isPublicListing(null), false)
+})
+
+test('a hit for a local-only or privately shared app is never shown, even from an older index', () => {
+  const local = { ...item('other-installed-7', 'Recipe Box'), collection: 'other-installed' }
+  const catalog = [...CATALOG, local]
+  const stored = new Map([['other-installed-9', item('other-installed-9', 'Private Recipes')]])
+  const merged = mergeSearchResults([], [{ id: 'other-installed-7' }, { id: 'other-installed-9' }, { id: 'recepti' }],
+    searchHitLookup(catalog, id => stored.get(id)))
+  assert.deepEqual(merged.map(entry => entry.id), ['recepti'])
+})
+
+test('a hit shows the current catalogue copy, not an older stored one', () => {
+  const stale = item('recepti', 'Mamini Recepti')
+  const fresh = { ...stale, details: true }
+  const merged = mergeSearchResults([], [{ id: 'recepti' }], searchHitLookup([fresh], () => stale))
+  assert.equal(merged[0], fresh)
+})
+
+test('a stored copy outside the current catalogue is a fallback with its assigned category', () => {
+  const listing = { ...item('community:abc', 'Status Šehera'), repository: 'owner/status' }
+  const lookup = searchHitLookup(CATALOG, id => (id === 'community:abc' ? listing : null), { 'owner/status': 'utilities' })
+  const merged = mergeSearchResults([], [{ id: 'community:abc' }, { id: 'community:unknown' }], lookup)
+  assert.deepEqual(merged.map(entry => entry.id), ['community:abc'])
+})
+
+test('a stored copy Discover hides behind its successor listing is not shown', () => {
+  const slack = (id, url) => ({
+    id, name: 'Slack Bridge', manifest: { id: 'slack-bridge', name: 'Slack Bridge' },
+    community: { verified_repository_url: url },
+  })
+  const previous = slack('community:old', 'https://github.com/alenbrkic-cod/slack-bridge')
+  const canonical = slack('community:new', 'https://github.com/mobius-agent/slack-bridge')
+  const lookup = searchHitLookup([...CATALOG, canonical], id => (id === previous.id ? previous : null))
+  const merged = mergeSearchResults([], [{ id: previous.id }, { id: canonical.id }], lookup)
+  assert.deepEqual(merged.map(entry => entry.id), ['community:new'])
+})
+
+test('the complete index call says so; continuation calls never do', async () => {
+  const bodies = []
+  const client = createSearchClient('t', async (url, init) => {
+    bodies.push(JSON.parse(init.body))
+    return { ok: true, status: 200, json: async () => ({}) }
+  })
+  await client.index([catalogDocument(CATALOG[0])], undefined, { complete: true })
+  await client.index([])
+  assert.equal(bodies[0].complete, true)
+  assert.equal('complete' in bodies[1], false)
 })

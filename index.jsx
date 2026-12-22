@@ -4,7 +4,7 @@ import { focusReturnOf, focusTransition, viewHeading } from './focus-return.js'
 import { restoredStoreLocation, storeLocation } from './store-location.js'
 import { highlightLibraryRow, libraryRoutesFor } from './store-library-route.js'
 import { watchCatalogFreshness, loadCommunityWindow } from './catalog-freshness.js'
-import { useSemanticSearch, mergeSearchResults } from './semantic-search.js'
+import { useSemanticSearch, mergeSearchResults, searchHitLookup } from './semantic-search.js'
 import { useStoredList } from './stored-list.js'
 // App Store — thin app shell. The module tree is declared in mobius.json's
 // source_files; the multi-file installer fetches each path and Rolldown bundles
@@ -2498,6 +2498,9 @@ export default function App({ appId, token }) {
       : openDetail(item, undefined, { focus })
   }
 
+  // Set once the semantic search hook is mounted below; withdrawing a listing
+  // tells it to forget that listing.
+  const forgetSearchListingRef = useRef(null)
   const handleCommunityWithdraw = useCallback(async () => {
     const community = detail?.community
     if (!community?.id || communityActionBusy || !communityIdentity?.linked) {
@@ -2507,6 +2510,7 @@ export default function App({ appId, token }) {
     setCommunityActionError({ key: community.id, message: '' })
     try {
       await withdrawCommunityApp(token, community.id)
+      forgetSearchListingRef.current?.(`community:${community.id}`)
       closeDetail()
       await refreshCommunity()
       setToast({
@@ -2879,21 +2883,20 @@ export default function App({ appId, token }) {
 
 
   const searchableCatalog = discoveryTab ? discoveryCatalog : displayCatalog
-  // Only public catalog listings are indexed and returned by semantic search;
-  // privately shared and local-only (other-installed) apps stay in Library.
-  const semanticCatalog = useMemo(
-    () => discoveryCatalog.filter(item => item.collection !== 'other-installed'),
-    [discoveryCatalog],
-  )
-  const semanticSearch = useSemanticSearch({ token, items: semanticCatalog, query })
-  const visibleCatalog = useMemo(
-    () => mergeSearchResults(
-      filterCatalog(searchableCatalog, { query }),
-      discoveryTab && query.trim() ? semanticSearch.hits : null,
-      semanticSearch.itemsById,
-    ),
-    [searchableCatalog, discoveryTab, query, semanticSearch.hits, semanticSearch.itemsById],
-  )
+  // The hook indexes and returns only public listings (isPublicListing):
+  // privately shared and local-only apps stay in Library. It is asked only on
+  // Discover, Apps and Games, the tabs that show its results.
+  const semanticSearch = useSemanticSearch({ token, items: discoveryCatalog, query: discoveryTab ? query : '' })
+  forgetSearchListingRef.current = semanticSearch.forget
+  const visibleCatalog = useMemo(() => {
+    const literal = filterCatalog(searchableCatalog, { query })
+    if (!discoveryTab || !query.trim()) return literal
+    return mergeSearchResults(
+      literal,
+      semanticSearch.hits,
+      searchHitLookup(discoveryCatalog, semanticSearch.storedListing, communityCategories),
+    )
+  }, [searchableCatalog, discoveryTab, discoveryCatalog, query, semanticSearch.hits, semanticSearch.storedListing, communityCategories])
 
   const libraryCatalog = useMemo(
     () => filterCatalog(libraryGroups.find(group => group.id === 'installed')?.items || [], { query }),
