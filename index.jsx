@@ -2096,8 +2096,21 @@ export default function App({ appId, token }) {
     return batch
   }
 
+  const pendingApprovalController = () => [...batchControllersRef.current.values()].find(
+    controller => controller.state.batchId && (controller.uncertain || controller.state.phase === 'submitting')
+  )
+
   const openUpdateBatch = (entries = []) => {
     if (updateBatchRef.current) return null
+    // A confirmed approval still being sent, or whose outcome is still
+    // unknown, holds new reviews: reopen it instead. Its check() does nothing
+    // while it is sending and says why nothing new starts once it is unknown.
+    const pending = pendingApprovalController()
+    if (pending) {
+      updateBatchRef.current = pending
+      showTransaction(pending.state)
+      return pending
+    }
     const batch = createBatchController(entries)
     updateBatchRef.current = batch
     showTransaction(batch.state)
@@ -3970,7 +3983,16 @@ export default function App({ appId, token }) {
           agentReviewing={agentReviewingUpdate}
           onClose={closeUpdateTransaction}
           onConfirm={() => updateBatchRef.current?.confirm()}
-          onRetry={itemId => updateBatchRef.current?.retry(itemId)}
+          onRetry={itemId => {
+            const pending = pendingApprovalController()
+            if (pending && pending !== updateBatchRef.current) {
+              updateBatchRef.current = pending
+              showTransaction(pending.state)
+              pending.check([])
+              return
+            }
+            updateBatchRef.current?.retry(itemId)
+          }}
           onResolveAll={() => chooseUpdateAgent('Resolve update conflicts', agent => updateBatchRef.current?.resolveAll(agent))}
           onResolveOne={id => chooseUpdateAgent('Resolve update conflict', agent => updateBatchRef.current?.resolveOne(id, agent))}
           onOpenChat={openChat}
