@@ -360,3 +360,79 @@ test('focus returns to Publish when a verdict closes the confirmation', async ()
     assert.equal(view.doc.activeElement, view.button('Publish app'), 'focus moves to the Publish button, not the page')
   } finally { mock.timers.reset(); await view.close() }
 })
+
+// The "Already on GitHub?" release form, with `onRegisterRepository` answering
+// each attempt from `outcomes` in turn.
+async function openReleaseForm(outcomes) {
+  const dom = new JSDOM('<div id="root"></div>')
+  const keys = ['window', 'document', 'HTMLElement', 'IS_REACT_ACT_ENVIRONMENT']
+  const old = Object.fromEntries(keys.map(key => [key, globalThis[key]]))
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document,
+    HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true })
+  dom.window.mobius = {}
+  const root = createRoot(dom.window.document.getElementById('root'))
+  const requests = []
+  const doc = dom.window.document
+  const button = label => [...doc.querySelectorAll('button')].find(b => b.textContent.trim() === label)
+  const click = async label => { assert.ok(button(label), label); await act(async () => button(label).click()) }
+  const type = async (field, value) => {
+    const proto = field.tagName === 'TEXTAREA' ? dom.window.HTMLTextAreaElement.prototype : dom.window.HTMLInputElement.prototype
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(proto, 'value').set.call(field, value)
+      field.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+    })
+  }
+  await act(async () => root.render(React.createElement(inLibrary(PublisherTab), {
+    installed: [app], identity: { linked: true }, viewer: { github: { connected: true, login: 'owner' } },
+    onRefreshPublicationStates() {},
+    onRegisterRepository: async request => { requests.push(request); return outcomes.shift() },
+  })))
+  await click('Publish an app')
+  const [repo, commit] = doc.querySelectorAll('.st-publish-advanced input')
+  await type(repo, 'example/notes')
+  await type(commit, COMMIT.toUpperCase())
+  async function close() { await act(async () => root.unmount()); dom.window.close(); Object.assign(globalThis, old) }
+  return { doc, requests, button, click, type, close, text: () => doc.body.textContent }
+}
+
+test('a release that restarts the listing history asks for a reason, then resubmits the same revision with it', async () => {
+  const view = await openReleaseForm([
+    { ok: false, code: 'release_history_restarted', retryable: false },
+    { ok: true },
+  ])
+  try {
+    await view.click('Create proof & list')
+    assert.match(view.text(), /This version doesn’t follow on from the one already in the Store/)
+    assert.match(view.text(), /say why in a sentence and publish again/)
+    assert.match(view.text(), /delete old copies that still hold it/)
+    assert.equal(view.button('Try again'), undefined, 'a restart is not retried as it was')
+    const publish = view.button('Publish as a history restart')
+    assert.equal(publish.disabled, true, 'a reason is required')
+    const reason = view.doc.querySelector('.st-publish-history textarea')
+    assert.equal(reason.maxLength, 500)
+    await view.type(reason, '   ')
+    assert.equal(view.button('Publish as a history restart').disabled, true, 'blank is no reason')
+    await view.type(reason, '  Removed a leaked key from every commit.  ')
+    await view.click('Publish as a history restart')
+    assert.deepEqual(view.requests, [
+      { repository: 'example/notes', commitSha: COMMIT, publicIdentity: 'github' },
+      { repository: 'example/notes', commitSha: COMMIT, publicIdentity: 'github', historyRestartReason: 'Removed a leaked key from every commit.' },
+    ])
+    assert.doesNotMatch(view.text(), /doesn’t follow on/, 'a listed release closes the explanation')
+  } finally { await view.close() }
+})
+
+test('an unavailable previous-release lookup is an ordinary Try again of the same revision', async () => {
+  const view = await openReleaseForm([
+    { ok: false, code: 'release_history_unavailable', retryable: true },
+    { ok: true },
+  ])
+  try {
+    await view.click('Create proof & list')
+    assert.doesNotMatch(view.text(), /doesn’t follow on/)
+    await view.click('Try again')
+    assert.equal(view.requests.length, 2)
+    assert.deepEqual(view.requests[1], view.requests[0])
+    assert.equal(view.button('Try again'), undefined)
+  } finally { await view.close() }
+})
