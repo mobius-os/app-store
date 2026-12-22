@@ -771,24 +771,34 @@ export async function fetchCatalog(url, token, opts = {}) {
   const normalizeListing = (listing) => {
     if (!listing || typeof listing !== 'object' || Array.isArray(listing)) return null
     const hero = cleanAsset(typeof listing.hero === 'string' ? listing.hero : listing.hero?.path)
-    const screenshots = []
-    if (Array.isArray(listing.screenshots)) {
-      for (const rawShot of listing.screenshots.slice(0, LISTING_LIMITS.screenshots)) {
+    const cleanShots = (list, limit) => {
+      const shots = []
+      if (!Array.isArray(list)) return shots
+      for (const rawShot of list.slice(0, Math.max(0, limit))) {
         const src = cleanAsset(typeof rawShot === 'string' ? rawShot : rawShot?.src)
         if (!src) continue
-        screenshots.push({
+        shots.push({
           src,
           alt: textWithinByteLimit(rawShot?.alt, LISTING_LIMITS.altBytes) || '',
           label: textWithinByteLimit(rawShot?.label, LISTING_LIMITS.captionBytes) || '',
         })
       }
+      return shots
     }
+    const screenshots = cleanShots(listing.screenshots, LISTING_LIMITS.screenshots)
+    // Store builds released before this list existed drop it here, so it can
+    // name curated art that only newer Store packages ship.
+    const packagedScreenshots = cleanShots(
+      listing.packaged_screenshots,
+      LISTING_LIMITS.screenshots - screenshots.length,
+    )
     const tagline = textWithinByteLimit(listing.tagline, LISTING_LIMITS.taglineBytes)
     const description = textWithinByteLimit(listing.description, LISTING_LIMITS.descriptionBytes)
-    if (!hero && screenshots.length === 0 && !tagline && !description) return null
+    if (!hero && screenshots.length === 0 && packagedScreenshots.length === 0 && !tagline && !description) return null
     return {
       ...(hero ? { hero } : {}),
       ...(screenshots.length ? { screenshots } : {}),
+      ...(packagedScreenshots.length ? { packaged_screenshots: packagedScreenshots } : {}),
       ...(tagline ? { tagline } : {}),
       ...(description ? { description } : {}),
       featured: listing.featured === true,
