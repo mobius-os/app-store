@@ -294,10 +294,12 @@ test('a community detail resolves by identity beyond the first catalog page', as
   try {
     await until(() => requested, 'identity lookup')
     assert.deepEqual(nav.reports, [])
-    await act(async () => target.resolve(json(communityRow)))
+    await act(async () => target.resolve(json({ ...communityRow, repository: 'irfancodecta/fireworks' })))
     await until(() => nav.reports.at(-1)?.detail === 'community:beyond-page-one')
     assert.deepEqual(nav.opened, ['app-store-detail'])
     assert.equal(nav.reports.at(-1).category, 'all')
+    assert.equal(view.dom.window.document.querySelector('.st-dh [data-focus-return="category"]')?.textContent, 'Agent tools',
+      'a page opened from a link gets the category the Store assigned')
     assert.equal(view.dom.window.document.querySelector('.st-dh-name')?.textContent, 'Distant app')
     assert.ok(nav.reports.every(place => place.detail === 'community:beyond-page-one'))
   } finally { await view.close() }
@@ -920,8 +922,7 @@ test('detail host Back cancels a waiting app intent', async () => {
 // The bundled snapshot is only a first-paint placeholder for a listing that is
 // not installed: its live manifest replaces it in place, and until then (or
 // when the read fails) the version is labelled as cached.
-const releaseMeta = dom => [...dom.window.document.querySelectorAll('.st-info-row')]
-  .find(row => row.querySelector('dt')?.textContent === 'Version')?.querySelector('dd')?.textContent || ''
+const releaseMeta = dom => (dom.window.document.querySelector('.st-fine-version')?.textContent || '').replace(/^Version /, '')
 
 test('an uninstalled listing replaces its snapshot with the live manifest in place', async () => {
   const { MANIFEST_SNAPSHOTS } = await import('../manifest-snapshots.js')

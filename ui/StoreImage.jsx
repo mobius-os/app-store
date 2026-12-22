@@ -116,6 +116,11 @@ export function isPackagedCatalogAsset(filename) {
   return !!match && PACKAGED_WEBP_ASSETS.has(match[1])
 }
 
+// Where the subject of a banner sits. Most keep it to the right, as Spotlight
+// expects; this one is centred. Narrow screens crop the sides to this point.
+const CATALOG_ART_FOCUS = { 'connect-hero.png': '57% 45%' }
+export function catalogArtFocus(filename) { return CATALOG_ART_FOCUS[filename] }
+
 export function packagedCatalogAssetName(filename) {
   const match = /^(.+)\.png$/i.exec(filename)
   return match && PACKAGED_WEBP_ASSETS.has(match[1]) ? `${match[1]}.webp` : filename
