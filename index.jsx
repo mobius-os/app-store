@@ -2879,14 +2879,20 @@ export default function App({ appId, token }) {
 
 
   const searchableCatalog = discoveryTab ? discoveryCatalog : displayCatalog
-  const semanticSearch = useSemanticSearch({ token, items: searchableCatalog, query })
+  // Only public catalog listings are indexed and returned by semantic search;
+  // privately shared and local-only (other-installed) apps stay in Library.
+  const semanticCatalog = useMemo(
+    () => discoveryCatalog.filter(item => item.collection !== 'other-installed'),
+    [discoveryCatalog],
+  )
+  const semanticSearch = useSemanticSearch({ token, items: semanticCatalog, query })
   const visibleCatalog = useMemo(
     () => mergeSearchResults(
       filterCatalog(searchableCatalog, { query }),
-      query.trim() ? semanticSearch.hits : null,
+      discoveryTab && query.trim() ? semanticSearch.hits : null,
       semanticSearch.itemsById,
     ),
-    [searchableCatalog, query, semanticSearch.hits, semanticSearch.itemsById],
+    [searchableCatalog, discoveryTab, query, semanticSearch.hits, semanticSearch.itemsById],
   )
 
   const libraryCatalog = useMemo(

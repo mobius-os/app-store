@@ -152,7 +152,7 @@ export function useSemanticSearch({ token, items, query, readListing = readCommu
   useEffect(() => {
     let grew = false
     for (const item of items || []) {
-      if (!item?.id) continue
+      if (!item?.id || item.collection === 'other-installed') continue
       if (knownRef.current.get(item.id) !== item) grew = true
       knownRef.current.set(item.id, item)
     }
