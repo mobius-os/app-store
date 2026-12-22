@@ -336,7 +336,7 @@ test('a payouts answer is asked again without losing edits, and never handed to 
 })
 
 // Each preview read is held until the test answers it, in any order.
-async function withHeldPreviews(run, { agentStatus = null } = {}) {
+async function withHeldPreviews(run, { agentStatus = null, props = {} } = {}) {
   const { PublisherTab } = await loadUi('PublisherTab.jsx')
   await withDom(async (dom, root) => {
     const doc = dom.window.document
@@ -356,6 +356,7 @@ async function withHeldPreviews(run, { agentStatus = null } = {}) {
       onPreviewLocal: (id) => new Promise((resolve, reject) => reads.push({ id, resolve, reject })),
       onSaveListing: async (...args) => { saves.push(args) },
       onPrepareImage: () => new Promise((resolve, reject) => images.push({ resolve, reject })),
+      ...props,
     })))
     const ui = {
       doc, reads, images, saves, settle, button,
@@ -366,9 +367,9 @@ async function withHeldPreviews(run, { agentStatus = null } = {}) {
       prepare: (id) => settle(() => doc.querySelector(`[data-focus-return="publish:${id}"]`).click()),
       answer: (read, preview) => settle(() => read.resolve(preview)),
       tagline: () => doc.querySelector('.st-edit-field > input'),
-      type: (value) => settle(() => {
-        Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(ui.tagline(), value)
-        ui.tagline().dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+      type: (value, field = ui.tagline()) => settle(() => {
+        Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(field, value)
+        field.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
       }),
       pick: (label) => settle(() => {
         const input = doc.querySelector(`input[aria-label="${label}"]`)
@@ -383,6 +384,63 @@ async function withHeldPreviews(run, { agentStatus = null } = {}) {
   })
   await rm(buildDir, { recursive: true, force: true })
 }
+
+test('a version sent before a payouts refusal can be looked for on GitHub, and opens again once found', async () => {
+  const lookups = []
+  let refreshed = 0
+  await withHeldPreviews(async (ui) => {
+    const name = () => ui.doc.querySelector('.st-find-sent input')
+    const status = () => ui.doc.querySelector('.st-find-sent [role="status"]').textContent
+    await ui.prepare(7)
+    // Something else is missing too, so this version was never sent.
+    const unfinished = listingAt('a', true)
+    unfinished.checklist[1].done = false
+    await ui.answer(ui.reads[0], unfinished)
+    assert.equal(name(), null)
+    await ui.click('Back')
+
+    await ui.prepare(7)
+    await ui.answer(ui.reads[1], listingAt('a', true))
+    await ui.type('chosen-by-hand', name())
+    await ui.click('Look on GitHub')
+    await ui.click('Looking…')
+    assert.deepEqual(lookups.map((lookup) => lookup.args), [[7, 'chosen-by-hand']], 'one search at a time')
+    await ui.settle(() => lookups[0].resolve({ found: false }))
+    assert.equal(status(), 'This version isn’t in owner/chosen-by-hand.')
+    assert.equal(ui.reads.length, 2, 'nothing changed, so nothing is read again')
+
+    await ui.click('Look on GitHub')
+    await ui.settle(() => lookups[1].reject(new Error('GitHub is busy.')))
+    assert.equal(status(), 'GitHub is busy.')
+
+    // Found, though the listing cannot be read again yet.
+    await ui.click('Look on GitHub')
+    const before = refreshed
+    await ui.settle(() => lookups[2].resolve({ found: true }))
+    await ui.settle(() => ui.reads[2].reject(new Error('offline')))
+    assert.match(status(), /Choose Check again/)
+    assert.equal(refreshed, before + 1, 'Your apps shows it as public')
+    await ui.click('Check again')
+    await ui.answer(ui.reads[3], listingAt('a', false))
+    assert.match(ui.doc.body.textContent, /Publish this version/)
+    assert.equal(ui.doc.querySelector('.st-publisher-repository-name input').value, 'chosen-by-hand',
+      'publishing goes on under the name it was found with')
+
+    // An answer for a review that was left changes nothing in the next one.
+    await ui.click('Back')
+    await ui.prepare(7)
+    await ui.answer(ui.reads[4], listingAt('a', true))
+    await ui.click('Look on GitHub')
+    await ui.click('Back')
+    await ui.prepare(8)
+    await ui.answer(ui.reads[5], listingAt('b', true))
+    await ui.settle(() => lookups[3].resolve({ found: false }))
+    assert.equal(status(), '')
+  }, { props: {
+    onFindPublished: (...args) => new Promise((resolve, reject) => lookups.push({ args, resolve, reject })),
+    onRefreshPublicationStates() { refreshed += 1 },
+  } })
+})
 
 const listingAt = (commit, blocked, fields = {}) => {
   const draft = { tagline: 'Keep score.', description: 'Scores.', screenshots: [], ...fields }

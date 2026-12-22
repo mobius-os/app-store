@@ -1419,6 +1419,15 @@ export const CSS = `
 .st-listing-work { display: grid; gap: 20px; padding: 4px 18px 22px; }
 .st-listing-work > .st-listing-agent { margin: 0; }
 
+.st-find-sent { font-size: var(--t-small); }
+.st-find-sent > summary { display: list-item; min-height: 44px; align-content: center; color: var(--muted); font-weight: 600; cursor: pointer; }
+.st-find-sent form { display: grid; justify-items: start; gap: 12px; max-width: 520px; }
+.st-find-sent .st-publish-field { width: 100%; }
+.st-find-sent p { margin: 0; color: var(--muted); line-height: 1.45; }
+.st-find-sent p[role="status"] { color: var(--text); }
+.st-find-sent p[role="status"]:empty { display: none; }
+.st-find-sent .st-btn[aria-disabled="true"] { opacity: .55; cursor: default; }
+
 .st-checklist { border: 1px solid var(--border); border-radius: 16px; background: var(--bg); overflow: hidden; }
 .st-checklist-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 14px 16px; border-bottom: 1px solid var(--border); }
 .st-checklist-head > div { display: grid; gap: 4px; }

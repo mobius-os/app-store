@@ -332,6 +332,17 @@ export async function publishLocalAppToGithub(token, appId, repositoryName) {
   return { ...payload, published_commit: String(published).toLowerCase() }
 }
 
+// Looks on GitHub for the accepted version under this repository name, for a
+// publish whose answer was lost. It sends no source: `{ found, publication }`.
+export async function findPublishedSource(token, appId, repositoryName) {
+  const response = await fetch('/api/community/publications/github/find', {
+    method: 'POST',
+    headers: { ...communityHeaders(token), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ app_id: appId, repository_name: repositoryName }),
+  })
+  return communityResponse(response, 'GitHub could not be checked just now.')
+}
+
 export async function saveCommunityReview(token, appId, stars, reviewText = null) {
   const response = await fetch(`/api/community/apps/${encodeURIComponent(appId)}/review`, {
     method: 'PUT',

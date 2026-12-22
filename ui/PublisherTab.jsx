@@ -159,6 +159,7 @@ export function PublisherTab({
   viewer,
   onRefreshViewer,
   onPreviewLocal,
+  onFindPublished,
   onListingAgent,
   onListingAgentStatus,
   onOpenChat,
@@ -236,6 +237,8 @@ export function PublisherTab({
   const [reviewFocus, setReviewFocus] = useState(null)
   // The payout check the open review asked for again: { checking, failed }.
   const [paymentsCheck, setPaymentsCheck] = useState(null)
+  // The open review's search for a version sent earlier: { checking, note }.
+  const [sentCheck, setSentCheck] = useState(null)
   // An image the owner chose is still on its way into the draft.
   const [imagePending, setImagePending] = useState(false)
   useLayoutEffect(() => {
@@ -424,6 +427,7 @@ export function PublisherTab({
     setReviewFocus({ destination: listingReview })
     setAgentRun(null)
     setPaymentsCheck(null)
+    setSentCheck(null)
     setAgentConflicts({})
     onListingAgentStatus?.(app).then((status) => {
       if (liveRef.current.candidate?.id !== app.id) return
@@ -502,6 +506,7 @@ export function PublisherTab({
     setSaveError('')
     setAgentRun(null)
     setPaymentsCheck(null)
+    setSentCheck(null)
     setAgentConflicts({})
   }
 
@@ -592,6 +597,32 @@ export function PublisherTab({
     setPaymentsCheck((current) => (current === check ? { checking: false, failed } : current))
   }
 
+  // A publish can reach GitHub while its answer is lost. Once Möbius knows the
+  // version is public, a payouts refusal no longer hides the listing.
+  async function findSentVersion(event) {
+    event.preventDefault()
+    const name = localRepositoryName.trim()
+    if (!candidate || !name || saving || sentCheck?.checking) return
+    const check = { checking: true, note: '' }
+    setSentCheck(check)
+    let note
+    try {
+      const result = await onFindPublished(candidate.id, name)
+      if (result?.found) {
+        onRefreshPublicationStates?.()
+        note = await refreshListingFromSource(candidate)
+          ? 'It’s on GitHub, but the listing couldn’t be reopened. Choose Check again.'
+          : 'It’s on GitHub.'
+      } else {
+        note = `This version isn’t in ${githubLogin}/${name}.`
+      }
+    } catch (error) {
+      note = error?.message || 'GitHub could not be checked just now.'
+    }
+    // Leaving the review forgets its search, like its payouts check.
+    setSentCheck((current) => (current === check ? { checking: false, note } : current))
+  }
+
   const noteImagePending = useCallback((pending) => {
     liveRef.current.imagePending = pending
     setImagePending(pending)
@@ -677,6 +708,10 @@ export function PublisherTab({
   // A ready listing carries this item only while Möbius couldn't check whether
   // the owner can be paid. The publish asks again before anything goes public.
   const uncheckedPayments = preview?.ready ? paymentsItem(preview) : null
+  // With only a payouts refusal left, this version may have been sent before
+  // it: nothing else would have stopped it.
+  const mayHaveBeenSent = !!onFindPublished && !!preview && !preview.ready && !!paymentsItem(preview)
+    && preview.checklist.every((item) => item.done || item.id === 'payments')
   const licensing = {
     ...listingLicensing(preview),
     // A refusal holds for the app revision it was made against.
@@ -826,6 +861,27 @@ export function PublisherTab({
                                   failed: !!paymentsCheck?.failed,
                                   onCheck: checkPaymentsAgain,
                                 }} />
+              {mayHaveBeenSent ? (
+                <details className="st-find-sent">
+                  <summary>Did publishing this version get cut off?</summary>
+                  <form onSubmit={findSentVersion}>
+                    <p>Its source may already be public. Look for it under the repository name you chose. This only looks: nothing is sent.</p>
+                    <label className="st-publish-field">
+                      <span>Public repository</span>
+                      <div className="st-publisher-repository-name">
+                        <span aria-hidden="true">{githubLogin}/</span>
+                        <input value={localRepositoryName} autoCapitalize="none" autoCorrect="off"
+                               onChange={(event) => setLocalRepositoryName(event.target.value)} readOnly={!!sentCheck?.checking} />
+                      </div>
+                    </label>
+                    <button type="submit" className="st-btn st-btn-secondary" aria-busy={!!sentCheck?.checking}
+                            aria-disabled={saving || !!sentCheck?.checking || !localRepositoryName.trim()}>
+                      {sentCheck?.checking ? 'Looking…' : 'Look on GitHub'}
+                    </button>
+                    <p role="status">{sentCheck?.note || ''}</p>
+                  </form>
+                </details>
+              ) : null}
               <AgentConflicts conflicts={agentConflicts} onResolve={resolveAgentConflict} />
               {draft ? (
                 <ListingEditor
