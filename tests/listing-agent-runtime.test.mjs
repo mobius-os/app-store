@@ -343,6 +343,7 @@ async function withHeldPreviews(run, { agentStatus = null } = {}) {
     const apps = [7, 8].map((id) => ({ id, name: `App ${id}`, slug: `app-${id}`, source_dir: `/data/apps/app-${id}` }))
     const reads = []
     const images = []
+    const saves = []
     const settle = async (change) => act(async () => {
       change()
       for (let i = 0; i < 20; i += 1) await Promise.resolve()
@@ -353,10 +354,11 @@ async function withHeldPreviews(run, { agentStatus = null } = {}) {
       onRefreshPublicationStates() {},
       onListingAgentStatus: async () => agentStatus,
       onPreviewLocal: (id) => new Promise((resolve, reject) => reads.push({ id, resolve, reject })),
+      onSaveListing: async (...args) => { saves.push(args) },
       onPrepareImage: () => new Promise((resolve, reject) => images.push({ resolve, reject })),
     })))
     const ui = {
-      doc, reads, images, settle, button,
+      doc, reads, images, saves, settle, button,
       async click(label) {
         assert.ok(button(label), label)
         await settle(() => button(label).click())
@@ -413,7 +415,7 @@ test('a payouts check belongs to the review that asked, not to the next one', as
     await ui.answer(ui.reads[5], listingAt('b', true))
     await ui.click('Check again')
     await ui.answer(ui.reads[4], listingAt('a', false))
-    assert.equal(ui.button('Checking…')?.disabled, true)
+    assert.equal(ui.button('Checking…')?.getAttribute('aria-disabled'), 'true')
     assert.match(ui.doc.body.textContent, /Not ready yet/)
     await ui.settle(() => ui.reads[6].reject(new Error('offline')))
     assert.match(ui.doc.body.textContent, /could not be checked just now/)
@@ -475,6 +477,112 @@ test('payouts clearing never drops an image that is still being prepared', async
     await ui.pick('Add a screenshot')
     await ui.settle(() => ui.images[1].reject(new Error('Too large.')))
     assert.match(ui.doc.body.textContent, /Too large\./)
+  })
+})
+
+test('an image and a payouts answer that land together are both kept', async () => {
+  for (const [label, arrived] of [
+    ['Add a banner image', '.st-edit-hero img'],
+    ['Change app icon', '.st-edit-icon img'],
+    ['Add a screenshot', '.st-edit-shot img'],
+  ]) {
+    for (const imageFirst of [true, false]) {
+      await withHeldPreviews(async (ui) => {
+        await ui.prepare(7)
+        await ui.answer(ui.reads[0], listingAt('a', true))
+        await ui.click('Check again')
+        await ui.pick(label)
+        await ui.settle(() => {
+          const land = [() => ui.images[0].resolve({ url: 'blob:picked', data: 'x' }), () => ui.reads[1].resolve(listingAt('a', false))]
+          for (const settle of imageFirst ? land : land.reverse()) settle()
+        })
+        assert.equal(ui.doc.querySelector(arrived)?.getAttribute('src'), 'blob:picked', label)
+        assert.equal(ui.button('Save listing').disabled, false, label)
+      })
+    }
+  }
+})
+
+test('a category chosen but not saved survives a payouts answer', async () => {
+  const choose = (ui, title) => ui.settle(() => (
+    [...ui.doc.querySelectorAll('.st-cat-chip')].find((chip) => chip.textContent === title).click()))
+  const chosen = (ui) => ui.doc.querySelector('.st-cat-chip.is-active')?.textContent
+  const other = listingAt('a', true, { category: 'productivity' })
+  other.checklist[0].message = 'Payouts are paused.'
+  for (const answer of [listingAt('a', false, { category: 'productivity' }), other]) {
+    await withHeldPreviews(async (ui) => {
+      await ui.prepare(7)
+      await ui.answer(ui.reads[0], listingAt('a', true, { category: 'productivity' }))
+      await choose(ui, 'Everyday')
+      await ui.click('Check again')
+      await ui.answer(ui.reads[1], answer)
+      assert.equal(chosen(ui), 'Everyday')
+      assert.equal(ui.button('Save listing').disabled, false)
+    })
+  }
+  // An agent's category reaches the form, or is offered beside the owner's own.
+  await withHeldPreviews(async (ui) => {
+    await ui.prepare(7)
+    await ui.answer(ui.reads[0], listingAt('a', true, { category: 'productivity' }))
+    await ui.click('Check again')
+    await ui.answer(ui.reads[1], listingAt('b', true, { category: 'everyday' }))
+    assert.equal(chosen(ui), 'Everyday')
+    await choose(ui, 'Create')
+    await ui.click('Check again')
+    await ui.answer(ui.reads[2], listingAt('c', true, { category: 'explore' }))
+    assert.equal(chosen(ui), 'Create')
+    assert.match(ui.doc.querySelector('.st-agent-conflicts').textContent, /new category.*Learn & explore/)
+  })
+})
+
+test('a screenshot that finds every slot taken waits for the owner to choose', async () => {
+  const shots = (count) => ({ screenshots: Array.from({ length: count }, (_, index) => (
+    { src: `static/store/${index}.png`, alt: `Shot ${index}`, label: '' })) })
+  const fill = async (ui) => {
+    await ui.prepare(7)
+    await ui.answer(ui.reads[0], listingAt('a', true, shots(4)))
+    await ui.click('Check again')
+    await ui.pick('Add a screenshot')
+    await ui.answer(ui.reads[1], listingAt('b', true, shots(5)))
+    await ui.settle(() => ui.images[0].resolve({ url: 'blob:picked', data: 'x' }))
+    assert.equal(ui.doc.querySelectorAll('.st-edit-shot').length, 5)
+    assert.equal(ui.doc.querySelector('.st-edit-held img').getAttribute('src'), 'blob:picked')
+  }
+  await withHeldPreviews(async (ui) => {
+    await fill(ui)
+    await ui.type('My words')
+    assert.equal(ui.button('Save listing').disabled, true, 'saving would lose the new one')
+    await ui.settle(() => ui.doc.querySelector('[aria-label="Remove screenshot 2"]').click())
+    assert.equal(ui.doc.querySelector('.st-edit-held'), null)
+    const images = [...ui.doc.querySelectorAll('.st-edit-shot img')].map((image) => image.getAttribute('src'))
+    assert.equal(images.length, 5)
+    assert.equal(images.at(-1), 'blob:picked')
+    await ui.click('Save listing')
+    await ui.answer(ui.reads[2], listingAt('b', true, shots(5)))
+    assert.equal(ui.saves[0][1].screenshots.length, 5)
+  })
+  await withHeldPreviews(async (ui) => {
+    await fill(ui)
+    await ui.click('Don’t add it')
+    assert.equal(ui.doc.querySelector('.st-edit-held'), null)
+    assert.equal(ui.doc.querySelectorAll('.st-edit-shot').length, 5)
+  })
+})
+
+test('Check again keeps keyboard focus while it waits and after it fails', async () => {
+  await withHeldPreviews(async (ui) => {
+    await ui.prepare(7)
+    await ui.answer(ui.reads[0], listingAt('a', true))
+    const check = ui.button('Check again')
+    check.focus()
+    await ui.click('Check again')
+    assert.equal(check.disabled, false, 'a disabled button would drop focus to the page')
+    await ui.click('Checking…')
+    assert.equal(ui.reads.length, 2, 'waiting, it asks nothing more')
+    await ui.settle(() => ui.reads[1].reject(new Error('offline')))
+    assert.ok(ui.doc.activeElement === check)
+    await ui.click('Check again')
+    assert.equal(ui.reads.length, 3)
   })
 })
 

@@ -108,8 +108,8 @@ export function ListingChecklist({ checklist, agentBusy, agent = null, onAgent, 
                 ) : null}
               </div>
               {!item.done && item.id === 'payments' && payments ? (
-                <button type="button" className="st-check-agent" disabled={payments.checking} aria-busy={payments.checking}
-                        aria-label={`${item.label}: check again`} onClick={payments.onCheck}>
+                <button type="button" className="st-check-agent" aria-disabled={payments.checking} aria-busy={payments.checking}
+                        aria-label={`${item.label}: check again`} onClick={payments.checking ? undefined : payments.onCheck}>
                   {payments.checking ? 'Checking…' : 'Check again'}
                 </button>
               ) : item.done || automatic ? <span /> : item.id === 'license' ? (
@@ -140,7 +140,7 @@ export function ListingChecklist({ checklist, agentBusy, agent = null, onAgent, 
 
 // `saveBlocked` explains why saving waits (an agent is still changing this
 // listing's source); the owner can keep editing meanwhile. `onImagePending`
-// hears whether a chosen image is still being prepared, and so not in `draft`.
+// hears whether a chosen image is still on its way into `draft`.
 export function ListingEditor({
   draft, setDraft, app, detailsNeedAgent, saving, saveError, dirty, saveBlocked = '',
   onPrepareImage, onImagePending, onSave,
@@ -148,12 +148,16 @@ export function ListingEditor({
 }) {
   const [imageError, setImageError] = useState('')
   const [preparing, setPreparing] = useState('')
+  // A prepared screenshot that isn't in the draft yet. It waits for a free
+  // slot: a newer listing can fill the last one while the image is prepared.
+  const [readyShot, setReadyShot] = useState(null)
   const pickSession = useRef(0)
   useEffect(() => () => { pickSession.current += 1 }, [])
+  const imagePending = !!preparing || !!readyShot
   useEffect(() => {
-    onImagePending?.(!!preparing)
+    onImagePending?.(imagePending)
     return () => onImagePending?.(false)
-  }, [preparing, onImagePending])
+  }, [imagePending, onImagePending])
   const ids = useId()
   const busy = saving || !!preparing
 
@@ -177,6 +181,15 @@ export function ListingEditor({
     screenshots: current.screenshots.map((shot) => (shot.key === key ? { ...shot, ...patch } : shot)),
   }))
   const shots = draft.screenshots
+  const shotHeld = !!readyShot && shots.length >= MAX_SCREENSHOTS
+  useEffect(() => {
+    if (!readyShot || shots.length >= MAX_SCREENSHOTS) return
+    setReadyShot(null)
+    setDraft((current) => ({
+      ...current,
+      screenshots: [...current.screenshots, { key: `new-${Date.now()}`, ...readyShot, alt: '', label: '' }],
+    }))
+  }, [readyShot, shots.length])
   const overLimit = utf8Length(draft.tagline.trim()) > TAGLINE_MAX
     || utf8Length(draft.description.trim()) > DESCRIPTION_MAX
     || shots.some((shot) => utf8Length(shot.alt.trim()) > ALT_MAX || utf8Length(shot.label.trim()) > CAPTION_MAX)
@@ -251,15 +264,19 @@ export function ListingEditor({
           ))}
           {shots.length < MAX_SCREENSHOTS ? (
             <ImagePicker label="Add a screenshot" className="st-edit-add" disabled={busy}
-                         onPick={(file) => pick('shot', file, (image) => setDraft((current) => ({
-                           ...current,
-                           screenshots: [...current.screenshots, { key: `new-${Date.now()}`, ...image, alt: '', label: '' }],
-                         })))}>
+                         onPick={(file) => pick('shot', file, setReadyShot)}>
               <Plus width="20" height="20" aria-hidden="true" />
               <span>{preparing === 'shot' ? 'Preparing…' : 'Add screenshot'}</span>
             </ImagePicker>
           ) : null}
         </div>
+        {shotHeld ? (
+          <div className="st-edit-held" role="status">
+            <img src={readyShot.url} alt="" />
+            <span>There are already {MAX_SCREENSHOTS} screenshots. Remove one to add this one.</span>
+            <button type="button" className="st-link-btn" onClick={() => setReadyShot(null)}>Don’t add it</button>
+          </div>
+        ) : null}
       </fieldset>
 
       <fieldset className="st-edit-field">
@@ -286,10 +303,11 @@ export function ListingEditor({
       <div className="st-edit-actions">
         <span>{detailsNeedAgent
           ? 'An agent needs to set up this app’s details before the listing can be saved.'
+          : shotHeld ? 'Choose what to do with your new screenshot before saving.'
           : saveBlocked && dirty ? saveBlocked
             : dirty ? 'Saving updates the app’s source; nothing is published.' : 'All changes saved.'}</span>
         <button type="submit" className="st-btn st-btn-primary"
-                disabled={!dirty || busy || overLimit || detailsNeedAgent || !!saveBlocked}>
+                disabled={!dirty || busy || !!readyShot || overLimit || detailsNeedAgent || !!saveBlocked}>
           {saving ? 'Saving…' : 'Save listing'}
         </button>
       </div>

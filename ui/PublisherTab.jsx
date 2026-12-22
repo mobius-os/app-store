@@ -129,7 +129,9 @@ function AgentConflicts({ conflicts, onResolve }) {
             <div>
               <strong>The agent wrote a new {LISTING_FIELD_LABELS[field]}</strong>
               <span>You changed it here too, so yours is still in the form.</span>
-              {typeof value === 'string' && value.trim() ? <q>{value.trim().slice(0, 280)}</q> : null}
+              {typeof value === 'string' && value.trim() ? (
+                <q>{(field === 'category' && storeCategory(value)?.title) || value.trim().slice(0, 280)}</q>
+              ) : null}
             </div>
             <div className="st-agent-conflict-actions">
               <button type="button" className="st-btn st-btn-secondary" onClick={() => onResolve(field, true)}>
@@ -234,7 +236,7 @@ export function PublisherTab({
   const [reviewFocus, setReviewFocus] = useState(null)
   // The payout check the open review asked for again: { checking, failed }.
   const [paymentsCheck, setPaymentsCheck] = useState(null)
-  // An image the owner chose is still being prepared, so it isn't in the draft.
+  // An image the owner chose is still on its way into the draft.
   const [imagePending, setImagePending] = useState(false)
   useLayoutEffect(() => {
     if (!reviewFocus || !document.hasFocus()) return
@@ -255,11 +257,14 @@ export function PublisherTab({
   const listingWorkRef = useRef(null)
   // Latest form state for the agent refresh, which runs from a timer.
   const liveRef = useRef({})
+  // The open listing as last written, which a render may not show yet. Every
+  // change starts from here, so two that land together both count.
+  const openRef = useRef({ preview: null, draft: null })
   // Remounts the editor (clearing its image errors) on a full reload only,
   // never under the owner's cursor when an agent's part arrives.
   const [editorEpoch, setEditorEpoch] = useState(0)
   if (!previewGateRef.current) previewGateRef.current = createPublicationPreviewGate()
-  liveRef.current = { candidate, preview, draft, saving, imagePending }
+  liveRef.current = { candidate, saving, imagePending }
   const agentActive = !!(agentRun?.active && candidate && agentRun.appId === candidate.id)
   const repositoryValid = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository.trim())
   const commitValid = /^[0-9a-fA-F]{40,64}$/.test(commitSha.trim())
@@ -381,11 +386,22 @@ export function PublisherTab({
     return !needle || `${app.name || ''} ${app.slug || ''}`.toLowerCase().includes(needle)
   })
 
+  function writePreview(next) {
+    openRef.current = { ...openRef.current, preview: next }
+    setPreview(next)
+  }
+
+  function writeDraft(next, changed) {
+    openRef.current = { ...openRef.current, draft: next }
+    setDraft(next)
+    setDirty(changed)
+  }
+
   // Every preview the form adopts goes through here. Publish consent names one
   // exact accepted revision, so it never carries over to another one (an
   // agent's applied part, a save, or a re-read after the app moved).
   function adoptPreview(result) {
-    setPreview(result || null)
+    writePreview(result || null)
     setConfirmed(false)
     setConfirmingAnyway(false)
   }
@@ -393,8 +409,7 @@ export function PublisherTab({
   function showPreview(app, result) {
     const nextDraft = listingDraftFromPreview(result, app)
     adoptPreview(result)
-    setDraft(nextDraft)
-    setDirty(false)
+    writeDraft(nextDraft, false)
     setEditing(false)
     setAgentConflicts({})
     setEditorEpoch((epoch) => epoch + 1)
@@ -415,7 +430,7 @@ export function PublisherTab({
       setAgentRun((run) => (run?.appId === app.id ? run : observedListingAgentRun(app.id, status)))
     }).catch(() => {})
     setConfirmed(false)
-    setPreview(null)
+    writePreview(null)
     setPreviewError('')
     setSaveError('')
     setLocalRepositoryName(String(app.slug || app.name || 'mobius-app')
@@ -479,11 +494,11 @@ export function PublisherTab({
     onNavigate?.()
     setCandidate(null)
     setReviewFocus({ destination: publishStepHeading, returnTo: reviewReturnRef.current })
-    setPreview(null)
+    writePreview(null)
     setPreviewError('')
     setConfirmed(false)
     setLocalRepositoryName('')
-    setDraft(null)
+    writeDraft(null, false)
     setSaveError('')
     setAgentRun(null)
     setPaymentsCheck(null)
@@ -535,7 +550,7 @@ export function PublisherTab({
   }
 
   function adoptListing(app, result) {
-    const live = liveRef.current
+    const live = openRef.current
     if (!live.preview) {
       setPreviewError('')
       showPreview(app, result)
@@ -551,10 +566,8 @@ export function PublisherTab({
     }
     const theirs = listingDraftFromPreview(result, app)
     const merged = mergeListingUpdate(listingDraftFromPreview(live.preview, app), live.draft, theirs)
-    liveRef.current = { ...live, preview: result, draft: merged.draft }
     adoptPreview(result)
-    setDraft(merged.draft)
-    setDirty(merged.dirty)
+    writeDraft(merged.draft, merged.dirty)
     setAgentConflicts((current) => {
       const next = { ...current, ...merged.conflicts }
       for (const field of Object.keys(next)) {
@@ -564,7 +577,7 @@ export function PublisherTab({
     })
     // A listing that just became ready opens on Publish, unless that would
     // hide edits the owner has not saved or drop an image being prepared.
-    if (merged.dirty || live.imagePending) setEditing(true)
+    if (merged.dirty || liveRef.current.imagePending) setEditing(true)
   }
 
   async function checkPaymentsAgain() {
@@ -579,11 +592,11 @@ export function PublisherTab({
   function resolveAgentConflict(field, useAgent) {
     const value = agentConflicts[field]
     setAgentConflicts(({ [field]: _resolved, ...rest }) => rest)
-    if (!useAgent || !draft) return
-    const next = { ...draft, [field]: value, ...(field === 'icon' ? { iconChanged: false } : {}) }
-    const saved = listingDraftFromPreview(preview, candidate)
-    setDraft(next)
-    setDirty(Object.keys(LISTING_FIELD_LABELS).some((name) => listingFieldsDiffer(next, saved, name)))
+    const open = openRef.current
+    if (!useAgent || !open.draft) return
+    const next = { ...open.draft, [field]: value, ...(field === 'icon' ? { iconChanged: false } : {}) }
+    const saved = listingDraftFromPreview(open.preview, candidate)
+    writeDraft(next, Object.keys(LISTING_FIELD_LABELS).some((name) => listingFieldsDiffer(next, saved, name)))
   }
 
   // While the listing agent works, follow its chat, and re-read the accepted
@@ -807,7 +820,7 @@ export function PublisherTab({
                 <ListingEditor
                   key={`${candidate.id}:${editorEpoch}`}
                   draft={draft}
-                  setDraft={(change) => { setDirty(true); setDraft(change) }}
+                  setDraft={(change) => writeDraft(change(openRef.current.draft), true)}
                   app={candidate}
                   licensing={licensing}
                   detailsNeedAgent={(preview.checklist || []).some((item) => (
