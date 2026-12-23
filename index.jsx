@@ -3236,6 +3236,8 @@ export default function App({ appId, token }) {
         selectTab('library')
         setCategory(destination.kind === 'updates' ? 'update' : destination.kind)
         setQuery('')
+        // Your apps may already be open, still showing what it read before the decision.
+        if (destination.kind === 'yours') void refreshPublicationStates()
       } else if (destination.kind === 'collection') {
         await openCollection(destination.collectionId, signal)
         finish(destination.itemId
@@ -3274,7 +3276,8 @@ export default function App({ appId, token }) {
     void openDestination()
   }, [intentDestination, destinationResolution, loadingCatalog, catalogHydrated,
     installedLoadError, catalogLoadError, otherInstalledCatalogSources, otherInstalledCatalog, token,
-    closeDetail, closeCollection, selectTab, openCollection, openDetail, libraryRouteFor, openLibraryRoute])
+    closeDetail, closeCollection, selectTab, openCollection, openDetail, libraryRouteFor, openLibraryRoute,
+    refreshPublicationStates])
 
   // Category suggestions for the shared search field.
   const topCategories = (() => {

@@ -151,7 +151,7 @@ export function PublishedAppPage({
     setReviews(null)
     setReviewsError('')
     setHasMoreReviews(false)
-    if (!communityId) { setReviews([]); return undefined }
+    if (!communityId || !live) { setReviews([]); return undefined }
     onLoadReviews(communityId).then((payload) => {
       if (cancelled) return
       const items = Array.isArray(payload?.items) ? payload.items : []
@@ -161,7 +161,7 @@ export function PublishedAppPage({
       if (!cancelled) setReviewsError(error?.message || 'Reviews could not be loaded.')
     })
     return () => { cancelled = true }
-  }, [communityId, onLoadReviews])
+  }, [communityId, live, onLoadReviews])
 
   const written = (reviews || []).filter((review) => review.review_text)
 

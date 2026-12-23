@@ -607,10 +607,12 @@ def already_notified(state_path):
 def notify_reviews(dry_run: bool) -> None:
   """One push for each version of the owner's apps the Store approved or not."""
   items = (request("GET", "/api/community/publications?limit=100") or {}).get("items") or []
-  reviews = [item["review"] for item in items if item.get("review")]
+  reviews = [item.get("review") or {} for item in items]
   decided = {
     f"{review['commit_sha']}:{review['status']}": review
-    for review in reviews if review["status"] in ("approved", "rejected")
+    for review in reviews
+    if review.get("status") in ("approved", "rejected")
+    and {"commit_sha", "name", "version", "note"} <= review.keys()
   }
   if not decided:
     return
@@ -634,9 +636,8 @@ def notify_reviews(dry_run: bool) -> None:
       print(json.dumps(payload, indent=2))
     else:
       request("POST", "/api/notifications/send", payload)
-  if not dry_run:
-    # Only each app's newest decision is kept, so the record can't grow.
-    request("PUT", state_path, {"notified": sorted(decided)})
+      notified.add(key)
+      request("PUT", state_path, {"notified": sorted(notified)})
 
 
 def notify_invites(dry_run: bool) -> None:

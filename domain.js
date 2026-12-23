@@ -2234,10 +2234,12 @@ export function publishedAppView(state, listing) {
 }
 
 // The creator's newest version while people don't have it: it waits for the
-// Store's review, or it was not approved.
+// Store's review, or it was not approved. A newer publish that hasn't reached the
+// Store yet is what matters instead.
 export function heldBackReview(state) {
   const { status, version, note } = state?.review || {}
   if (status !== 'in_review' && status !== 'rejected') return null
+  if (['failed', 'listing_pending'].includes(state.status)) return null
   return status === 'rejected'
     ? { title: `Version ${version} wasn’t approved`, detail: note, rejected: true }
     : { title: `Version ${version} is in review`, detail: 'People get it once it’s approved.', rejected: false }

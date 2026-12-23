@@ -1224,6 +1224,24 @@ test('Library › Your apps is where Publish starts, without submitting anything
   } finally { await view.close() }
 })
 
+test('the notice about a review shows the decision when Your apps is already open', async () => {
+  let review = { status: 'in_review', version: '1.0.0', note: '' }
+  const view = await mountStore(fakeNav({ tab: 'library', category: 'yours' }), path => {
+    if (path === '/api/apps/') return json([{ id: 42, slug: 'pocket-list', name: 'Pocket List', version: '1.0.0', local: true }])
+    if (path.startsWith('/api/community/publications')) return json({ items: [{
+      id: 'pub_1', local_app_id: 'app:42:pocket-list', status: review.status, community_app_id: 'app_1', review,
+    }] })
+    return undefined
+  })
+  const text = () => view.dom.window.document.body.textContent
+  try {
+    await until(() => text().includes('Version 1.0.0 is in review'))
+    review = { ...review, status: 'rejected', note: 'It does not start.' }
+    await view.intent('yours')
+    await until(() => text().includes('Version 1.0.0 wasn’t approved'), 'the decision')
+  } finally { await view.close() }
+})
+
 test('a saved Publish place from before reopens as Library › Your apps', async () => {
   const nav = fakeNav({ tab: 'publish', category: 'all', query: '', collection: null, detail: null })
   const view = await mountStore(nav)

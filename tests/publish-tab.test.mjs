@@ -230,6 +230,7 @@ test('a version people don’t have yet says whether it waits or was not approve
   const rejected = { status: 'live', review: { status: 'rejected', version: '1.1.0', note: 'It does not start.' } }
   assert.deepEqual(publishedStatusLine(rejected), { text: 'Version 1.1.0 wasn’t approved', tone: 'warning' })
   assert.equal(publishedStatusLine({ status: 'live', review: { status: 'approved', version: '1.1.0' } }).text, 'Live')
+  assert.equal(publishedStatusLine({ ...rejected, status: 'failed' }).text, 'Publishing didn’t finish', 'a newer publish counts')
 })
 
 test('an agent check only counts for the exact revision it covered', () => {

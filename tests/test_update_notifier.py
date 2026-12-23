@@ -566,7 +566,7 @@ class CommunityUpdateSourceTests(unittest.TestCase):
 class ReviewNotifierTests(unittest.TestCase):
   """The creator hears once what the Store decided about each version."""
 
-  def run_job(self, reviews, storage, sent, *argv):
+  def run_job(self, reviews, storage, sent, *argv, unreachable=()):
     def request(method, path, body=None, socket_timeout=None):
       if path == "/api/community/publications?limit=100":
         return {"items": [{"local_app_id": f"app:{n}", "review": review} for n, review in enumerate(reviews)]}
@@ -577,6 +577,8 @@ class ReviewNotifierTests(unittest.TestCase):
           raise urllib.error.HTTPError(path, 404, "Not Found", {}, None)
         return storage["reviews"]
       if path == "/api/notifications/send":
+        if body["title"] in unreachable:
+          raise urllib.error.URLError("timed out")
         sent.append(body)
         return {"id": "notification"}
       raise urllib.error.HTTPError(path, 404, "Not Found", {}, None)
@@ -611,6 +613,19 @@ class ReviewNotifierTests(unittest.TestCase):
     for _ in range(2):
       self.run_job([self.review("approved", "1.2.0")], storage, sent)
     self.assertEqual([push["title"] for push in sent[1:]], ["Pocket List 1.2.0 is live in the Store"])
+
+  def test_going_back_to_a_version_or_a_failed_notice_repeats_nothing(self):
+    storage, sent = {}, []
+    first, second = self.review("approved", "1.0.0"), self.review("rejected", "1.1.0")
+    for reviews in ([first], [second], [first]):
+      self.run_job(reviews, storage, sent)
+    self.assertEqual(len(sent), 2)
+    incomplete, new = {"status": "approved"}, [self.review("approved", v) for v in ("1.2.0", "1.3.0")]
+    for unreachable in (["Pocket List 1.3.0 is live in the Store"], []):
+      self.run_job([incomplete, *new], storage, sent, unreachable=unreachable)
+    self.assertEqual([push["title"] for push in sent[2:]], [
+      "Pocket List 1.2.0 is live in the Store", "Pocket List 1.3.0 is live in the Store",
+    ])
 
   def test_a_dry_run_sends_and_remembers_nothing(self):
     storage, sent = {}, []

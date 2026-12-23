@@ -803,9 +803,9 @@ export function PublisherTab({
       {publication ? (
         <div className="st-publish-result" role="status">
           <strong>{publication.name || 'Your app'} is {publication.status === 'live' ? 'live' : 'submitted'}</strong>
-          <span>{publication.status === 'live' ? 'The exact release is now available in Browse.' : 'It goes live once it’s approved. You’ll see the result under Your apps.'}</span>
+          <span>{publication.status === 'live' ? 'The exact release is now available in Browse.' : 'It goes live once it’s approved. You’ll get a notification with the result.'}</span>
           {publication.revision_moved ? (
-            <span className="st-publish-result-warning">The app changed after you reviewed it, so a newer version than the one you reviewed was published. Check the public listing.</span>
+            <span className="st-publish-result-warning">The app changed after you reviewed it, so a newer version than the one you reviewed was {publication.status === 'live' ? 'published. Check the public listing.' : 'submitted.'}</span>
           ) : null}
           {(publication.repository_url || publication.github?.url) ? (
             <a href={publication.repository_url || publication.github.url} target="_blank" rel="noopener noreferrer">Open source</a>
