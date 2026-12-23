@@ -14,10 +14,12 @@ const OPENERS = '[data-focus-return]'
 
 // Views remount their lists, so the opener's DOM node is gone by the time Back
 // returns. It is found again by key, scoped to its shelf, so a listing shown
-// on two shelves returns to the copy that was used.
+// on two shelves returns to the copy that was used. A shelf whose label can
+// change while it is away (tabs that become a heading) names a stable
+// `data-focus-scope` instead.
 const openerScope = node => {
-  const shelf = node.closest('section[aria-labelledby], section[aria-label]')
-  return shelf?.getAttribute('aria-labelledby') ?? shelf?.getAttribute('aria-label') ?? null
+  const shelf = node.closest('[data-focus-scope], section[aria-labelledby], section[aria-label]')
+  return shelf?.dataset.focusScope ?? shelf?.getAttribute('aria-labelledby') ?? shelf?.getAttribute('aria-label') ?? null
 }
 
 // A row menu puts focus back on its More button before running an item (see

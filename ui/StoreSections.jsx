@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowUpRight, ChevronLeft, ChevronRight } from '@openai/apps-sdk-ui/components/Icon'
 import { catalogCategory, catalogKind, creatorStorefront, storeCategory, storeDisplayName } from '../domain.js'
 import { InstalledSeal, appPrimaryAction, progressStageFor } from './CatalogCard.jsx'
@@ -67,12 +67,89 @@ export function RowShelf({ id, title, sub, items, renderRow, onSeeAll }) {
   )
 }
 
-// A titled panel of a few rows (Highest rated, Our picks).
-export function Panel({ id, title, children }) {
+// One shelf whose heading is a row of tabs (Our picks, Top rated): the
+// titles themselves switch the rows below, which sit on the page like every
+// other shelf instead of in a boxed panel. A single tab is a plain heading.
+// The owner keeps `selected`, because opening See all or an app replaces this
+// shelf and Back has to find the same tab and opener again. A choice is always
+// the shelf on show: when a refresh takes the chosen one away, the shelf that
+// replaces it becomes the choice, so the old one can't return over it.
+export function TabbedShelf({ id, label, tabs, selected, onSelect, renderRow, onSeeAll }) {
+  const tabRefs = useRef({})
+  const seeAllRef = useRef(null)
+  const headingRef = useRef(null)
+  const focusLost = useRef(false)
+  const tabbed = tabs.length > 1
+  // A refresh can add or remove a shelf. Removing the focused tab, or the
+  // panel holding the focused row, would drop keyboard focus onto the page,
+  // so note it while that part is still in the document and move focus within
+  // the shelf.
+  const noteRemovedFocus = useCallback((node) => {
+    if (!node) return undefined
+    return () => { if (node.contains(node.ownerDocument.activeElement)) focusLost.current = true }
+  }, [])
+  useLayoutEffect(() => {
+    if (!focusLost.current) return
+    focusLost.current = false
+    if (seeAllRef.current) seeAllRef.current.focus()
+    else if (headingRef.current) {
+      headingRef.current.tabIndex = -1
+      headingRef.current.focus()
+    }
+  })
+  const current = tabs.find((tab) => tab.id === selected) || tabs[0]
+  const shown = current?.id
+  useLayoutEffect(() => { if (selected && shown && shown !== selected) onSelect(shown) }, [shown, selected, onSelect])
+  if (!current) return null
+  const tabId = (tab) => `st-tabshelf-${id}-${tab.id}`
+  const choose = (index) => {
+    const tab = tabs[(index + tabs.length) % tabs.length]
+    onSelect(tab.id)
+    tabRefs.current[tab.id]?.focus()
+  }
+  const onKeyDown = (event, index) => {
+    const target = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: tabs.length - 1 }[event.key]
+    if (target === undefined) return
+    event.preventDefault()
+    choose(target)
+  }
+  const rows = <div className="st-grid3">{current.items.map((item, index) => renderRow(item, index, current.id))}</div>
+  // The shelf's label changes with its tabs, so Back matches openers by its stable id.
   return (
-    <section className="st-panel" aria-labelledby={`st-panel-${id}`}>
-      <h2 id={`st-panel-${id}`} className="st-panel-title">{title}</h2>
-      <div className="st-panel-rows">{children}</div>
+    <section className="st-sec st-tabshelf" data-focus-scope={`st-tabshelf-${id}`}
+      aria-label={tabbed ? label : undefined} aria-labelledby={tabbed ? undefined : tabId(current)}>
+      <div className="st-sh">
+        {tabbed ? (
+          <div className="st-tabshelf-tabs" role="tablist" aria-label={label} ref={noteRemovedFocus}>
+            {tabs.map((tab, index) => {
+              const active = tab.id === current.id
+              return (
+                <button key={tab.id} type="button" role="tab" id={tabId(tab)} className="st-tabshelf-tab"
+                  aria-selected={active} aria-controls={`${tabId(tab)}-panel`} tabIndex={active ? 0 : -1}
+                  ref={(node) => { tabRefs.current[tab.id] = node }}
+                  onClick={() => onSelect(tab.id)} onKeyDown={(event) => onKeyDown(event, index)}>
+                  {tab.title}
+                </button>
+              )
+            })}
+          </div>
+        ) : <h2 id={tabId(current)} className="st-sh-title" ref={headingRef}>{current.title}</h2>}
+        <div className="st-sh-tools">
+          {onSeeAll ? (
+            <button type="button" className="st-see" data-focus-return={`see-all:${current.id}`} ref={seeAllRef}
+              onClick={() => onSeeAll(current.id)} aria-label={`See all ${current.title}`}>See all</button>
+          ) : null}
+        </div>
+      </div>
+      {/* Every tab controls a panel that exists; only the selected one has rows.
+          A single shelf keeps the same keyed panel, so a refresh that adds or
+          removes a tab leaves the surviving rows, and their focus, in place. */}
+      {tabs.map((tab) => (
+        <div key={tab.id} className="st-tabshelf-panel" ref={noteRemovedFocus} hidden={tab.id !== current.id}
+          {...(tabbed ? { role: 'tabpanel', id: `${tabId(tab)}-panel`, 'aria-labelledby': tabId(tab) } : {})}>
+          {tab.id === current.id ? rows : null}
+        </div>
+      ))}
     </section>
   )
 }
