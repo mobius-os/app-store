@@ -84,6 +84,7 @@ export function CatalogList({
   loadingMore = false,
   searchLoading = false,
   sharedSearchStatus = 'ready',
+  meaningSearching = false,
   onRetrySharedSearch,
   hasMore = false,
   onLoadMore,
@@ -357,12 +358,14 @@ export function CatalogList({
       <div className="st-catalog-sections is-v2">
         <span className="st-sr-only" role="status" aria-live="polite">
           {searchingShared ? 'Searching shared listings.'
-            : sharedUnavailable ? 'Shared listings are unavailable.' : `${items.length} results`}
+            : !items.length && meaningSearching ? 'Searching by meaning.'
+              : sharedUnavailable ? 'Shared listings are unavailable.' : `${items.length} results`}
         </span>
         <div className="st-qhead">
           <h1 className="st-pagehead-title" tabIndex={-1}>Results for “{q}”</h1>
           {items.length > 0 ? <span>{items.length} {items.length === 1 ? 'result' : 'results'}</span> : null}
           {items.length > 0 && sharedUnavailable ? <span>Shared listings unavailable. {retry}</span> : null}
+          {items.length > 0 && meaningSearching ? <span>Searching by meaning…</span> : null}
         </div>
         {matchingCategories.length ? chips(matchingCategories) : null}
         {items.length ? (
@@ -370,6 +373,7 @@ export function CatalogList({
         ) : (
           <div className="st-qempty">
             {searchingShared ? <b>Searching shared listings…</b>
+              : meaningSearching ? <b>Searching by meaning…</b>
               : sharedUnavailable ? <>
                 <b>Shared listings unavailable</b>
                 <p>No available listings match this search. {retry}</p>

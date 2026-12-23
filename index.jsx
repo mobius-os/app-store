@@ -4,6 +4,7 @@ import { focusReturnOf, focusTransition, installFocusRings, viewHeading } from '
 import { restoredStoreLocation, storeLocation } from './store-location.js'
 import { highlightLibraryRow, libraryRoutesFor } from './store-library-route.js'
 import { watchCatalogFreshness, loadCommunityWindow } from './catalog-freshness.js'
+import { useSemanticSearch, mergeSearchResults, searchHitLookup } from './semantic-search.js'
 import { useStoredList } from './stored-list.js'
 // App Store — thin app shell. The module tree is declared in mobius.json's
 // source_files; the multi-file installer fetches each path and Rolldown bundles
@@ -547,6 +548,10 @@ export default function App({ appId, token }) {
     const timer = window.setTimeout(() => setCommunitySettled(true), COMMUNITY_SETTLE_CAP_MS)
     return () => window.clearTimeout(timer)
   }, [communitySettled])
+  // An unsearched browse answered with no more pages: the community listings
+  // loaded are the registry's whole catalogue, so semantic search may send its
+  // complete set. (communitySettled also turns true on failure or after the cap.)
+  const [communityBrowsed, setCommunityBrowsed] = useState(false)
   const [communityHasMore, setCommunityHasMore] = useState(false)
   const [communityOffset, setCommunityOffset] = useState(0)
   const [communityIdentity, setCommunityIdentity] = useState(null)
@@ -1120,6 +1125,7 @@ export default function App({ appId, token }) {
       setCommunityOffset(page.nextOffset)
       setCommunityHasMore(page.hasMore)
       setCommunityError('')
+      if (!term) setCommunityBrowsed(!page.hasMore)
       if (answersSearch) setCommunitySearch({ term, status: 'ready' })
     } catch (error) {
       if (communityRequestRef.current !== requestId || controller.signal.aborted) return
@@ -2551,33 +2557,6 @@ export default function App({ appId, token }) {
       : openDetail(item, undefined, { focus })
   }
 
-  const handleCommunityWithdraw = useCallback(async () => {
-    const community = detail?.community
-    if (!community?.id || communityActionBusy || !communityIdentity?.linked) {
-      return false
-    }
-    setCommunityActionBusy(true)
-    setCommunityActionError({ key: community.id, message: '' })
-    try {
-      await withdrawCommunityApp(token, community.id)
-      closeDetail()
-      await refreshCommunity()
-      setToast({
-        kind: 'success',
-        message: `${detail?.name || 'Your app'} was withdrawn from the community.`,
-      })
-      return true
-    } catch (error) {
-      setCommunityActionError({
-        key: community.id,
-        message: error?.message || 'This app could not be withdrawn.',
-      })
-      return false
-    } finally {
-      setCommunityActionBusy(false)
-    }
-  }, [communityActionBusy, communityIdentity, detail, token, closeDetail, refreshCommunity])
-
   useLayoutEffect(() => {
     if (!detail && gridScrollRef.current) {
       gridScrollRef.current.scrollTop = savedGridScrollRef.current
@@ -2634,6 +2613,42 @@ export default function App({ appId, token }) {
       && (item.collection !== 'other-installed' || !listedAppIds.has(findInstalled(installed, item)?.id))
     )))
   }, [displayCatalog, installed, listedCatalog, privateSharing.sharedBy])
+  // The hook indexes and returns only public listings (isPublicListing):
+  // privately shared and local-only apps stay in Library. It is asked only on
+  // Discover, Apps and Games, the tabs that show its results.
+  const semanticSearch = useSemanticSearch({
+    token, items: discoveryCatalog, query: discoveryTab ? query : '', complete: communityBrowsed,
+  })
+  const forgetSearchListing = semanticSearch.forget
+
+  const handleCommunityWithdraw = useCallback(async () => {
+    const community = detail?.community
+    if (!community?.id || communityActionBusy || !communityIdentity?.linked) {
+      return false
+    }
+    setCommunityActionBusy(true)
+    setCommunityActionError({ key: community.id, message: '' })
+    try {
+      await withdrawCommunityApp(token, community.id)
+      forgetSearchListing(`community:${community.id}`)
+      closeDetail()
+      await refreshCommunity()
+      setToast({
+        kind: 'success',
+        message: `${detail?.name || 'Your app'} was withdrawn from the community.`,
+      })
+      return true
+    } catch (error) {
+      setCommunityActionError({
+        key: community.id,
+        message: error?.message || 'This app could not be withdrawn.',
+      })
+      return false
+    } finally {
+      setCommunityActionBusy(false)
+    }
+  }, [communityActionBusy, communityIdentity, detail, token, closeDetail, refreshCommunity, forgetSearchListing])
+
   const detailCommunityFeedback = communityFeedbackOf(detail)
   const detailCommunityFeedbackKey = detailCommunityFeedback
     ? `${detailCommunityFeedback.id}:${detailCommunityFeedback.revision_id}`
@@ -2931,10 +2946,16 @@ export default function App({ appId, token }) {
   }, [updateTransaction, runningBatches.length, checkingAllUpdates])
 
 
-  const visibleCatalog = useMemo(
-    () => filterCatalog(discoveryTab ? discoveryCatalog : displayCatalog, { query }),
-    [discoveryTab, discoveryCatalog, displayCatalog, query],
-  )
+  const searchableCatalog = discoveryTab ? discoveryCatalog : displayCatalog
+  const visibleCatalog = useMemo(() => {
+    const literal = filterCatalog(searchableCatalog, { query })
+    if (!discoveryTab || !query.trim()) return literal
+    return mergeSearchResults(
+      literal,
+      semanticSearch.hits,
+      searchHitLookup(discoveryCatalog, semanticSearch.storedListing, communityCategories),
+    )
+  }, [searchableCatalog, discoveryTab, discoveryCatalog, query, semanticSearch.hits, semanticSearch.storedListing, communityCategories])
 
   const libraryCatalog = useMemo(
     () => filterCatalog(libraryGroups.find(group => group.id === 'installed')?.items || [], { query }),
@@ -3887,6 +3908,7 @@ export default function App({ appId, token }) {
                     loadingMore={discoveryTab && communityLoading && communityOffset > 0}
                     searchLoading={discoveryTab && communityLoading && communityOffset === 0}
                     sharedSearchStatus={communitySearch?.term === query.trim() ? communitySearch.status : 'loading'}
+                    meaningSearching={semanticSearch.searching}
                     onRetrySharedSearch={() => refreshCommunity()}
                     hasMore={discoveryTab && communityHasMore}
                     onLoadMore={() => refreshCommunity({ append: true })}
