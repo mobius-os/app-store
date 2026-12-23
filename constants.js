@@ -9,10 +9,6 @@ export const CATALOG = CATALOG_REGISTRY.apps.map((entry) => ({
   ...entry,
   manifest: MANIFEST_SNAPSHOTS[entry.id] || null,
 }))
-// Store-assigned categories for community listings published before creators
-// could choose one, keyed by lowercase GitHub owner/repo. A creator's own
-// `store.category` always wins.
-export const COMMUNITY_CATEGORIES = Object.freeze({ ...(CATALOG_REGISTRY.community_categories || {}) })
 // The Store fetches the same registry URL at mount so newly published entries
 // can appear without a Store release. This checked-in import is its offline
 // floor; the remote copy may be newer but never defines a second schema.
@@ -169,7 +165,9 @@ export const PERM_EXPLAIN = {
 // a creator writes in `mobius.json` `store.category`; `kind` picks the tab;
 // `color` is the category's icon hue, shown Google Play style as a colored
 // glyph on a soft tint of itself. Titles and copy may change freely, ids never.
-export const STORE_CATEGORIES = Object.freeze([
+// The Store's server keeps this list and sends it with every page of apps; the
+// one below is what the Store shows until the first page arrives.
+export let STORE_CATEGORIES = Object.freeze([
   { id: 'productivity', kind: 'apps', title: 'Productivity', color: '#3b82f6',
     description: 'Tasks, notes and boards that keep your work moving.' },
   { id: 'everyday', kind: 'apps', title: 'Everyday', color: '#16a34a',
@@ -225,7 +223,14 @@ export const STORE_CATEGORIES = Object.freeze([
   { id: 'party', kind: 'games', title: 'Party & casual', color: '#db2777',
     description: 'Quick rounds to play with friends.' },
 ])
-export const STORE_CATEGORY_IDS = Object.freeze(STORE_CATEGORIES.map(({ id }) => id))
+export function setStoreCategories(list) {
+  if (!Array.isArray(list)) return
+  const known = list.filter((category) => (
+    /^[a-z][a-z0-9-]{0,39}$/.test(category?.id) && ['apps', 'games'].includes(category.kind)
+    && typeof category.title === 'string' && /^#[0-9a-f]{6}$/.test(category.color)
+  ))
+  if (known.length) STORE_CATEGORIES = Object.freeze(known)
+}
 
 export const EDITORIAL_COLLECTIONS = [
   { id: 'trending', title: 'Trending this week', description: 'Most new installs in the last 7 days.' },

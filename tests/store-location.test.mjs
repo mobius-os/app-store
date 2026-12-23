@@ -294,12 +294,12 @@ test('a community detail resolves by identity beyond the first catalog page', as
   try {
     await until(() => requested, 'identity lookup')
     assert.deepEqual(nav.reports, [])
-    await act(async () => target.resolve(json({ ...communityRow, repository: 'irfancodecta/fireworks' })))
+    await act(async () => target.resolve(json({ ...communityRow, manifest: { ...communityRow.manifest, store: { category: 'agent' } } })))
     await until(() => nav.reports.at(-1)?.detail === 'community:beyond-page-one')
     assert.deepEqual(nav.opened, ['app-store-detail'])
     assert.equal(nav.reports.at(-1).category, 'all')
     assert.equal(view.dom.window.document.querySelector('.st-dh [data-focus-return="category"]')?.textContent, 'Agent tools',
-      'a page opened from a link gets the category the Store assigned')
+      'a page opened from a link shows the category the server sent')
     assert.equal(view.dom.window.document.querySelector('.st-dh-name')?.textContent, 'Distant app')
     assert.ok(nav.reports.every(place => place.detail === 'community:beyond-page-one'))
   } finally { await view.close() }
@@ -1249,6 +1249,42 @@ test('a category replaces the tab title, and pressing the current tab returns to
     assert.equal(nav.reports.at(-1).category, 'all', 'pressing Apps again leaves the category')
     assert.ok(titles().includes('Apps'), 'back on the Apps page')
   } finally { await view.close() }
+})
+
+test('categories come from the Store server, and a category page lists its apps past the browse window', async () => {
+  const science = { id: 'science', kind: 'apps', title: 'Science', color: '#123456', description: 'Lab tools.' }
+  const row = (id, name, category) => ({ ...communityRow, id, name,
+    manifest: { ...communityRow.manifest, id, name, store: { category } } })
+  const listed = Array.from({ length: 200 }, (_, index) => row(`app-${index}`, `App ${index}`, 'games'))
+  listed[3] = row('early', 'Early Lab', 'science')
+  listed[150] = row('late', 'Late Lab', 'science')
+  for (const filters of [true, false]) {
+    const view = await mountStore(fakeNav({ tab: 'browse', category: 'all' }), path => {
+      if (!path.startsWith('/api/community/apps?')) return undefined
+      const params = new URL(path, 'https://store.test').searchParams
+      const offset = Number(params.get('offset'))
+      const limit = Number(params.get('limit'))
+      const category = filters ? params.get('category') || '' : ''
+      const rows = category ? listed.filter(app => app.manifest.store.category === category) : listed
+      return json({ items: rows.slice(offset, offset + limit), next_offset: offset + limit < rows.length ? offset + limit : null,
+        ...(filters ? { category } : {}), categories: [science] })
+    })
+    const doc = view.dom.window.document
+    const button = label => [...doc.querySelectorAll('button')].find(entry => entry.textContent.includes(label))
+    try {
+      await until(() => button('Science'), 'the category only the server knows')
+      await act(async () => button('Science').click())
+      await until(() => doc.body.textContent.includes('Early Lab') && doc.body.textContent.includes('Lab tools.'))
+      if (filters) {
+        await until(() => doc.body.textContent.includes('Late Lab'), 'an app past the browse window')
+        assert.equal(button('Load more'), undefined, 'nothing in this category is left to load')
+      } else {
+        await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
+        assert.ok(!doc.body.textContent.includes('Late Lab'))
+        assert.ok(button('Load more'), 'an older server keeps loading page by page')
+      }
+    } finally { await view.close() }
+  }
 })
 
 const routedInstalled = [

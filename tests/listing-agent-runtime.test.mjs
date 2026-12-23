@@ -232,27 +232,30 @@ test('publish consent names one revision: an agent’s new revision asks for it 
   })
 })
 
-test('the License row leads to the owner’s picker and never shows agent work', async () => {
+test('the Category and License rows lead to the owner’s pickers and never show agent work', async () => {
   const { ListingChecklist } = await loadUi('ListingEditor.jsx')
   await withDom(async (dom, root) => {
-    let chosen = 0
+    const chosen = []
     const asked = []
+    const onChoose = { category: () => chosen.push('category'), license: () => chosen.push('license') }
     await act(async () => root.render(React.createElement(ListingChecklist, {
-      checklist: checklist([]), agentBusy: false,
+      checklist: [...checklist([]), { id: 'category', label: 'Category', done: false }], agentBusy: false,
       agent: { parts: ['all'], awaitingOwner: false },
-      onAgent: (id) => asked.push(id), onViewAgent() {}, onChooseLicense: () => { chosen += 1 },
+      onAgent: (id) => asked.push(id), onViewAgent() {}, onChoose,
     })))
     const rows = [...dom.window.document.querySelectorAll('li')]
-    const license = rows.find((row) => row.textContent.includes('License'))
     assert.equal(rows.filter((row) => /Agent working/.test(row.textContent)).length, 2, 'the agent works the other rows')
-    assert.doesNotMatch(license.textContent, /Agent working|Ask an agent/)
-    await act(async () => license.querySelector('button').click())
-    assert.equal(chosen, 1)
+    for (const label of ['Category', 'License']) {
+      const row = rows.find((entry) => entry.textContent.includes(label))
+      assert.doesNotMatch(row.textContent, /Agent working|Ask an agent/)
+      await act(async () => row.querySelector('button').click())
+    }
+    assert.deepEqual(chosen, ['category', 'license'])
     assert.deepEqual(asked, [])
 
     await act(async () => root.render(React.createElement(ListingChecklist, {
       checklist: checklist([]), agentBusy: false, agent: { parts: ['description'], awaitingOwner: true },
-      onAgent: (id) => asked.push(id), onViewAgent() {}, onChooseLicense() {},
+      onAgent: (id) => asked.push(id), onViewAgent() {}, onChoose,
     })))
     const ask = [...dom.window.document.querySelectorAll('button')].filter((b) => /Ask an agent|Do the rest too/.test(b.textContent))
     assert.equal(ask.length, 2)

@@ -38,14 +38,17 @@ function ImagePicker({ label, onPick, disabled, children, className = '' }) {
   )
 }
 
+export const OWNER_CHOICES = ['category', 'license']
+
 // `agent` is the one agent working on this listing, if any: rows it was asked
 // for show its progress instead of a second request, and asking for another
-// part adds that part to the same agent's chat. The license is the owner's
-// own choice: its row leads to the editor's picker (`onChooseLicense`, given
-// only while that picker is shown) and is never handed to an agent. The
-// payments item is about the owner's payouts, which nothing in the listing
-// settles: its row asks again (`payments`: `{ checking, failed, onCheck }`).
-export function ListingChecklist({ checklist, agentBusy, agent = null, onAgent, onViewAgent, onChooseLicense, payments = null }) {
+// part adds that part to the same agent's chat. The category and the license
+// are the owner's own choices: their rows lead to the editor's pickers
+// (`onChoose[id]`, given only while that picker is shown) and are never handed
+// to an agent. The payments item is about the owner's payouts, which nothing in
+// the listing settles: its row asks again (`payments`: `{ checking, failed,
+// onCheck }`).
+export function ListingChecklist({ checklist, agentBusy, agent = null, onAgent, onViewAgent, onChoose = {}, payments = null }) {
   // An optional part left out is done. One that isn't done has a problem (a
   // banner that can't be used), and holds back publishing like any other.
   const required = checklist.filter((item) => !item.optional || !item.done)
@@ -112,9 +115,9 @@ export function ListingChecklist({ checklist, agentBusy, agent = null, onAgent, 
                         aria-label={`${item.label}: check again`} onClick={payments.checking ? undefined : payments.onCheck}>
                   {payments.checking ? 'Checking…' : 'Check again'}
                 </button>
-              ) : item.done || automatic ? <span /> : item.id === 'license' ? (
-                onChooseLicense ? (
-                  <button type="button" className="st-check-agent" onClick={onChooseLicense}>
+              ) : item.done || automatic ? <span /> : OWNER_CHOICES.includes(item.id) ? (
+                onChoose[item.id] ? (
+                  <button type="button" className="st-check-agent" onClick={onChoose[item.id]}>
                     Choose below
                   </button>
                 ) : <span />
@@ -403,11 +406,9 @@ function CategoryPicker({ value, onChange }) {
           </button>
         ))}
       </div>
-      <p className="st-edit-hint">{current
+      <p className={`st-edit-hint${current ? '' : ' is-needed'}`}>{current
         ? `Shows under ${current.kind === 'games' ? 'Games' : 'Apps'} › ${current.title}.`
-        : 'Pick a category so people can find it. Without one, it may only appear under More apps.'}</p>
-      {current ? <button type="button" className="st-link-btn"
-                         onClick={() => { setBrowsingKind(shownKind); onChange('') }}>Clear category</button> : null}
+        : 'Pick a category to publish this app.'}</p>
     </fieldset>
   )
 }
