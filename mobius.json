@@ -85,6 +85,7 @@
     "store-location.js",
     "store-library-route.js",
     "update-batch.js",
+    "library-updates.js",
     "sleep.js",
     "focus-return.js",
     "stored-list.js",
