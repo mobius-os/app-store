@@ -146,46 +146,81 @@ export function catalogAssetUrl(storeAppId, filename) {
   return `/app-assets/by-id/${id}/previews/${encodeURIComponent(packagedCatalogAssetName(safeFilename))}`
 }
 
-// The header sits on the top of an app page's cover. Returns the text colour
-// that stays readable across that strip ('light' or 'dark'), or 'solid' when
-// neither does or the picture can't be read, so the header keeps its own bar.
+// The header sits on the top of an app page's cover. Its faintest text is the
+// tabs: white or black at these strengths, the --muted that theme.js sets on [data-over].
+export const HEADER_INK = { light: { value: 255, soft: .84 }, dark: { value: 0, soft: .74 } }
+
+const channelLight = (value) => { const v = value / 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4 }
+const luminance = (rgb) => .2126 * channelLight(rgb[0]) + .7152 * channelLight(rgb[1]) + .0722 * channelLight(rgb[2])
+
+function softContrast({ value, soft }, art) {
+  const text = luminance(art.map((channel) => channel + (value - channel) * soft))
+  const behind = luminance(art)
+  return (Math.max(text, behind) + .05) / (Math.min(text, behind) + .05)
+}
+
+// Returns the text colour that stays readable across the strip of art behind
+// the header ('light' or 'dark'), or 'solid' when neither does or the picture
+// can't be read, so the header keeps its own bar.
 export function headerInkFor(strip) {
-  const channel = (value) => { const v = value / 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4 }
   let light = Infinity
   let dark = Infinity
   for (let i = 0; i + 3 < strip.length; i += 4) {
     if (strip[i + 3] < 250) return 'solid'
-    const luminance = .2126 * channel(strip[i]) + .7152 * channel(strip[i + 1]) + .0722 * channel(strip[i + 2])
-    light = Math.min(light, 1.05 / (luminance + .05))
-    dark = Math.min(dark, (luminance + .05) / .055)
+    const art = [strip[i], strip[i + 1], strip[i + 2]]
+    light = Math.min(light, softContrast(HEADER_INK.light, art))
+    dark = Math.min(dark, softContrast(HEADER_INK.dark, art))
   }
   const best = Math.max(light, dark)
-  if (!Number.isFinite(best) || best < 4) return 'solid'
+  if (!Number.isFinite(best) || best < 4.5) return 'solid'
   return light >= dark ? 'light' : 'dark'
+}
+
+// The part of a picture shown in the top `height` pixels of a box it covers
+// (object-fit: cover), in the picture's own pixels. `position` is the computed
+// object-position: wide and narrow boxes crop different parts away.
+export function coverStrip(picture, box, position, height) {
+  const scale = Math.max(box.width / picture.width, box.height / picture.height)
+  const [left, top] = position.split(' ')
+  const cropped = (offset, shown, whole) => {
+    const pixels = offset.endsWith('%') ? (shown - whole * scale) * parseFloat(offset) / 100 : parseFloat(offset)
+    return -pixels / scale
+  }
+  return {
+    x: cropped(left, box.width, picture.width), y: cropped(top, box.height, picture.height),
+    width: box.width / scale, height: height / scale,
+  }
 }
 
 // The app frame has its own origin, so pixels are only readable from a copy
 // requested with CORS. The cover waits for this answer before it fades in, so a
-// slow copy gives up and the header keeps its own bar.
+// slow copy gives up (null) and the header keeps its own bar.
 const INK_WAIT_MS = 1500
-export function readHeaderInk(src) {
+export function readableCopy(src) {
   return new Promise((resolve) => {
-    setTimeout(() => resolve('solid'), INK_WAIT_MS)
+    setTimeout(() => resolve(null), INK_WAIT_MS)
     const image = document.createElement('img')
     image.crossOrigin = 'anonymous'
-    image.onerror = () => resolve('solid')
-    image.onload = () => {
-      try {
-        const canvas = document.createElement('canvas')
-        canvas.width = 24
-        canvas.height = 3
-        const context = canvas.getContext('2d')
-        context.drawImage(image, 0, 0, image.naturalWidth, image.naturalHeight * .14, 0, 0, 24, 3)
-        resolve(headerInkFor(context.getImageData(0, 0, 24, 3).data))
-      } catch { resolve('solid') }
-    }
+    image.onerror = () => resolve(null)
+    image.onload = () => resolve(image)
     image.src = src
   })
+}
+
+// Which text colour reads on `shown`, the cover's picture as laid out now, in
+// its top `height` pixels. `copy` is its readable copy.
+export function headerInkOver(shown, copy, height) {
+  if (!copy) return 'solid'
+  try {
+    const strip = coverStrip({ width: copy.naturalWidth, height: copy.naturalHeight },
+      { width: shown.clientWidth, height: shown.clientHeight }, getComputedStyle(shown).objectPosition, height)
+    const canvas = document.createElement('canvas')
+    canvas.width = 24
+    canvas.height = 3
+    const context = canvas.getContext('2d')
+    context.drawImage(copy, strip.x, strip.y, strip.width, strip.height, 0, 0, 24, 3)
+    return headerInkFor(context.getImageData(0, 0, 24, 3).data)
+  } catch { return 'solid' }
 }
 
 // Curated official artwork belongs to the App Store package rather than the

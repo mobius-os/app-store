@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Check, ChevronDown, ChevronLeft, ChevronRight, SavedFilledXs, SavedXs, Share, X } from '@openai/apps-sdk-ui/components/Icon'
 import { appLifecycleFor, busyLabelForAction, catalogCardDescription, catalogCategory, catalogKind, catalogPublisher, checkedInstallDigest, communityFeedbackOf, formatDownloadSize, storeCategory, hasAccessRows, isTrustedHost, MISSING_ACCESS_ROWS, recoveryNote, scheduleSummary, showsSnapshotManifest, sourceAvailabilityStatus, shortDate, storeDisplayName } from '../domain.js'
 import { IconBox, installedIconUrl } from './IconBox.jsx'
 import { CommunityFeedback, StarIcon } from './CommunityFeedback.jsx'
-import { CatalogStoreImage, StoreImage, catalogArtFocus, catalogAssetUrl, catalogListingScreenshots, readHeaderInk, storeAssetUrls } from './StoreImage.jsx'
+import { CatalogStoreImage, StoreImage, catalogArtFocus, catalogAssetUrl, catalogListingScreenshots, headerInkOver, readableCopy, storeAssetUrls } from './StoreImage.jsx'
 import { SectionHead } from './StoreSections.jsx'
 import { progressStageFor } from './CatalogCard.jsx'
 import { LibraryStatus, libraryStatusAria } from './LibraryStatus.jsx'
@@ -48,6 +48,10 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
   const [scrolled, setScrolled] = useState(false)
   useEffect(() => { onHeaderOver?.(scrolled ? 'solid' : coverInk) }, [onHeaderOver, scrolled, coverInk])
   useEffect(() => () => onHeaderOver?.(null), [onHeaderOver])
+  // An app opened from another app's page starts at its own cover. A Back that
+  // restores an earlier position does so after this.
+  const scrollRef = useRef(null)
+  useLayoutEffect(() => { scrollRef.current.scrollTop = 0 }, [item.id])
   // The recovery note must not outlive its deadline: re-read the clock whenever the deadline changes (the
   // list can arrive after the page opened) and again when it passes.
   const [clock, setClock] = useState(() => new Date())
@@ -241,7 +245,7 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
 
   return (
     <div className="st-detail-v2" id="st-tabpanel">
-      <div className="st-scroll is-detail" onScroll={(event) => {
+      <div className="st-scroll is-detail" ref={scrollRef} onScroll={(event) => {
         if (event.target === event.currentTarget) setScrolled(event.currentTarget.scrollTop > 4)
       }}>
         <div className="st-cover-bar" data-ink={coverInk}>
@@ -539,11 +543,25 @@ function AppCover({ art, Asset, item, iconItem, hue, storeAppId, token, onInk })
   // The art stays hidden until its text colour is known, so the header is
   // never white on a pale cover for a moment.
   const [inkKnown, setInkKnown] = useState(false)
+  const coverRef = useRef(null)
   useEffect(() => {
     if (state !== 'ready') { onInk('page'); return undefined }
     let live = true
-    readHeaderInk(src).then((ink) => { if (live) { onInk(ink); setInkKnown(true) } })
-    return () => { live = false }
+    let observer
+    readableCopy(src).then((copy) => {
+      const cover = coverRef.current
+      if (!live || !cover) return
+      // --over is the header's height (theme.js). Without a header over it, the
+      // colour is only for the row of round buttons, 56px tall.
+      const choose = () => onInk(headerInkOver(cover.querySelector('.st-cover-art'), copy,
+        parseFloat(getComputedStyle(cover).getPropertyValue('--over')) || 56))
+      choose()
+      setInkKnown(true)
+      // Another size crops the art differently, so other colours sit up there.
+      observer = new ResizeObserver(choose)
+      observer.observe(cover)
+    })
+    return () => { live = false; observer?.disconnect() }
   }, [state, src, onInk])
   if (state === 'icon') {
     return (
@@ -553,7 +571,7 @@ function AppCover({ art, Asset, item, iconItem, hue, storeAppId, token, onInk })
     )
   }
   return (
-    <div className="st-cover is-art" data-state={state} data-ink-known={inkKnown || undefined} style={{ '--focus': Asset === CatalogStoreImage ? catalogArtFocus(art) : undefined }} aria-hidden="true">
+    <div className="st-cover is-art" ref={coverRef} data-state={state} data-ink-known={inkKnown || undefined} style={{ '--focus': Asset === CatalogStoreImage ? catalogArtFocus(art) : undefined }} aria-hidden="true">
       <Asset storeAppId={storeAppId} item={item} token={token} path={art} className="st-cover-art" loading="eager"
         onLoad={(event) => { setSrc(event.currentTarget.currentSrc || event.currentTarget.src); setState('ready') }} onFailure={onFailure} />
     </div>

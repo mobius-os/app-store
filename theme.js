@@ -3364,7 +3364,8 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
   background: var(--bg); opacity: 0; transition: opacity .2s ease;
 }
 .st-root > :is(.st-header, .st-phonebar)[data-over="solid"] ~ .st-detail-v2::before { opacity: 1; }
-/* Text colour for the art behind it, whatever the theme (see headerInkFor). */
+/* Text colour for the art behind it, whatever the theme. headerInkFor checks
+   the --muted strengths against the art: change HEADER_INK with them. */
 .st-root > :is(.st-header, .st-phonebar)[data-over="light"] :is(.st-store-brand, .st-tabs, .st-searchbox, .st-storebar) { --text: #fff; --muted: rgb(255 255 255 / .84); --st-field: rgb(0 0 0 / .3); --st-field-ring: rgb(255 255 255 / .2); }
 .st-root > :is(.st-header, .st-phonebar)[data-over="dark"] :is(.st-store-brand, .st-tabs, .st-searchbox, .st-storebar) { --text: #0d0d0d; --muted: rgb(0 0 0 / .74); --st-field: rgb(255 255 255 / .66); }
 .st-phonebar[data-over] :is(.st-storebar-brand, .st-mobius-back) { color: var(--text); }
