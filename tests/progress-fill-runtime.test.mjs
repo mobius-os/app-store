@@ -63,3 +63,14 @@ test('a fast install still plays the fill for a moment, then hands back the butt
     await rm(buildDir, { recursive: true, force: true })
   }
 })
+
+test('the label changes colour at the fill edge, not on a sweep of its own', async () => {
+  const { CSS } = await import('../theme.js')
+  const rule = (selector) => CSS.split('\n').find((line) => line.startsWith(`${selector} {`)) || ''
+  // Both edges are a percentage of --p, so they only meet when the label is as
+  // wide as the bar: the whole button.
+  assert.match(rule('.st-fillp-bar'), /inset: 0;.*scaleX\(var\(--p\)\)/)
+  assert.match(rule('.st-fillp-text'), /inset: 0;.*grid-template-columns: minmax\(0, 1fr\)/)
+  assert.match(rule('.st-fillp-text > span'), /box-sizing: border-box; width: 100%/)
+  assert.match(rule('.st-fillp-text > .is-on'), /clip-path: inset\(-2px calc\(\(1 - var\(--p\)\) \* 100%\)/)
+})
