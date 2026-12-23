@@ -146,6 +146,48 @@ export function catalogAssetUrl(storeAppId, filename) {
   return `/app-assets/by-id/${id}/previews/${encodeURIComponent(packagedCatalogAssetName(safeFilename))}`
 }
 
+// The header sits on the top of an app page's cover. Returns the text colour
+// that stays readable across that strip ('light' or 'dark'), or 'solid' when
+// neither does or the picture can't be read, so the header keeps its own bar.
+export function headerInkFor(strip) {
+  const channel = (value) => { const v = value / 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4 }
+  let light = Infinity
+  let dark = Infinity
+  for (let i = 0; i + 3 < strip.length; i += 4) {
+    if (strip[i + 3] < 250) return 'solid'
+    const luminance = .2126 * channel(strip[i]) + .7152 * channel(strip[i + 1]) + .0722 * channel(strip[i + 2])
+    light = Math.min(light, 1.05 / (luminance + .05))
+    dark = Math.min(dark, (luminance + .05) / .055)
+  }
+  const best = Math.max(light, dark)
+  if (!Number.isFinite(best) || best < 4) return 'solid'
+  return light >= dark ? 'light' : 'dark'
+}
+
+// The app frame has its own origin, so pixels are only readable from a copy
+// requested with CORS. The cover waits for this answer before it fades in, so a
+// slow copy gives up and the header keeps its own bar.
+const INK_WAIT_MS = 1500
+export function readHeaderInk(src) {
+  return new Promise((resolve) => {
+    setTimeout(() => resolve('solid'), INK_WAIT_MS)
+    const image = document.createElement('img')
+    image.crossOrigin = 'anonymous'
+    image.onerror = () => resolve('solid')
+    image.onload = () => {
+      try {
+        const canvas = document.createElement('canvas')
+        canvas.width = 24
+        canvas.height = 3
+        const context = canvas.getContext('2d')
+        context.drawImage(image, 0, 0, image.naturalWidth, image.naturalHeight * .14, 0, 0, 24, 3)
+        resolve(headerInkFor(context.getImageData(0, 0, 24, 3).data))
+      } catch { resolve('solid') }
+    }
+    image.src = src
+  })
+}
+
 // Curated official artwork belongs to the App Store package rather than the
 // app it depicts. Keeping this route separate from StoreImage means community
 // artwork remains bound to the exact app revision the owner reviews.

@@ -3,7 +3,7 @@ import { Check, ChevronDown, ChevronLeft, ChevronRight, SavedFilledXs, SavedXs, 
 import { appLifecycleFor, busyLabelForAction, catalogCardDescription, catalogCategory, catalogKind, catalogPublisher, checkedInstallDigest, communityFeedbackOf, formatDownloadSize, storeCategory, hasAccessRows, isTrustedHost, MISSING_ACCESS_ROWS, recoveryNote, scheduleSummary, showsSnapshotManifest, sourceAvailabilityStatus, shortDate, storeDisplayName } from '../domain.js'
 import { IconBox, installedIconUrl } from './IconBox.jsx'
 import { CommunityFeedback, StarIcon } from './CommunityFeedback.jsx'
-import { CatalogStoreImage, StoreImage, catalogArtFocus, catalogAssetUrl, catalogListingScreenshots, storeAssetUrls } from './StoreImage.jsx'
+import { CatalogStoreImage, StoreImage, catalogArtFocus, catalogAssetUrl, catalogListingScreenshots, readHeaderInk, storeAssetUrls } from './StoreImage.jsx'
 import { SectionHead } from './StoreSections.jsx'
 import { progressStageFor } from './CatalogCard.jsx'
 import { LibraryStatus, libraryStatusAria } from './LibraryStatus.jsx'
@@ -38,11 +38,16 @@ function checkedAtText(value) {
   })
 }
 
-export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabilityReview, uninstalledApp, installed, updateChecks = {}, onBack, showBack = true, onInstall, installError, canRetryInstall, onUninstall, onOpenInstalled, onSetup, onRetryInstalled, busy, busyActionKind, libraryRoute, onOpenLibraryRoute, onCommunityFeedback, onCommunityWithdraw, onOpenMobiusAccount, canCommunityWithdraw = false, communityBusy = false, communityError = '', mobiusAccount = 'loading', token, installedUnavailable = false, setupCompletions = {}, systemSetupReady = false, actionsLoading = false, focusSection = '', related = null, onOpenRelated = null, onOpenDeveloper = null, onOpenCategory = null, saved = false, onToggleSaved = null, onShare = null, updateStage = null, shared = null, sourceRemoved = false }) {
+export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabilityReview, uninstalledApp, installed, updateChecks = {}, onBack, onInstall, installError, canRetryInstall, onUninstall, onOpenInstalled, onSetup, onRetryInstalled, busy, busyActionKind, libraryRoute, onOpenLibraryRoute, onCommunityFeedback, onCommunityWithdraw, onOpenMobiusAccount, canCommunityWithdraw = false, communityBusy = false, communityError = '', mobiusAccount = 'loading', token, installedUnavailable = false, setupCompletions = {}, systemSetupReady = false, actionsLoading = false, focusSection = '', related = null, onOpenRelated = null, onOpenDeveloper = null, onOpenCategory = null, saved = false, onToggleSaved = null, onShare = null, updateStage = null, shared = null, sourceRemoved = false, onHeaderOver = null }) {
   // `shared`: an app someone shared privately, { fromLogin, access }.
   // `sourceRemoved`: its update check found the private source closed to
   // this owner.
   const [confirmWithdraw, setConfirmWithdraw] = useState(false)
+  // The Store header sits over the cover until the page scrolls under it.
+  const [coverInk, setCoverInk] = useState('page')
+  const [scrolled, setScrolled] = useState(false)
+  useEffect(() => { onHeaderOver?.(scrolled ? 'solid' : coverInk) }, [onHeaderOver, scrolled, coverInk])
+  useEffect(() => () => onHeaderOver?.(null), [onHeaderOver])
   // The recovery note must not outlive its deadline: re-read the clock whenever the deadline changes (the
   // list can arrive after the page opened) and again when it passes.
   const [clock, setClock] = useState(() => new Date())
@@ -236,13 +241,13 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
 
   return (
     <div className="st-detail-v2" id="st-tabpanel">
-      <div className="st-scroll is-detail">
-        <div className="st-cover-bar">
-          {showBack ? (
-            <button type="button" className="st-backlink" onClick={onBack}>
-              <ChevronLeft width={18} height={18} aria-hidden="true" /> Back
-            </button>
-          ) : null}
+      <div className="st-scroll is-detail" onScroll={(event) => {
+        if (event.target === event.currentTarget) setScrolled(event.currentTarget.scrollTop > 4)
+      }}>
+        <div className="st-cover-bar" data-ink={coverInk}>
+          <button type="button" className="st-backlink st-icon-btn" onClick={onBack} aria-label="Back">
+            <ChevronLeft width={22} height={22} aria-hidden="true" />
+          </button>
           <span className="st-cover-tools">
             {onToggleSaved ? (
               <button type="button" className="st-icon-btn" onClick={() => onToggleSaved(item)}
@@ -258,7 +263,7 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
           </span>
         </div>
         <AppCover key={`${item.id}:${listingHero}`} art={listingHero} Asset={ScreenshotAsset} item={reviewedItem}
-          iconItem={coverItem} hue={detailCategory?.color} storeAppId={storeAppId} token={token} />
+          iconItem={coverItem} hue={detailCategory?.color} storeAppId={storeAppId} token={token} onInk={setCoverInk} />
         <header className="st-dh">
           <div className="st-dh-text">
             <h1 id="st-detail-name" className="st-dh-name" tabIndex={-1}>{storeDisplayName(m.name)}</h1>
@@ -526,9 +531,20 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
 
 // The top of an app page: the listing's own artwork fading into the page, or,
 // without any, the app's icon on a soft wash of its category colour.
-function AppCover({ art, Asset, item, iconItem, hue, storeAppId, token }) {
+function AppCover({ art, Asset, item, iconItem, hue, storeAppId, token, onInk }) {
   const [state, setState] = useState(art ? 'loading' : 'icon')
   const onFailure = useCallback(() => setState('icon'), [])
+  // 'page': nothing but the page's own colours is behind the header.
+  const [src, setSrc] = useState('')
+  // The art stays hidden until its text colour is known, so the header is
+  // never white on a pale cover for a moment.
+  const [inkKnown, setInkKnown] = useState(false)
+  useEffect(() => {
+    if (state !== 'ready') { onInk('page'); return undefined }
+    let live = true
+    readHeaderInk(src).then((ink) => { if (live) { onInk(ink); setInkKnown(true) } })
+    return () => { live = false }
+  }, [state, src, onInk])
   if (state === 'icon') {
     return (
       <div className="st-cover is-icon" style={hue ? { '--cat': hue } : undefined} aria-hidden="true">
@@ -537,9 +553,9 @@ function AppCover({ art, Asset, item, iconItem, hue, storeAppId, token }) {
     )
   }
   return (
-    <div className="st-cover is-art" data-state={state} style={{ '--focus': Asset === CatalogStoreImage ? catalogArtFocus(art) : undefined }} aria-hidden="true">
+    <div className="st-cover is-art" data-state={state} data-ink-known={inkKnown || undefined} style={{ '--focus': Asset === CatalogStoreImage ? catalogArtFocus(art) : undefined }} aria-hidden="true">
       <Asset storeAppId={storeAppId} item={item} token={token} path={art} className="st-cover-art" loading="eager"
-        onLoad={() => setState('ready')} onFailure={onFailure} />
+        onLoad={(event) => { setSrc(event.currentTarget.currentSrc || event.currentTarget.src); setState('ready') }} onFailure={onFailure} />
     </div>
   )
 }
