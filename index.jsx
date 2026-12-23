@@ -2988,17 +2988,6 @@ export default function App({ appId, token }) {
     setStoreFollowUp({ ...storeFollowUp, confirmed: storeOffer, finished: true })
     closeUpdateTransaction()
   }
-  // The one place Update all updates the Store. Installing it reloads the
-  // Store, which would lose an approval whose outcome is still unknown and an
-  // open dialog's failures and unconfirmed reviews, so it waits for those.
-  useEffect(() => {
-    if (!storeFollowUp?.finished || pendingApprovalController()
-      || updateTransaction?.entries.some(entry => entry.status !== 'updated')) return
-    setStoreFollowUp(null)
-    void selfUpdate.updateWithAll(storeFollowUp.confirmed)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [storeFollowUp, updateTransaction, updateBatches])
-
 
   const searchableCatalog = discoveryTab ? discoveryCatalog : displayCatalog
   const visibleCatalog = useMemo(() => {
@@ -3053,6 +3042,22 @@ export default function App({ appId, token }) {
   const libraryCountsReady = initialChecksSettled && initialProviderSettled && selfUpdate.initialCheckSettled && !installedLoadError
   const libraryTabList = libraryTabsFor({ invites: privateSharing.invitesAvailable })
   const libraryTab = query.trim() ? 'installed' : libraryTabFor(category, { invites: privateSharing.invitesAvailable })
+
+  // The one place Update all updates the Store. Installing it reloads the
+  // Store, which would lose an approval whose outcome is still unknown, an
+  // open dialog, and anything typed or open elsewhere in the Store. So it
+  // waits for the plain Updates list, with results that still say something
+  // (a failure, an unconfirmed review, a warning) closed.
+  const updatesListInView = tab === 'library' && libraryTab === 'update' && !detail
+    && !pendingUninstall && !inviteInstall && !shareSheetApp && !updateAgentRequest
+  useEffect(() => {
+    if (!storeFollowUp?.finished || !updatesListInView || pendingApprovalController()
+      || updateTransaction?.entries.some(entry => entry.status !== 'updated' || entry.warnings?.length)) return
+    setStoreFollowUp(null)
+    void selfUpdate.updateWithAll(storeFollowUp.confirmed)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storeFollowUp, updatesListInView, updateTransaction, updateBatches])
+
   // Installed apps someone shared privately, by catalog item.
   const sharedFor = item => (item ? privateSharing.sharedBy.get(String(lifecycleById.get(item.id)?.installedApp?.id)) || null : null)
   // The Library tab carries a quiet dot only while something needs the owner.

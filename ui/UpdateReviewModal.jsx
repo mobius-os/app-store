@@ -383,8 +383,8 @@ export function UpdateReviewModal({ review, agentReviewing = false, onClose, onC
                     ? 'The App Store’s update is verified and keeps the same access.'
                     : 'The App Store’s update needs your review before it installs.'
                   : storeFollows === 'install'
-                    ? 'The App Store updates too, last, once these apps finish.'
-                    : 'The App Store’s update opens for you to review once these apps finish.'}
+                    ? 'The App Store updates too, last, once these apps finish. That reloads the Store, so it waits while you use other parts of it.'
+                    : 'The App Store’s update opens for you to review once these apps finish, when you are on Updates.'}
             </p>
           ) : null}
           {entries.map(entry => (

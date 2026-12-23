@@ -1871,6 +1871,74 @@ test('a retry whose check fails again keeps waiting for the App Store, without o
   })
 })
 
+// Confirms Voice and the Store, leaves the review, then opens `elsewhere`
+// while Voice still runs. The Store must wait there and follow on `back`.
+async function storeWaitsElsewhere(elsewhere, back) {
+  let phase = 'applying'
+  await withStoreFollow({ batchPhase: () => phase, batches: null }, async tools => {
+    const { installed, review, updateAll, press, lookAgain } = tools
+    await updateAll()
+    assert.match(review().textContent, /it waits while you use other parts of it/)
+    await press('Confirm update')
+    await press('Continue in background')
+    await elsewhere(tools)
+    phase = 'complete'
+    await lookAgain()
+    assert.deepEqual(installed(), [], 'the Store does not reload over what is open')
+    await back(tools)
+    assert.deepEqual(installed(), [999], 'back on Updates, the Store follows once')
+  })
+}
+const libraryPart = (doc, id) => doc.querySelector(`[data-library-tab="${id}"]`)
+
+test('the App Store waits while another part of the Store is open, and follows back on Updates', async () => {
+  await storeWaitsElsewhere(
+    ({ doc, click }) => click(doc.querySelector('#st-tab-browse')),
+    async ({ doc, click, installed }) => {
+      await click(doc.querySelector('#st-tab-library'))
+      assert.deepEqual(installed(), [], 'Library Home is not Updates')
+      await click(libraryPart(doc, 'update'))
+    })
+  await storeWaitsElsewhere(
+    ({ doc, click }) => click(libraryPart(doc, 'yours')),
+    ({ doc, click }) => click(libraryPart(doc, 'update')))
+})
+
+test('the App Store waits while an app page or a question opened from Updates is open', async () => {
+  const voiceMenu = async ({ doc, click }, label) => {
+    await click(doc.querySelector('.st-rowmenu-btn[aria-label*="Voice"]'))
+    await click(doc.querySelector(`[aria-label="${label}"]`))
+  }
+  await storeWaitsElsewhere(
+    async tools => {
+      tools.dom.window.mobius.nav = { open: () => ({ outcome: Promise.resolve({ status: 'owned' }), close() {} }) }
+      await voiceMenu(tools, 'Voice details')
+      assert.ok(tools.doc.querySelector('.st-detail-v2'), 'the app page is open')
+    },
+    ({ doc, click }) => click(doc.querySelector('.st-detail-v2 .st-backlink')))
+  await storeWaitsElsewhere(
+    async tools => {
+      await voiceMenu(tools, 'Uninstall Voice')
+      assert.ok(tools.doc.querySelector('#st-uninstall-title'), 'the uninstall question is open')
+    },
+    ({ doc, click }) => click([...doc.querySelectorAll('.st-sheet-actions button')].find(button => button.textContent === 'Cancel')))
+})
+
+test('on a Möbius without server batches an update warning stays readable until its results close', async () => {
+  await withStoreFollow({
+    batches: () => json({ detail: 'Not Found' }, 404),
+    voiceInstall: () => json({ id: 11, version: '2.0.0', mode: 'update', divergence: 'fast_forward', warnings: ['Voice could not restore its schedule.'] }),
+  }, async ({ installed, review, updateAll, press }) => {
+    await updateAll()
+    await press('Confirm update')
+    assert.match(review().textContent, /could not restore its schedule/)
+    assert.match(review().textContent, /The App Store updates after you close this window/)
+    assert.deepEqual(installed(), [11], 'the Store does not reload over the warning')
+    await press('Done')
+    assert.deepEqual(installed(), [11, 999])
+  })
+})
+
 test('a Store update whose access rows change is reviewed, even with an empty contract diff', async () => {
   const { dom, restore } = useDom()
   const installs = []

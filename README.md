@@ -25,8 +25,10 @@ Store's own update goes last and does what the confirmed review showed: a
 verified release with the same access and an unbroken history installs once
 the other apps finish; any other release opens its update sheet. When the
 Store is the only update there is no dialog: **Update all** does the same at
-once. The install reloads the Store, so it waits for an open review or results
-that need attention to close, and for an approval whose outcome is still
+once. The install reloads the Store, so it runs only on Library's **Updates**
+list with no app page or dialog open; anywhere else it waits for the owner to
+come back. It also waits for an open review or results that need attention
+(a failure or a warning) to close, and for an approval whose outcome is still
 unknown. The Store runs its own update, so closing the Store before that turn
 leaves the update listed in Library. Confirming sends one exact set of app
 ids, Git commits, source digests and access digests to the platform's
