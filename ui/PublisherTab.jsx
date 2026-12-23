@@ -245,10 +245,7 @@ export function PublisherTab({
   const commitValid = /^[0-9a-fA-F]{40,64}$/.test(commitSha.trim())
   const localRepositoryValid = /^[A-Za-z0-9_.-]{1,100}$/.test(localRepositoryName.trim())
   const published = publishedEntries(installed, publicationStates, publicationListings)
-  // Also after any app changes, so a new accepted version is noticed while
-  // this page is open.
-  const appsChanged = (installed || []).map((app) => `${app.id}:${app.updated_at || ''}`).join()
-  useEffect(() => { onRefreshPublicationStates() }, [onRefreshPublicationStates, appsChanged])
+  useEffect(() => { onRefreshPublicationStates() }, [onRefreshPublicationStates])
   const openEntry = published.find((entry) => entry.app.id === openAppId) || null
   // Your apps that are not in the Store can be shared privately instead.
   const canSharePrivately = privateSharing?.available === true

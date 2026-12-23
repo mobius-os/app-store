@@ -3074,6 +3074,7 @@ button.st-pv-go:focus-visible { outline: 2px solid var(--accent); outline-offset
   .st-root .st-libpane .st-lib-action { min-height: 44px; }
   .st-mine-row { grid-template-columns: auto minmax(0, 1fr); }
   .st-mine-row .st-mine-view { grid-column: 2; justify-self: start; }
+  .st-mine-facts { white-space: normal; }
 }
 
 .st-detail-action-skeleton {

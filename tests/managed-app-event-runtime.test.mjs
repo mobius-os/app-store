@@ -43,7 +43,7 @@ function installed(version = '1.0.0') {
 }
 
 async function mount(fetchApps, { catalog = [], hidden = false, catalogGate = null, manifestStatus = 200,
-  selfCheck = () => json({}, 404), community = null, communityFetch = null, location = null } = {}) {
+  selfCheck = () => json({}, 404), community = null, communityFetch = null, publications = null, location = null } = {}) {
   const dom = new JSDOM('<div id="root"></div>', { url: 'https://store.test/' })
   const keys = ['window', 'document', 'HTMLElement', 'ResizeObserver', 'fetch', 'IS_REACT_ACT_ENVIRONMENT']
   const old = Object.fromEntries(keys.map(key => [key, globalThis[key]]))
@@ -86,6 +86,7 @@ async function mount(fetchApps, { catalog = [], hidden = false, catalogGate = nu
         if (answer) return answer
       }
       if (community && path.startsWith('/api/community/apps?')) return json(community)
+      if (publications && path.startsWith('/api/community/publications?')) return json({ items: publications() })
       if (path === '/api/apps/uninstalled') { uninstalledReads.push(path); return json([]) }
       // The server batch owner, played by this fixture: it applies each
       // reviewed update through the same install fixture and reports the
@@ -190,6 +191,37 @@ test('the recoverable-apps list is read with the installed apps, so a shell even
   } finally {
     await view.close()
   }
+})
+
+test('Library home says a published app has something new once it changes, without opening Your apps', async () => {
+  const [listed, changed] = ['1'.repeat(40), '2'.repeat(40)]
+  let accepted = listed
+  let updatedAt = '2026-12-01T10:00:00Z'
+  let reads = 0
+  const view = await mount(async path => (path === '/api/apps/'
+    ? json(installed().map(app => ({ ...app, updated_at: updatedAt })))
+    : json({ update_available: false })), {
+    publications: () => {
+      reads += 1
+      return [{ local_app_id: 'app:11:voice', status: 'live', community_app_id: 'app_voice', revision_id: 'rev_1', accepted_tree_sha: accepted }]
+    },
+    communityFetch: path => (path === '/api/community/apps/app_voice'
+      ? json({ latest_revision: { id: 'rev_1', tree_sha: listed } }) : null),
+  })
+  const doc = view.dom.window.document
+  try {
+    await act(async () => doc.querySelector('#st-tab-library').click())
+    const status = () => doc.querySelector('[aria-label="Your published apps"] .st-mine-status')?.textContent
+    assert.equal(status(), 'Live · Up to date')
+    const settled = reads
+    await view.message()
+    assert.equal(reads, settled, 'an event that changed nothing reads nothing again')
+    accepted = changed
+    updatedAt = '2026-12-02T10:00:00Z'
+    await view.message()
+    assert.equal(status(), 'Live · Changes not published yet')
+    assert.equal(reads, settled + 1)
+  } finally { await view.close() }
 })
 
 test('resolver completion refreshes an open Store, including repeated events during a read', async () => {

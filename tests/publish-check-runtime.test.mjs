@@ -131,12 +131,8 @@ test('Back from a listing review returns to Publish update on the published app 
 
 test('with nothing new to publish, the page offers a quiet Edit listing until the app changes', async () => {
   const tree = '1'.repeat(40)
-  let refreshes = 0
-  const onRefreshPublicationStates = () => { refreshes += 1 }
   const states = accepted => ({ [app.id]: { id: 'pub-1', status: 'live', community_app_id: 'pocket-list', accepted_tree_sha: accepted } })
   const panel = await mountPublisher({ props: {
-    installed: [{ ...app, updated_at: 'one' }],
-    onRefreshPublicationStates,
     publicationStates: states(tree),
     publicationListings: { 'pocket-list': { status: 'ready', tree_sha: tree } },
     onLoadReviews: async () => [],
@@ -153,11 +149,7 @@ test('with nothing new to publish, the page offers a quiet Edit listing until th
     assert.deepEqual(panel.calls.publish, [])
     await panel.click('Back')
 
-    assert.equal(refreshes, 1)
-    await panel.update({ installed: [{ ...app, updated_at: 'two' }] })
-    assert.equal(refreshes, 2, 'a new accepted version is noticed while the page is open')
-    await panel.update({ installed: [{ ...app, updated_at: 'two' }], publicationStates: states('2'.repeat(40)) })
-    assert.equal(refreshes, 2, 'the same apps are not read again')
+    await panel.update({ publicationStates: states('2'.repeat(40)) })
     assert.match(doc.querySelector('.st-mine-head').textContent, /Changes not published yet/)
     assert.match(panel.button('Publish update').className, /st-btn-primary/)
   } finally {
