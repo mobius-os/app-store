@@ -222,6 +222,16 @@ test('each published app gets one plain status sentence', () => {
   assert.equal(publishedStatusLine({ status: 'failed' }).tone, 'warning')
 })
 
+test('a version people don’t have yet says whether it waits or was not approved', () => {
+  const [row] = Object.values(communityPublicationsByLocalApp({ items: [{
+    local_app_id: 'app:7', status: 'live', review: { status: 'in_review', version: '1.1.0', note: '' },
+  }] }))
+  assert.equal(publishedStatusLine(row).text, 'Version 1.1.0 is in review')
+  const rejected = { status: 'live', review: { status: 'rejected', version: '1.1.0', note: 'It does not start.' } }
+  assert.deepEqual(publishedStatusLine(rejected), { text: 'Version 1.1.0 wasn’t approved', tone: 'warning' })
+  assert.equal(publishedStatusLine({ status: 'live', review: { status: 'approved', version: '1.1.0' } }).text, 'Live')
+})
+
 test('an agent check only counts for the exact revision it covered', () => {
   const raw = { version: 1, local_app_id: '42', accepted_commit: COMMIT, result: 'ready', issues: [] }
   const check = parsePublishCheck(raw, 42)

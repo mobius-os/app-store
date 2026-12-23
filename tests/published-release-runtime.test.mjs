@@ -57,6 +57,12 @@ test('creator release details and public-listing action handle known, missing an
     const view = [...dom.window.document.querySelectorAll('button')].find(b => b.textContent === 'View in Store')
     await act(async () => view.click()); assert.deepEqual(calls, ['app_pocket-list'])
     await act(async () => root.render(React.createElement(PublishedAppPage, { ...props,
+      state: { status: 'live', community_app_id: 'app_pocket-list', published_version: '0.1.0', stats: { installs: 7 },
+        review: { status: 'rejected', version: '0.2.0', note: 'It sends your contacts to another site.' } } })))
+    assert.equal(dom.window.document.querySelector('.st-mine-title .st-mine-status').textContent, 'Version 0.2.0 wasn’t approved')
+    assert.equal(dom.window.document.querySelector('.st-notice').textContent, 'It sends your contacts to another site.')
+    assert.match(dom.window.document.querySelector('.st-mine-release').textContent, /Published version0\.1\.0/)
+    await act(async () => root.render(React.createElement(PublishedAppPage, { ...props,
       state: { status: 'withdrawn', community_app_id: 'app_pocket-list', published_at: 'not a date' } })))
     assert.equal(dom.window.document.querySelector('.st-mine-numbers'), null, 'a withdrawn app shows no blank stats')
     assert.match(dom.window.document.body.textContent, /Installs and ratings appear while the app is live/)

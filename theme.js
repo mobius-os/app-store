@@ -1896,6 +1896,7 @@ export const CSS = `
 .st-mine-head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-top: 8px; }
 .st-mine-title { display: flex; flex-direction: column; gap: 4px; margin-right: auto; }
 .st-mine-title h2 { margin: 0; font-size: var(--t-title); letter-spacing: -.03em; }
+.st-mine-review-state { margin: 14px 0 0; overflow-wrap: anywhere; white-space: pre-line; }
 .st-mine-release { display: flex; flex-wrap: wrap; gap: 16px 40px; margin: 18px 0 0; padding: 16px 0; border-bottom: 1px solid var(--border); }
 .st-mine-release > div { display: flex; flex-direction: column; gap: 4px; min-width: 140px; }
 .st-mine-release dt { color: var(--muted); font-size: var(--t-small); }

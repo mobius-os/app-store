@@ -3230,11 +3230,11 @@ export default function App({ appId, token }) {
     async function openDestination() {
       if (highlight) {
         await openLibraryRoute(highlight, undefined, signal)
-      } else if (destination.kind === 'updates' || destination.kind === 'invites') {
+      } else if (['updates', 'invites', 'yours'].includes(destination.kind)) {
         closeDetail()
         closeCollection()
         selectTab('library')
-        setCategory(destination.kind === 'updates' ? 'update' : 'invites')
+        setCategory(destination.kind === 'updates' ? 'update' : destination.kind)
         setQuery('')
       } else if (destination.kind === 'collection') {
         await openCollection(destination.collectionId, signal)

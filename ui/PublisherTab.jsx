@@ -3,6 +3,7 @@ import { ChevronLeft, FileUpload, Search } from '@openai/apps-sdk-ui/components/
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { focusReturnOf, focusTransition } from '../focus-return.js'
 import {
+  heldBackReview,
   LISTING_AGENT_POLL_MS,
   LISTING_FIELD_LABELS,
   listingAgentRunAfterStatus,
@@ -108,6 +109,9 @@ const UNCHECKED_REASON = {
 // the single action that row offers. Every action opens the listing review.
 function publicationRow(state, hosted) {
   const live = state?.status === 'live'
+  const review = heldBackReview(state)
+  if (review?.rejected) return { label: 'Not approved', tone: 'problem', action: 'Fix' }
+  if (review) return { label: 'In review', tone: 'pending', action: live ? 'Prepare update' : 'View' }
   if (hosted?.has_unpublished_changes) return { label: 'Draft changes', tone: 'pending', action: live ? 'Prepare update' : 'Prepare listing' }
   if (!state) return { label: hosted ? 'Hosted' : 'Not in the Store', tone: '', action: 'Prepare listing' }
   if (live) return { label: 'Live', tone: 'live', action: 'Prepare update' }
@@ -799,7 +803,7 @@ export function PublisherTab({
       {publication ? (
         <div className="st-publish-result" role="status">
           <strong>{publication.name || 'Your app'} is {publication.status === 'live' ? 'live' : 'submitted'}</strong>
-          <span>{publication.status === 'live' ? 'The exact release is now available in Browse.' : 'Checks are running.'}</span>
+          <span>{publication.status === 'live' ? 'The exact release is now available in Browse.' : 'It goes live once it’s approved. You’ll see the result under Your apps.'}</span>
           {publication.revision_moved ? (
             <span className="st-publish-result-warning">The app changed after you reviewed it, so a newer version than the one you reviewed was published. Check the public listing.</span>
           ) : null}

@@ -31,6 +31,8 @@ export function storeDestinationFromIntent(intent) {
   if (intent.trim().toLowerCase() === 'updates') return { kind: 'updates' }
   // The invite push opens Library › Invites.
   if (intent.trim().toLowerCase() === 'invites') return { kind: 'invites' }
+  // The push about the Store's review of your app opens Library › Your apps.
+  if (intent.trim().toLowerCase() === 'yours') return { kind: 'yours' }
   const highlighted = /^highlight:(.+)$/i.exec(intent.trim())
   if (highlighted) {
     const itemId = libraryHighlightId(highlighted[1])
@@ -1647,6 +1649,7 @@ export function communityPublicationsByLocalApp(payload) {
       updated_at: row.updated_at || row.created_at || '',
       community_app_id: typeof row.community_app_id === 'string' ? row.community_app_id : '',
       stats: publicationStats(row.stats),
+      review: row.review || null,
       published_version: typeof row.published_version === 'string' ? row.published_version.trim() : '',
       published_at: typeof row.published_at === 'string' ? row.published_at : '',
     }
@@ -2230,8 +2233,20 @@ export function publishedAppView(state, listing) {
   }
 }
 
+// The creator's newest version while people don't have it: it waits for the
+// Store's review, or it was not approved.
+export function heldBackReview(state) {
+  const { status, version, note } = state?.review || {}
+  if (status !== 'in_review' && status !== 'rejected') return null
+  return status === 'rejected'
+    ? { title: `Version ${version} wasn’t approved`, detail: note, rejected: true }
+    : { title: `Version ${version} is in review`, detail: 'People get it once it’s approved.', rejected: false }
+}
+
 // One plain sentence describing where a published app stands.
 export function publishedStatusLine(state, hosted) {
+  const review = heldBackReview(state)
+  if (review) return { text: review.title, tone: review.rejected ? 'warning' : 'accent' }
   if (hosted?.has_unpublished_changes) return { text: 'You have changes that aren’t published yet', tone: 'accent' }
   const status = String(state?.status || '')
   if (status === 'live') return { text: 'Live', tone: '' }
