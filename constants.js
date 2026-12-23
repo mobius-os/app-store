@@ -165,8 +165,8 @@ export const PERM_EXPLAIN = {
 // a creator writes in `mobius.json` `store.category`; `kind` picks the tab;
 // `color` is the category's icon hue, shown Google Play style as a colored
 // glyph on a soft tint of itself. Titles and copy may change freely, ids never.
-// The Store's server keeps this list and sends it with every page of apps; the
-// one below is what the Store shows until the first page arrives.
+// The Store's server keeps this list and sends it with every page of apps. Until
+// the first page arrives the Store shows the last list it got, or this one.
 export let STORE_CATEGORIES = Object.freeze([
   { id: 'productivity', kind: 'apps', title: 'Productivity', color: '#3b82f6',
     description: 'Tasks, notes and boards that keep your work moving.' },
@@ -223,14 +223,18 @@ export let STORE_CATEGORIES = Object.freeze([
   { id: 'party', kind: 'games', title: 'Party & casual', color: '#db2777',
     description: 'Quick rounds to play with friends.' },
 ])
+const SAVED_CATEGORIES_KEY = 'store:categories:v1'
 export function setStoreCategories(list) {
   if (!Array.isArray(list)) return
   const known = list.filter((category) => (
     /^[a-z][a-z0-9-]{0,39}$/.test(category?.id) && ['apps', 'games'].includes(category.kind)
     && typeof category.title === 'string' && /^#[0-9a-f]{6}$/.test(category.color)
   ))
-  if (known.length) STORE_CATEGORIES = Object.freeze(known)
+  if (!known.length) return
+  STORE_CATEGORIES = Object.freeze(known)
+  try { window.localStorage.setItem(SAVED_CATEGORIES_KEY, JSON.stringify(known)) } catch {}
 }
+try { setStoreCategories(JSON.parse(window.localStorage.getItem(SAVED_CATEGORIES_KEY))) } catch {}
 
 export const EDITORIAL_COLLECTIONS = [
   { id: 'trending', title: 'Trending this week', description: 'Most new installs in the last 7 days.' },
