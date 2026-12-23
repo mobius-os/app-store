@@ -2959,13 +2959,17 @@ export default function App({ appId, token }) {
   const searchableCatalog = discoveryTab ? discoveryCatalog : displayCatalog
   const visibleCatalog = useMemo(() => {
     const literal = filterCatalog(searchableCatalog, { query })
-    if (!discoveryTab || !query.trim()) return literal
+    const term = query.trim()
+    if (!discoveryTab || !term) return literal
+    // The server also finds an app by words its listing here does not show: its
+    // keywords, category or creator.
+    const matched = communitySearch?.status === 'ready' && communitySearch.term === term ? communityCatalog : []
     return mergeSearchResults(
       literal,
-      semanticSearch.hits,
+      [...matched, ...(semanticSearch.hits || [])],
       searchHitLookup(discoveryCatalog, semanticSearch.storedListing),
     )
-  }, [searchableCatalog, discoveryTab, discoveryCatalog, query, semanticSearch.hits, semanticSearch.storedListing])
+  }, [searchableCatalog, discoveryTab, discoveryCatalog, query, communitySearch, communityCatalog, semanticSearch.hits, semanticSearch.storedListing])
 
   const libraryCatalog = useMemo(
     () => filterCatalog(libraryGroups.find(group => group.id === 'installed')?.items || [], { query }),
