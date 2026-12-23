@@ -1059,6 +1059,11 @@
             "src": "openrouter-rankings-screen.png",
             "alt": "OpenRouter Rankings page showing the week's top models by tokens processed. Source: OpenRouter (openrouter.ai/rankings), as of 2026-12-23 10:47 UTC. Licensed under CC BY 4.0.",
             "label": "Check which models people use most this week."
+          },
+          {
+            "src": "openrouter-home-screen.png",
+            "alt": "OpenRouter Home page, connected, with a progress bar of sample spending: $18.50 spent this week and $31.50 left of a $50.00 weekly limit",
+            "label": "See how much of your key's limit you've used."
           }
         ]
       }
