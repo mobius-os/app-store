@@ -192,6 +192,38 @@ test('the Store reopens a saved detail page with a real Back entry', async () =>
   }
 })
 
+test('the live catalog gives Integrations both packaged screenshots and skips art this package lacks', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const registry = JSON.parse(await readFile(join(here, '..', 'catalog.json'), 'utf8'))
+  // The live copy carries a tagline the bundled catalog lacks, so the gallery
+  // is read only once the live listing has replaced the bundled one.
+  const liveTagline = 'Live catalog tagline for this test.'
+  const gallery = async (apps) => {
+    const live = apps.map(app => app.id !== 'integrations' ? app : { ...app, listing: { ...app.listing, tagline: liveTagline } })
+    const nav = fakeNav({ tab: 'browse', category: 'all', query: '', collection: null, detail: 'integrations' })
+    const view = await mountStore(nav, path => path.includes('catalog.json') ? json({ schema: 1, apps: live }) : undefined)
+    try {
+      const doc = view.dom.window.document
+      await until(() => doc.body.textContent.includes(liveTagline), 'the live Integrations listing')
+      return [...doc.querySelectorAll('.st-detail-gallery img')].map(image => image.getAttribute('src').split('/').pop())
+    } finally {
+      await view.close()
+    }
+  }
+
+  assert.deepEqual(await gallery(registry.apps), ['connections-screen.webp', 'integrations-suggestions-screen.webp'])
+
+  // A later Store release may add art this package does not ship: no broken tile.
+  const future = registry.apps.map(app => app.id !== 'integrations' ? app : {
+    ...app,
+    listing: {
+      ...app.listing,
+      packaged_screenshots: [...app.listing.packaged_screenshots, { src: 'integrations-future-screen.png', alt: 'Later art' }],
+    },
+  })
+  assert.deepEqual(await gallery(future), ['connections-screen.webp', 'integrations-suggestions-screen.webp'])
+})
+
 test('without the platform contract the Store starts at Browse as before', async () => {
   const nav = fakeNav(undefined)
   delete nav.setLocation
@@ -262,10 +294,12 @@ test('a community detail resolves by identity beyond the first catalog page', as
   try {
     await until(() => requested, 'identity lookup')
     assert.deepEqual(nav.reports, [])
-    await act(async () => target.resolve(json(communityRow)))
+    await act(async () => target.resolve(json({ ...communityRow, repository: 'irfancodecta/fireworks' })))
     await until(() => nav.reports.at(-1)?.detail === 'community:beyond-page-one')
     assert.deepEqual(nav.opened, ['app-store-detail'])
     assert.equal(nav.reports.at(-1).category, 'all')
+    assert.equal(view.dom.window.document.querySelector('.st-dh [data-focus-return="category"]')?.textContent, 'Agent tools',
+      'a page opened from a link gets the category the Store assigned')
     assert.equal(view.dom.window.document.querySelector('.st-dh-name')?.textContent, 'Distant app')
     assert.ok(nav.reports.every(place => place.detail === 'community:beyond-page-one'))
   } finally { await view.close() }
@@ -888,8 +922,7 @@ test('detail host Back cancels a waiting app intent', async () => {
 // The bundled snapshot is only a first-paint placeholder for a listing that is
 // not installed: its live manifest replaces it in place, and until then (or
 // when the read fails) the version is labelled as cached.
-const releaseMeta = dom => [...dom.window.document.querySelectorAll('.st-info-row')]
-  .find(row => row.querySelector('dt')?.textContent === 'Version')?.querySelector('dd')?.textContent || ''
+const releaseMeta = dom => (dom.window.document.querySelector('.st-fine-version')?.textContent || '').replace(/^Version /, '')
 
 test('an uninstalled listing replaces its snapshot with the live manifest in place', async () => {
   const { MANIFEST_SNAPSHOTS } = await import('../manifest-snapshots.js')

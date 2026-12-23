@@ -63,7 +63,7 @@ async function mount(fetchImpl, props = {}, { mobius } = {}) {
   // The Store mounts one shared state behind the Library row and the update
   // sheet at its root.
   function Harness() {
-    const self = useSelfUpdate({ appId: 1, token: 'test-token' })
+    const self = useSelfUpdate({ appId: 1, token: 'test-token', ...props })
     return React.createElement('div', null,
       React.createElement(SelfUpdateRow, { self, appId: 1 }),
       React.createElement(SelfUpdateSheet, { self, appId: 1 }))
@@ -473,6 +473,83 @@ test('the sheet lists the release changes read through the proxy, newest last, w
     await act(async () => doc.dispatchEvent(new view.dom.window.KeyboardEvent('keydown', { key: 'Escape' })))
     await view.click('More for App Store'); await view.click("What's new in the App Store update")
     assert.equal(compares, 1, 'the change list is read once per Store load')
+  } finally {
+    await view.close()
+  }
+})
+
+test('the Store\'s own check is read under a claimed sidebar-count generation and recorded', async () => {
+  const order = []
+  const libraryUpdates = {
+    async claim() { order.push('claim'); return 6 },
+    async record(generation, round) { order.push(['record', generation, round.checks[1]?.available]); return 'reported' },
+  }
+  const view = await mount(async (url) => {
+    const path = String(url)
+    if (path.includes('/update-check')) {
+      order.push('check')
+      return json({ update_available: true, pending_update_state: 'none' })
+    }
+    if (path.includes('/update-candidate-preview')) return json({ detail: 'offline' }, 503)
+    throw new Error(`Unexpected request: ${url}`)
+  }, { libraryUpdates })
+  try {
+    assert.deepEqual(order, ['claim', 'check', ['record', 6, true]])
+  } finally {
+    await view.close()
+  }
+})
+
+function recordingLibraryUpdates() {
+  const calls = []
+  return {
+    calls,
+    async claim() { calls.push('claim'); return 6 },
+    async record(generation, round) { calls.push(['record', generation, round.checks[1]?.available ?? null]); return 'reported' },
+    async confirm(checks) { calls.push(['confirm', checks[1]]); return 'reported' },
+  }
+}
+
+for (const mode of ['updated', 'conflict']) {
+  test(`the Store's own ${mode} update is recorded for the sidebar count as it happens`, async () => {
+    const libraryUpdates = recordingLibraryUpdates()
+    const view = await mount(async (url) => {
+      const path = String(url)
+      if (path.includes('/update-check')) return json({ update_available: true, pending_update_state: 'none' })
+      if (path.includes('/update-candidate-preview')) return json(preview())
+      if (path === '/api/apps/install') return json({ id: 1, mode })
+      throw new Error(`Unexpected request: ${url}`)
+    }, { libraryUpdates })
+    try {
+      await view.click('Update App Store', '.st-selfupd-row')
+      await view.click('Update App Store', '.st-selfupd-sheet')
+      assert.deepEqual(libraryUpdates.calls.filter(call => call[0] === 'confirm'), [['confirm', mode === 'conflict'
+        ? { available: true, pendingUpdateState: 'needs_resolution' }
+        : { available: false, pendingUpdateState: 'none' }]])
+    } finally {
+      await view.close()
+    }
+  })
+}
+
+test('a conflict re-check on focus is read under a claimed generation and recorded', async () => {
+  const libraryUpdates = recordingLibraryUpdates()
+  let checks = 0
+  const view = await mount(async (url) => {
+    const path = String(url)
+    if (path.includes('/update-candidate-preview')) return json({ detail: 'offline' }, 503)
+    if (path.includes('/update-check')) {
+      checks++
+      return json(checks === 1
+        ? { update_available: true, pending_update_state: 'needs_resolution' }
+        : { update_available: false, pending_update_state: 'none' })
+    }
+    throw new Error(`Unexpected request: ${url}`)
+  }, { libraryUpdates })
+  try {
+    libraryUpdates.calls.length = 0
+    await act(async () => view.dom.window.dispatchEvent(new view.dom.window.Event('focus')))
+    assert.deepEqual(libraryUpdates.calls, ['claim', ['record', 6, false]])
   } finally {
     await view.close()
   }

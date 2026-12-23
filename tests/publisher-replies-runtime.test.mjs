@@ -50,7 +50,66 @@ test('reviews and ratings remain visible while all publisher reply UI is removed
     })))
     assert.match(text(), /Useful app/)
     assert.match(text(), /1 rating/)
-    assert.ok(dom.window.document.querySelector('textarea'), 'review composer stays')
+    const doc = dom.window.document
+    const button = name => [...doc.querySelectorAll('button')].find(b => (b.getAttribute('aria-label') || b.textContent) === name)
+    assert.equal(doc.querySelector('textarea'), null, 'only the stars show until one is picked')
+    await act(async () => button('4 stars').click())
+    assert.ok(doc.querySelector('textarea'), 'picking a star opens the review composer')
+    assert.equal(button('Post review').disabled, false)
+    await act(async () => button('Cancel').click())
+    assert.equal(doc.querySelector('textarea'), null)
+    assert.equal(button('4 stars').getAttribute('aria-pressed'), 'false', 'Cancel puts the stars back')
+
+    const sent = []
+    const saved = { id: 'app_12345678', revision_id: 'rev_12345678', rating_average: 4, rating_count: 1,
+      reviews_loaded: true, reviews: [review], user_review: { stars: 4, review_text: 'Handy' } }
+    await act(async () => root.render(React.createElement(modules.CommunityFeedback.CommunityFeedback, {
+      key: 'mine', canRate: true, feedback: saved, onSubmitFeedback: async (...args) => { sent.push(args); return true } })))
+    assert.equal(doc.querySelector('textarea'), null)
+    await act(async () => button('Edit your review').click())
+    assert.equal(doc.querySelector('textarea').value, 'Handy')
+    await act(async () => button('Update review').click())
+    assert.deepEqual(sent, [[4, 'Handy']])
+    assert.equal(doc.querySelector('textarea'), null, 'a saved review folds back to the stars')
+
+    // Changing the stars and back is still an edit, and keyboard focus is never lost along the way.
+    let finish
+    let storeHasFocus = true
+    doc.hasFocus = () => storeHasFocus
+    let busy = false
+    const edit = () => root.render(React.createElement(modules.CommunityFeedback.CommunityFeedback, {
+      key: 'edit', canRate: true, feedback: saved, busy, onSubmitFeedback: () => new Promise(resolve => { finish = resolve }) }))
+    const settle = ok => act(async () => { finish(ok); await null; busy = false; edit() })
+    const save = () => act(async () => { button('Update review').click(); busy = true; edit() })
+    await act(async () => edit())
+    button('5 stars').focus()
+    await act(async () => button('5 stars').click())
+    assert.equal(doc.activeElement, button('5 stars'), 'picking a star keeps focus on it')
+    await act(async () => button('4 stars').click())
+    assert.ok(doc.querySelector('textarea'), 'the editor stays until Save or Cancel')
+    await act(async () => button('Cancel').click())
+    assert.equal(doc.activeElement, button('Edit your review'))
+    await act(async () => button('Edit your review').click())
+    assert.equal(doc.activeElement, doc.querySelector('textarea'))
+    button('Update review').focus()
+    await save()
+    await settle(false)
+    assert.equal(doc.activeElement, button('Update review'), 'a failed save leaves the editor ready to retry')
+    // Focus that went to the Möbius shell leaves this page's body active, and stays in the shell.
+    for (const ok of [false, true]) {
+      storeHasFocus = true
+      if (!doc.querySelector('textarea')) await act(async () => button('Edit your review').click())
+      doc.activeElement.blur()
+      await save()
+      storeHasFocus = false
+      await settle(ok)
+      assert.ok(doc.activeElement === doc.body, `a ${ok ? 'finished' : 'failed'} save does not pull focus back into the Store`)
+    }
+    storeHasFocus = true
+    await act(async () => button('Edit your review').click())
+    await save()
+    await settle(true)
+    assert.equal(doc.activeElement, button('Edit your review'))
     assert.equal(dom.window.document.querySelector('[aria-label="Publisher reply"]'), null)
     assert.doesNotMatch(text(), /Legacy reply|Publisher reply/)
   } finally {

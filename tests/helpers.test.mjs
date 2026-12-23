@@ -212,8 +212,9 @@ test('every curated listing asset is packaged by the App Store', async () => {
   for (const item of catalog.apps) {
     if (item.listing?.hero) referenced.add(item.listing.hero)
     for (const shot of item.listing?.screenshots || []) referenced.add(shot.src)
+    for (const shot of item.listing?.packaged_screenshots || []) referenced.add(shot.src)
   }
-  assert.equal(referenced.size, 18)
+  assert.equal(referenced.size, 23)
   for (const filename of referenced) {
     assert.equal(
       manifest.static_assets[`previews/${filename.replace(/\.png$/, '.webp')}`],
@@ -221,6 +222,32 @@ test('every curated listing asset is packaged by the App Store', async () => {
       `${filename} is missing from static_assets`,
     )
   }
+})
+
+// Installed Store builds read the live catalog's `screenshots` and only know
+// the art their own package shipped. Store packages released before
+// `packaged_screenshots` existed shipped exactly these; newer art belongs in
+// `packaged_screenshots`, which those builds drop, or they show a broken tile.
+const ART_IN_EVERY_STORE_PACKAGE = new Set([
+  'artifacts-screen.png', 'beat-machine-hero.png', 'beat-machine-screen.png', 'connect-hero.png',
+  'connect-screen.png', 'connections-screen.png', 'cuberun-screen.png', 'habits-screen.png',
+  'maps-hero.png', 'maps-screen.png', 'news-screen.png', 'notes-screen.png', 'skills-screen.png',
+  'tandem-screen.png', 'tasks-screen.png', 'voice-hero.png', 'voice-screen.png', 'workflows-screen.png',
+])
+
+test('art that older Store builds lack never reaches their screenshot list', async () => {
+  const catalog = JSON.parse(await readFile(new URL('../catalog.json', import.meta.url), 'utf8'))
+  for (const item of catalog.apps) {
+    for (const shot of item.listing?.screenshots || []) {
+      assert.ok(ART_IN_EVERY_STORE_PACKAGE.has(shot.src), `${item.id}: move ${shot.src} to packaged_screenshots`)
+    }
+  }
+  const integrations = catalog.apps.find(item => item.id === 'integrations')
+  assert.deepEqual(integrations.listing.screenshots.map(shot => shot.src), ['connections-screen.png'])
+  assert.deepEqual(integrations.listing.packaged_screenshots.map(shot => shot.src), ['integrations-suggestions-screen.png'])
+  const openrouter = catalog.apps.find(item => item.id === 'openrouter')
+  assert.equal(openrouter.listing.screenshots, undefined)
+  assert.deepEqual(openrouter.listing.packaged_screenshots.map(shot => shot.src), ['openrouter-picker-screen.png', 'openrouter-models-screen.png', 'openrouter-rankings-screen.png', 'openrouter-home-screen.png'])
 })
 
 test('community listings join the ordinary install path with source provenance', async () => {
@@ -507,7 +534,7 @@ test('ratings and optional reviews use one account gate and scoped errors', asyn
   assert.match(appSource, /communityActionError\.key === detailCommunityFeedbackKey/)
   assert.match(detailSource, /communityFeedback\?\.review_eligibility === 'eligible'/)
   assert.match(detailSource, /canRate=\{verifiedCommunityInstall\}/)
-  assert.match(feedbackSource, /disabled=\{busy \|\| !canRate\}/)
+  assert.match(feedbackSource, /\{canRate \? \(\s*<form/, 'the stars and form exist only for someone who can rate')
   assert.match(feedbackSource, /Add a written review \(optional\)/)
   assert.match(feedbackSource, /feedback\.user_review \? 'Update review' : 'Post review'/)
   assert.match(feedbackSource, /Saving with an empty box removes your public written review/)
@@ -543,6 +570,25 @@ test('distributed publishing submits one immutable GitHub revision', async () =>
     public_identity: 'github',
   })
   assert.match(calls[0].options.headers['Idempotency-Key'], /^store:register:/)
+})
+
+test('a history-restart reason is sent trimmed, and only when given', async () => {
+  const { registerCommunityRevision } = await bundle()
+  const oldFetch = globalThis.fetch
+  const bodies = []
+  globalThis.fetch = async (url, options) => {
+    bodies.push(JSON.parse(options.body))
+    return new Response(JSON.stringify({ detail: { code: 'release_history_restarted', message: 'Not a continuation.', retryable: false } }), { status: 409 })
+  }
+  try {
+    await assert.rejects(registerCommunityRevision('owner-token', { repository: 'example/notes', commitSha: 'a'.repeat(40), historyRestartReason: '  ' }),
+      error => error.code === 'release_history_restarted' && error.retryable === false && error.status === 409)
+    await registerCommunityRevision('owner-token', { repository: 'example/notes', commitSha: 'a'.repeat(40), historyRestartReason: ' Removed private data. ' }).catch(() => {})
+  } finally {
+    globalThis.fetch = oldFetch
+  }
+  assert.equal('history_restart_reason' in bodies[0], false)
+  assert.equal(bodies[1].history_restart_reason, 'Removed private data.')
 })
 
 test('local publishing is one reviewed action through the inherited GitHub account', async () => {
@@ -1561,8 +1607,10 @@ test('editing and accepting a new listing revision invalidate publish consent', 
   const adoptPreview = source.slice(source.indexOf('function adoptPreview('), source.indexOf('function showPreview('))
   assert.match(adoptPreview, /setConfirmed\(false\)/)
   assert.match(adoptPreview, /setConfirmingAnyway\(false\)/)
-  const outside = source.replace(adoptPreview, '')
-  assert.deepEqual([...new Set(outside.match(/setPreview\([^)]*\)/g))], ['setPreview(null)'],
+  const writePreview = source.slice(source.indexOf('function writePreview('), source.indexOf('function writeDraft('))
+  const outside = source.replace(adoptPreview, '').replace(writePreview, '')
+  assert.doesNotMatch(outside, /setPreview\(/, 'every write goes through writePreview')
+  assert.deepEqual([...new Set(outside.match(/writePreview\([^)]*\)/g))], ['writePreview(null)'],
     'only clearing the preview bypasses adoptPreview')
   assert.match(showPreview, /adoptPreview\(result\)/)
   assert.match(saveListing, /setConfirmed\(false\)/)
@@ -2715,27 +2763,19 @@ test('successful updates clear stale git update checks and inline errors', async
   assert.doesNotMatch(detailSource, /isUpdate: true|onReviewUpdate/, 'app details do not submit or review an update directly')
 })
 
-test('app details show access beside the main action and keep source information secondary', async () => {
+test('app details leave the access list to first-open consent and keep source information secondary', async () => {
   const source = await readFile(join(root, '..', 'ui', 'DetailView.jsx'), 'utf8')
-  const similar = source.indexOf('id="st-detail-similar"')
-  const access = source.indexOf('>What it can access</span>')
-  const capability = source.indexOf('<CapabilityContract', access)
   const links = source.indexOf('className="st-info-links"')
   const disclosure = source.indexOf('className="st-technical-details"')
-  // Access is discoverable before related apps and folded unless it changed.
   const cta = source.indexOf('className="st-dh-acts"')
   assert.ok(cta >= 0)
-  assert.ok(access > cta && similar > access)
-  assert.match(source, /sensitiveCount.*sensitive/)
-  assert.ok(capability > access)
-  assert.ok(links > capability)
+  // The platform lists an app's access when it first opens; the page keeps
+  // only the one-line summary beside the install button.
+  assert.doesNotMatch(source, /What it can access|<CapabilityContract/)
+  assert.ok(source.indexOf('is-install-access') > cta)
+  assert.ok(links > cta)
   assert.ok(disclosure > links)
-  assert.match(source, /aria-expanded=\{accessOpen\}/)
-  assert.match(source, /hidden=\{!accessOpen\}/)
-  assert.match(source, /setAccessOpen\(accessChanged \|\| accessAutoOpen\)\n  \}, \[item\?\.id, accessChanged, accessAutoOpen\]\)/)
-  // Only a short, plain, pre-install list starts open.
-  assert.match(source, /accessAutoOpen = plainAccessCount && !storeInstalled && accessRows\.length <= 3 && !sensitiveCount/)
-  assert.match(source, /Update source/)
+  assert.match(source, /Update check/)
   assert.match(source, /Installed source revision/)
   assert.match(source, /Last verified/)
   assert.doesNotMatch(source, /Access and agent integration/)

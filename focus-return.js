@@ -14,10 +14,12 @@ const OPENERS = '[data-focus-return]'
 
 // Views remount their lists, so the opener's DOM node is gone by the time Back
 // returns. It is found again by key, scoped to its shelf, so a listing shown
-// on two shelves returns to the copy that was used.
+// on two shelves returns to the copy that was used. A shelf whose label can
+// change while it is away (tabs that become a heading) names a stable
+// `data-focus-scope` instead.
 const openerScope = node => {
-  const shelf = node.closest('section[aria-labelledby], section[aria-label]')
-  return shelf?.getAttribute('aria-labelledby') ?? shelf?.getAttribute('aria-label') ?? null
+  const shelf = node.closest('[data-focus-scope], section[aria-labelledby], section[aria-label]')
+  return shelf?.dataset.focusScope ?? shelf?.getAttribute('aria-labelledby') ?? shelf?.getAttribute('aria-label') ?? null
 }
 
 // A row menu puts focus back on its More button before running an item (see
@@ -73,4 +75,40 @@ export function focusTransition(root, { destination = null, returnTo } = {}) {
   // An entered view starts at its top; a Back keeps its restored position.
   target.focus({ preventScroll: true })
   return target
+}
+
+// The Store's one rule for the accent focus ring: it answers the keyboard.
+//
+// The browser also draws it when code moves focus (Back returning to a card, a
+// dialog closing) and when a key is pressed after a click, so the ring turns
+// up on things the person only clicked. A focus that follows a pointer is
+// marked `data-quiet-focus` and draws none until a navigation key is used;
+// theme.js owns the matching rule. Focus itself and tab order never change.
+const FIELDS = 'textarea, select, input:not([type=checkbox], [type=radio], [type=file]), [role=textbox]'
+const NAVIGATION = new Set(['Tab', 'Enter', ' ', 'Home', 'End', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'])
+
+export function installFocusRings(doc = document) {
+  const view = doc.defaultView
+  // 'pointer', 'keyboard', or null when the last input was outside this page.
+  let input = null
+  const onPointer = () => { input = 'pointer' }
+  // Coming in with Tab from the Möbius shell is seen only as a focus.
+  const onLeave = () => { input = null }
+  const onKey = event => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing || !NAVIGATION.has(event.key)) return
+    input = 'keyboard'
+    event.target.removeAttribute?.('data-quiet-focus')
+  }
+  const onFocus = ({ target }) => {
+    if (!target.matches || target.isContentEditable || target.matches(FIELDS)) return
+    target.toggleAttribute('data-quiet-focus', input === 'pointer' || !target.matches(':focus-visible'))
+  }
+  const onBlur = ({ target }) => target.removeAttribute?.('data-quiet-focus')
+  const listeners = [['pointerdown', onPointer], ['keydown', onKey], ['focusin', onFocus], ['focusout', onBlur]]
+  for (const [type, listener] of listeners) doc.addEventListener(type, listener, true)
+  view.addEventListener('blur', onLeave)
+  return () => {
+    for (const [type, listener] of listeners) doc.removeEventListener(type, listener, true)
+    view.removeEventListener('blur', onLeave)
+  }
 }

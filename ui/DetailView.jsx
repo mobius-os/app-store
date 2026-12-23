@@ -1,13 +1,11 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Check, ChevronDown, ChevronLeft, ChevronRight, Code, Flag, SavedFilledXs, SavedXs, Share, ShieldCheck, X } from '@openai/apps-sdk-ui/components/Icon'
-import { appLifecycleFor, busyLabelForAction, catalogCategory, catalogKind, catalogPublisher, checkedInstallDigest, communityFeedbackOf, formatDownloadSize, storeCategory, hasAccessRows, isTrustedHost, MISSING_ACCESS_ROWS, recoveryNote, scheduleSummary, showsSnapshotManifest, sourceAvailabilityStatus, shortDate, storeDisplayName } from '../domain.js'
-import { CapabilityContract, capabilityRows } from './CapabilityContract.jsx'
-import { CategoryIcon } from './CategoryBrowse.jsx'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Check, ChevronDown, ChevronLeft, ChevronRight, SavedFilledXs, SavedXs, Share, X } from '@openai/apps-sdk-ui/components/Icon'
+import { appLifecycleFor, busyLabelForAction, catalogCardDescription, catalogCategory, catalogKind, catalogPublisher, checkedInstallDigest, communityFeedbackOf, formatDownloadSize, storeCategory, hasAccessRows, isTrustedHost, MISSING_ACCESS_ROWS, recoveryNote, scheduleSummary, showsSnapshotManifest, sourceAvailabilityStatus, shortDate, storeDisplayName } from '../domain.js'
 import { IconBox, installedIconUrl } from './IconBox.jsx'
 import { CommunityFeedback, StarIcon } from './CommunityFeedback.jsx'
-import { CatalogStoreImage, StoreImage, catalogAssetUrl, storeAssetUrls } from './StoreImage.jsx'
+import { CatalogStoreImage, StoreImage, catalogArtFocus, catalogAssetUrl, catalogListingScreenshots, storeAssetUrls } from './StoreImage.jsx'
 import { SectionHead } from './StoreSections.jsx'
-import { InstalledSeal, progressStageFor } from './CatalogCard.jsx'
+import { progressStageFor } from './CatalogCard.jsx'
 import { LibraryStatus, libraryStatusAria } from './LibraryStatus.jsx'
 import { StatusBadge } from './StatusBadge.jsx'
 import { ProgressFill } from './ProgressFill.jsx'
@@ -40,7 +38,7 @@ function checkedAtText(value) {
   })
 }
 
-export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabilityReview, uninstalledApp, installed, updateChecks = {}, onBack, showBack = true, onInstall, installError, canRetryInstall, onUninstall, onOpenInstalled, onSetup, onRetryInstalled, busy, busyActionKind, libraryRoute, onOpenLibraryRoute, onCommunityFeedback, onCommunityWithdraw, onOpenMobiusAccount, canCommunityWithdraw = false, communityBusy = false, communityError = '', mobiusAccount = 'loading', token, installedUnavailable = false, setupCompletions = {}, systemSetupReady = false, actionsLoading = false, focusSection = '', related = null, renderRow = null, onOpenDeveloper = null, onOpenCategory = null, saved = false, onToggleSaved = null, onShare = null, updateStage = null, shared = null, sourceRemoved = false }) {
+export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabilityReview, uninstalledApp, installed, updateChecks = {}, onBack, showBack = true, onInstall, installError, canRetryInstall, onUninstall, onOpenInstalled, onSetup, onRetryInstalled, busy, busyActionKind, libraryRoute, onOpenLibraryRoute, onCommunityFeedback, onCommunityWithdraw, onOpenMobiusAccount, canCommunityWithdraw = false, communityBusy = false, communityError = '', mobiusAccount = 'loading', token, installedUnavailable = false, setupCompletions = {}, systemSetupReady = false, actionsLoading = false, focusSection = '', related = null, onOpenRelated = null, onOpenDeveloper = null, onOpenCategory = null, saved = false, onToggleSaved = null, onShare = null, updateStage = null, shared = null, sourceRemoved = false }) {
   // `shared`: an app someone shared privately, { fromLogin, access }.
   // `sourceRemoved`: its update check found the private source closed to
   // this owner.
@@ -120,7 +118,6 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
       : (!storeInstalled || lifecycle.setupNeedsAttention)
   )
   const canOpenSetup = showSetup && (setup.scope === 'system' || storeInstalled)
-  const accessChanged = capabilityReview?.status === 'changed' || capabilityReview?.status === 'refused'
   const sourceCheck = storeInstalled ? updateChecks[storeInstalled.id] : null
   // Only the source check supplies the candidate label; the listing and the
   // pending Git revision can disagree, including same-version source updates.
@@ -149,50 +146,15 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
     return () => { live = false }
   }, [item.manifest_url, changesFrom, token])
   const checkedAt = checkedAtText(sourceCheck?.checkedAt)
-  const [accessOpen, setAccessOpen] = useState(accessChanged)
-  const accessToggle = useRef(null)
-  const accessJumpPending = useRef(false)
-  const focusAccess = useCallback(() => {
-    accessToggle.current?.scrollIntoView({ block: 'start' })
-    accessToggle.current?.focus({ preventScroll: true })
-  }, [])
-  const revealAccess = () => {
-    if (accessOpen) { focusAccess(); return }
-    accessJumpPending.current = true
-    setAccessOpen(true)
-  }
-  // Scroll to the access details only after
-  // opening it, when its permission rows contribute to the scroll range.
-  useLayoutEffect(() => {
-    if (!accessOpen || !accessJumpPending.current) return
-    accessJumpPending.current = false
-    focusAccess()
-  }, [accessOpen, focusAccess])
-  const accessRows = capabilityReview?.preview?.access_rows
-    ? capabilityRows(capabilityReview.preview.access_rows, capabilityReview.preview.capability_contract)
-    : null
-  const sensitiveCount = accessRows ? accessRows.filter(row => row.critical).length : 0
-  const accessSummary = !accessRows ? 'Checked by your Möbius before anything is installed.'
-    : !accessRows.length ? 'No special access.'
-      : `${accessRows.length} ${accessRows.length === 1 ? 'permission' : 'permissions'}`
   const verifiedRows = checkedDigest ? capabilityReview.preview.access_rows : []
   const runsAgents = verifiedRows.some(row => ['agent_role', 'agent_start'].includes(row.id))
   const backgroundText = scheduleText || (checkedDigest && capabilityReview.preview.capability_contract.background
     ? 'Can run in the background' : '')
   const permissionCount = verifiedRows.length
-  const installAccessHeading = backgroundText
-    ? `${backgroundText}${runsAgents ? ' and can run AI agents' : ''}.`
-    : permissionCount ? `${permissionCount} ${permissionCount === 1 ? 'permission requested' : 'permissions requested'}.`
-      : 'No special permissions requested.'
-  const plainAccessCount = !!permissionCount && !backgroundText
-    && !checkingInstall && !retryAccess && capabilityReview?.status !== 'refused'
-  // Before installing, a short plain list answers "is this safe?" without a
-  // tap: up to three ordinary rows start open. Background work, sensitive or
-  // longer lists, and installed apps start folded unless their access changed.
-  const accessAutoOpen = plainAccessCount && !storeInstalled && accessRows.length <= 3 && !sensitiveCount
-  useEffect(() => {
-    setAccessOpen(accessChanged || accessAutoOpen)
-  }, [item?.id, accessChanged, accessAutoOpen])
+  const accessSummary = backgroundText
+    ? `${backgroundText}${runsAgents ? ' and can run AI agents' : ''}`
+    : permissionCount ? `${permissionCount} ${permissionCount === 1 ? 'permission requested' : 'permissions requested'}`
+      : 'No special permissions'
   // Until a live manifest arrives (the access preview reads one), the bundled
   // snapshot's version must not look authoritative.
   const catalogVersion = m === item.manifest && showsSnapshotManifest(item)
@@ -224,7 +186,9 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
     : null
   const manifestListing = m.store && typeof m.store === 'object' ? m.store : null
   const listing = catalogListing || manifestListing
-  const listingScreenshots = Array.isArray(listing?.screenshots) ? listing.screenshots : []
+  const listingScreenshots = catalogListing
+    ? catalogListingScreenshots(catalogListing)
+    : Array.isArray(listing?.screenshots) ? listing.screenshots : []
   const listingTagline = catalogListing?.tagline || manifestListing?.tagline || item.summary || m.description
   const listingDescription = catalogListing?.description || manifestListing?.description || m.description
   const ScreenshotAsset = catalogListing ? CatalogStoreImage : StoreImage
@@ -234,17 +198,18 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
       retry={retry} onLoad={onLoad} onFailure={onFailure} />
   )
 
-  // Use the same first-paint, browser-cacheable installed icon as the grid.
-  const heroItemWithIcon = storeInstalled
-    ? { ...item, installed_icon_url: installedIconUrl(storeInstalled) }
+  // The cover shows the icon large, so an installed app uses its full-size file.
+  const coverItem = storeInstalled
+    ? { ...item, installed_icon_url: installedIconUrl(storeInstalled, null) }
     : item
+  const listingHero = typeof listing?.hero === 'string' ? listing.hero : listing?.hero?.path || ''
 
   const primaryLabel = busy ? busyLabelForAction(busyActionKind || lifecycle.actionKind)
     : checkingInstall ? 'Checking access…'
     : retryAccess ? 'Retry access check'
     : lifecycle.actionKind === 'retry' ? 'Retry'
     : storeInstalled ? (catalogKind(item) === 'games' ? 'Play' : 'Open')
-    : lifecycle.actionKind === 'install' ? (recovery ? 'Reinstall' : 'Get')
+    : lifecycle.actionKind === 'install' ? (recovery ? 'Reinstall' : 'Add to Möbius')
     : lifecycle.actionLabel
   const runPrimary = () => {
     if (primaryActionDisabled) return
@@ -255,183 +220,126 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
   }
   const developer = catalogPublisher(item)
   const releasedAt = detailFeedback?.released_at || detailFeedback?.published_at || item.published_at || ''
-  const showCategoryInHeader = !!detailCategory && !detailFeedback?.rating_count && !releasedAt
   const publishedAt = detailFeedback?.published_at || item.published_at || ''
   const sourceUrl = item.community?.repository_url || m.homepage || ''
   const [viewer, setViewer] = useState(-1)
-  // Long descriptions fold on phones (CSS decides the width); each app page starts folded.
-  const [aboutOpen, setAboutOpen] = useState(false)
-  useEffect(() => { setAboutOpen(false) }, [item?.id])
-  const longAbout = String(listingDescription || '').length > 320
   const closeViewer = useCallback(() => setViewer(-1), [])
   const shots = listingScreenshots.map((shot, index) => {
     const path = typeof shot === 'string' ? shot : shot.src
     const source = catalogListing ? catalogAssetUrl(storeAppId, path) : storeAssetUrls(reviewedItem, path).join('|')
     return { path, alt: shot.alt || `${m.name} screenshot ${index + 1}`, key: `${item.id}:${index}:${source}` }
   })
-  const infoRow = (label, value) => value ? (
-    <div className="st-info-row"><dt>{label}</dt><dd>{value}</dd></div>
-  ) : null
+  const ratingCount = detailFeedback?.rating_count || 0
+  const showsChanges = hasUpdate || !!changes || !!item.community?.repository_update
+  const alsoBy = related?.byDeveloper?.length ? related.byDeveloper : null
+  const moreApps = alsoBy || related?.similar || []
 
   return (
     <div className="st-detail-v2" id="st-tabpanel">
-      {showBack ? <div className="st-lnav">
-        <button type="button" className="st-backlink" onClick={onBack}>
-          <ChevronLeft width={18} height={18} aria-hidden="true" /> Back
-        </button>
-      </div> : null}
       <div className="st-scroll is-detail">
+        <div className="st-cover-bar">
+          {showBack ? (
+            <button type="button" className="st-backlink" onClick={onBack}>
+              <ChevronLeft width={18} height={18} aria-hidden="true" /> Back
+            </button>
+          ) : null}
+          <span className="st-cover-tools">
+            {onToggleSaved ? (
+              <button type="button" className="st-icon-btn" onClick={() => onToggleSaved(item)}
+                aria-pressed={!!saved} aria-label={saved ? 'Remove from saved' : 'Save for later'}>
+                {saved ? <SavedFilledXs width={20} height={20} aria-hidden="true" /> : <SavedXs width={20} height={20} aria-hidden="true" />}
+              </button>
+            ) : null}
+            {onShare ? (
+              <button type="button" className="st-icon-btn" onClick={() => onShare(item)} aria-label={`Share ${m.name}`}>
+                <Share width={20} height={20} aria-hidden="true" />
+              </button>
+            ) : null}
+          </span>
+        </div>
+        <AppCover key={`${item.id}:${listingHero}`} art={listingHero} Asset={ScreenshotAsset} item={reviewedItem}
+          iconItem={coverItem} hue={detailCategory?.color} storeAppId={storeAppId} token={token} />
         <header className="st-dh">
-          {lifecycle.cardVariant === 'update' ? (
-            <div className="st-dh-icon-slot"><IconBox item={heroItemWithIcon} size="hero" token={token} /><InstalledSeal update /></div>
-          ) : storeInstalled ? (
-            <div className={`st-dh-icon-slot${arrived ? ' is-arriving' : ''}`}><IconBox item={heroItemWithIcon} size="hero" token={token} /><InstalledSeal /></div>
-          ) : <IconBox item={heroItemWithIcon} size="hero" token={token} />}
           <div className="st-dh-text">
             <h1 id="st-detail-name" className="st-dh-name" tabIndex={-1}>{storeDisplayName(m.name)}</h1>
-            <div className="st-dh-meta">
-              {shared ? <span className="st-dh-dev">{sharedByText(shared)}</span>
-                : onOpenDeveloper ? (
-                <button type="button" className="st-dh-dev" data-focus-return="developer" onClick={() => onOpenDeveloper(developer)}>{developer}</button>
-              ) : <span className="st-dh-dev">{developer}</span>}
-              {showCategoryInHeader ? (
-                <>
-                  <span className="st-dh-separator" aria-hidden="true">·</span>
-                  <button type="button" className="st-dh-category" data-focus-return="category"
-                    aria-label={`Category: ${detailCategory.title}`} onClick={() => onOpenCategory?.(detailCategory.id)}>
-                    <CategoryIcon category={detailCategory} size="sm" />{detailCategory.title}
-                  </button>
-                </>
-              ) : null}
-            </div>
             <p className="st-dh-sub">{listingTagline}</p>
-            <div className="st-dh-acts" aria-busy={actionsLoading || undefined}>
-              {/* One main action (Get or Open); updates and merges live in the
-                  Library, so the page links there instead. Uninstall is a quiet
-                  link at the end rather than its peer. */}
-              {actionsLoading ? <span className="st-skeleton-block st-detail-action-skeleton" role="status">
-                <span className="st-sr-only">Checking app status…</span>
-              </span> : libraryRoute ? (
-                <a className="st-detail-status-link" data-focus-return={`library-status:${item.id}`}
-                  href={`/shell/?app=${encodeURIComponent(storeAppId)}&intent=${encodeURIComponent(`highlight:${libraryRoute.itemId}`)}`}
-                  aria-label={libraryStatusAria(m.name, libraryRoute, updateStage)}
-                  onClick={event => {
-                    event.preventDefault()
-                    onOpenLibraryRoute(libraryRoute, event.currentTarget)
-                  }}>
-                  <LibraryStatus route={libraryRoute} updateStage={updateStage} />
-                </a>
-              ) : !['update', 'resolve'].includes(lifecycle.actionKind) ? (
-                <button type="button" className="st-dbtn is-primary" data-tone={lifecycle.actionKind === 'open' ? 'secondary' : 'primary'}
-                  disabled={primaryActionDisabled} onClick={runPrimary}>
-                  <ProgressFill busy={busy} label={progressStageFor(busyActionKind || lifecycle.actionKind, updateStage).label}>{primaryLabel}</ProgressFill>
-                </button>
-              ) : null}
-              {onToggleSaved ? (
-                <button type="button" className="st-icon-btn" onClick={() => onToggleSaved(item)}
-                  aria-pressed={!!saved} aria-label={saved ? 'Remove from saved' : 'Save for later'}>
-                  {saved ? <SavedFilledXs width={20} height={20} aria-hidden="true" /> : <SavedXs width={20} height={20} aria-hidden="true" />}
-                </button>
-              ) : null}
-              {onShare ? (
-                <button type="button" className="st-icon-btn" onClick={() => onShare(item)} aria-label={`Share ${m.name}`}>
-                  <Share width={20} height={20} aria-hidden="true" />
-                </button>
-              ) : null}
-              {storeInstalled ? (
-                <button type="button" className="st-dbtn is-link" onClick={() => onUninstall(storeInstalled)} disabled={busy}>Uninstall</button>
-              ) : null}
-            </div>
-            {arrived && !busy ? (
-              <p className="st-dh-arrived" role="status"><Check width={16} height={16} aria-hidden="true" />Installed · ready to open</p>
+          </div>
+          <div className="st-dh-acts" aria-busy={actionsLoading || undefined}>
+            {/* One main action (Add or Open); updates and merges live in the
+                Library, so the page links there instead. Uninstall is a quiet
+                link at the end rather than its peer. */}
+            {actionsLoading ? <span className="st-skeleton-block st-detail-action-skeleton" role="status">
+              <span className="st-sr-only">Checking app status…</span>
+            </span> : libraryRoute ? (
+              <a className="st-detail-status-link" data-focus-return={`library-status:${item.id}`}
+                href={`/shell/?app=${encodeURIComponent(storeAppId)}&intent=${encodeURIComponent(`highlight:${libraryRoute.itemId}`)}`}
+                aria-label={libraryStatusAria(m.name, libraryRoute, updateStage)}
+                onClick={event => {
+                  event.preventDefault()
+                  onOpenLibraryRoute(libraryRoute, event.currentTarget)
+                }}>
+                <LibraryStatus route={libraryRoute} updateStage={updateStage} />
+              </a>
+            ) : !['update', 'resolve'].includes(lifecycle.actionKind) ? (
+              <button type="button" className="st-dbtn is-primary" data-tone={lifecycle.actionKind === 'open' ? 'secondary' : 'primary'}
+                disabled={primaryActionDisabled} onClick={runPrimary}>
+                <ProgressFill busy={busy} label={progressStageFor(busyActionKind || lifecycle.actionKind, updateStage).label}>{primaryLabel}</ProgressFill>
+              </button>
             ) : null}
-            {!storeInstalled && recovery && (
-              <p className="st-detail-note is-recovery" role="status">{recovery.detail}</p>
-            )}
-            {storeInstalled && (shared?.access === 'removed' || sourceRemoved) ? (
-              <SharedAccessRemoved shared={shared} onUninstall={() => onUninstall(storeInstalled)} />
-            ) : null}
-            {isFreshInstall && !accessAutoOpen ? (
-              <div className="st-detail-note is-install-access">
-                <strong role="status">{checkingInstall ? 'Checking this app’s access before installing.'
-                  : retryAccess ? (capabilityReview?.status === 'error' ? 'Couldn’t verify access. Nothing was installed.' : MISSING_ACCESS_ROWS)
-                    : installAccessHeading}</strong>
-                {capabilityReview?.status === 'refused' ? <span role="alert">Access changed. Nothing was installed.</span> : null}
-                {permissionCount ? <button type="button" className="st-see st-install-access-link" onClick={revealAccess}>
-                  View {permissionCount === 1 ? 'permission' : `all ${permissionCount} permissions`}
-                </button> : null}
-              </div>
-            ) : null}
-            {isFreshInstall && installError ? (
-              <div className="st-detail-note is-install-error">
-                <strong role="alert">Couldn’t finish installing {m.name}.</strong>
-                {canRetryInstall ? <button type="button" className="st-dbtn is-link" onClick={runPrimary} disabled={primaryActionDisabled}>Try again</button> : null}
-                <details><summary>Details</summary><span>{installError}</span></details>
-              </div>
+            {storeInstalled ? (
+              <button type="button" className="st-dbtn is-link" onClick={() => onUninstall(storeInstalled)} disabled={busy}>Uninstall</button>
             ) : null}
           </div>
+          <p className="st-facts">
+            {/* The maker comes first: anyone can publish, so who made it belongs beside the button. */}
+            {shared ? <span className="st-dh-dev">{sharedByText(shared)}</span> : <span>By {onOpenDeveloper ? (
+              <button type="button" className="st-dh-dev" data-focus-return="developer" onClick={() => onOpenDeveloper(developer)}>{developer}</button>
+            ) : <span className="st-dh-dev">{developer}</span>}</span>}
+            {detailCategory ? (onOpenCategory
+              ? <button type="button" className="st-fact-category" data-focus-return="category" aria-label={`Category: ${detailCategory.title}`} onClick={() => onOpenCategory(detailCategory.id)}>{detailCategory.title}</button>
+              : <span>{detailCategory.title}</span>) : shared ? null : <span>No category</span>}
+            {ratingCount ? (
+              <button type="button" className="st-fact-rating"
+                aria-label={`Rated ${Number(detailFeedback.rating_average).toFixed(1)} out of 5 from ${ratingCount} ${ratingCount === 1 ? 'rating' : 'ratings'}. Go to reviews`}
+                onClick={() => {
+                  const reviews = document.getElementById('st-community-feedback-title')
+                  reviews?.focus({ preventScroll: true })
+                  reviews?.scrollIntoView({ block: 'start' })
+                }}>
+                <StarIcon filled />{Number(detailFeedback.rating_average).toFixed(1)} from {ratingCount} {ratingCount === 1 ? 'rating' : 'ratings'}
+              </button>
+            ) : null}
+            {/* One fact only: the platform lists the access and asks for it when the
+                app first opens, so the page does not repeat the list. */}
+            {isFreshInstall ? (
+              <span className="is-install-access" role="status">{checkingInstall ? 'Checking this app’s access before installing'
+                : retryAccess ? (capabilityReview?.status === 'error' ? 'Couldn’t verify access. Nothing was installed.' : MISSING_ACCESS_ROWS)
+                  : accessSummary}</span>
+            ) : installedVer ? <span>Installed v{installedVer}</span> : null}
+            <span>{m.offline_capable ? 'Works offline' : 'Needs a connection'}</span>
+            {downloadSize ? <span>{downloadSize}</span> : null}
+            {releasedAt ? <span>Updated {shortDate(releasedAt)}</span> : null}
+          </p>
+          {arrived && !busy ? (
+            <p className="st-dh-arrived" role="status"><Check width={16} height={16} aria-hidden="true" />Installed · ready to open</p>
+          ) : null}
+          {!storeInstalled && recovery && (
+            <p className="st-detail-note is-recovery" role="status">{recovery.detail}</p>
+          )}
+          {storeInstalled && (shared?.access === 'removed' || sourceRemoved) ? (
+            <SharedAccessRemoved shared={shared} onUninstall={() => onUninstall(storeInstalled)} />
+          ) : null}
+          {isFreshInstall && capabilityReview?.status === 'refused' ? (
+            <p className="st-detail-note" role="alert">Access changed. Nothing was installed. Tap {primaryLabel} to try again.</p>
+          ) : null}
+          {isFreshInstall && installError ? (
+            <div className="st-detail-note is-install-error">
+              <strong role="alert">Couldn’t finish installing {m.name}.</strong>
+              {canRetryInstall ? <button type="button" className="st-dbtn is-link" onClick={runPrimary} disabled={primaryActionDisabled}>Try again</button> : null}
+              <details><summary>Details</summary><span>{installError}</span></details>
+            </div>
+          ) : null}
         </header>
-
-        <section className={`st-sec st-access-sec${accessChanged ? ' is-attention' : ''}${accessOpen ? ' is-open' : ''}`} aria-labelledby="st-detail-access">
-          <h2 className="st-access-head">
-            <button ref={accessToggle} type="button" id="st-detail-access" className="st-access-summary"
-              aria-expanded={accessOpen} aria-controls="st-detail-access-body" onClick={() => setAccessOpen(open => !open)}>
-              <span className="st-access-summary-text">
-                <span className="st-sh-title">What it can access</span>
-                <span className="st-sh-sub">{accessChanged ? 'This version asks for different access.' : accessSummary}</span>
-                <span className="st-access-badges">
-                  {sensitiveCount ? <StatusBadge tone="warning">{sensitiveCount} sensitive</StatusBadge> : null}
-                  {hasUpdate && sourceCheck?.accessChange === 'widens' ? <StatusBadge tone="warning">Update requests broader access</StatusBadge>
-                    : hasUpdate && sourceCheck?.accessChange === 'changed' ? <StatusBadge tone="warning">Update changes access</StatusBadge> : null}
-                </span>
-              </span>
-              <ChevronDown className="st-access-chev" width={20} height={20} aria-hidden="true" />
-            </button>
-          </h2>
-          <div id="st-detail-access-body" className="st-access" hidden={!accessOpen}>
-            <p className="st-access-note is-lead">Checked by your Möbius before anything is installed.</p>
-            <CapabilityContract review={capabilityReview} onRetry={onRetryCapabilityReview} isInstalled={!!storeInstalled} />
-            {/* The platform's "Run on a schedule" row above already says when it runs. */}
-            {scheduleText && capabilityReview.preview.capability_contract.background.user_configurable ? (
-              <p className="st-access-note">You can change the time in the app.</p>
-            ) : null}
-            {m.runtime?.esm_deps?.length > 0 ? (
-              <p className="st-access-note">Loads {m.runtime.esm_deps.length === 1 ? 'one library' : `${m.runtime.esm_deps.length} libraries`} from esm.sh on first open: {m.runtime.esm_deps.join(', ')}.</p>
-            ) : null}
-            {!storeInstalled ? (
-              <p className="st-access-note is-reassure">
-                <ShieldCheck width={16} height={16} aria-hidden="true" />
-                <span>You confirm access before anything installs. Uninstall anytime; its data is kept for 7 days.</span>
-              </p>
-            ) : null}
-          </div>
-        </section>
-
-        {detailFeedback?.rating_count || releasedAt ? (
-        <div className="st-strip">
-          {/* Facts only when they say something: no "—" placeholders, and the
-              developer is already named under the title. */}
-          {detailFeedback?.rating_count ? (
-            <div>
-              <small>{`${detailFeedback.rating_count} ${detailFeedback.rating_count === 1 ? 'rating' : 'ratings'}`}</small>
-              <b>{Number(detailFeedback.rating_average).toFixed(1)}</b>
-              <span className="st-stars" aria-hidden="true">
-                {[1, 2, 3, 4, 5].map((n) => <StarIcon key={n} filled={n <= Math.round(detailFeedback.rating_average)} />)}
-              </span>
-            </div>
-          ) : null}
-          {detailCategory && !showCategoryInHeader ? (
-            <button type="button" className="st-strip-cell" data-focus-return="category" onClick={() => onOpenCategory?.(detailCategory.id)}>
-              <small>Category</small><b><CategoryIcon category={detailCategory} size="sm" /></b><span>{detailCategory.title}</span>
-            </button>
-          ) : null}
-          {releasedAt ? (
-            <div>
-              <small>Updated</small><b>{shortDate(releasedAt)}</b><span>Latest version</span>
-            </div>
-          ) : null}
-        </div>
-        ) : null}
 
         {installedUnavailable && (
           <div className="st-notice is-warning st-notice-row" role="status">
@@ -466,9 +374,11 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
           </section>
         )}
 
+        {listingDescription && listingDescription !== listingTagline ? (
+          <AppDescription key={`about:${item.id}`} text={listingDescription} />
+        ) : null}
         {shots.length ? (
-          <section className="st-sec" aria-labelledby="st-detail-preview">
-            <SectionHead id="st-detail-preview" title="Preview" />
+          <section className="st-cover-shots">
             <div className="st-detail-gallery" data-single={shots.length === 1 || undefined} aria-label={`${m.name} screenshots`}>
               {shots.map((shot, index) => (
                 <ScreenshotThumb key={shot.key} shot={shot} render={renderScreenshot} onOpen={() => setViewer(index)} />
@@ -481,58 +391,16 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
           </figure>
         ) : null}
 
-        <section className="st-sec" aria-labelledby="st-detail-about">
-          <SectionHead id="st-detail-about" title="About" />
-          <div className="st-detail-desc-wrap">
-            <p id="st-detail-desc" className={`st-detail-desc${longAbout && !aboutOpen ? ' is-folded' : ''}`}>{listingDescription}</p>
-            {longAbout ? (
-              <button type="button" className="st-see st-detail-more" aria-controls="st-detail-desc"
-                aria-expanded={aboutOpen} onClick={() => setAboutOpen((open) => !open)}>{aboutOpen ? 'Less' : 'More'}</button>
-            ) : null}
-          </div>
-        </section>
-
-        {communityFeedback ? (
-          <CommunityFeedback
-            key={communityFeedback.revision_id}
-            feedback={communityFeedback}
-            account={mobiusAccount}
-            canRate={verifiedCommunityInstall}
-            onSubmitFeedback={onCommunityFeedback}
-            onOpenMobiusAccount={onOpenMobiusAccount}
-            busy={communityBusy}
-            error={communityError}
-          />
-        ) : null}
-
-        <section className="st-sec" aria-labelledby="st-detail-info">
-          <SectionHead id="st-detail-info" title="Information" />
-          <dl className="st-info">
-            {infoRow('Developer', onOpenDeveloper
-              ? <button type="button" className="st-lnk" data-focus-return="developer" onClick={() => onOpenDeveloper(developer)}>{developer}</button>
-              : developer)}
-            {infoRow('Version', catalogVersion)}
-            {infoRow('Category', detailCategory ? (onOpenCategory
-              ? <button type="button" className="st-lnk" data-focus-return="category" onClick={() => onOpenCategory(detailCategory.id)}>{detailCategory.title}</button>
-              : detailCategory.title) : '')}
-            {infoRow('Works offline', m.offline_capable ? 'Yes' : 'Needs a connection')}
-            {infoRow('License', m.license || 'Not stated')}
-            {infoRow('Size', downloadSize)}
-            {infoRow(publishedAt ? 'Published' : 'Ships with', publishedAt ? shortDate(publishedAt) : 'Möbius')}
-            {sourceAvailability ? infoRow('Release source', sourceAvailability.label) : null}
-          </dl>
-        </section>
-
-        {hasUpdate || changes || item.community?.repository_update ? (
-        <details key={item.id} className="st-sec st-whats-new" aria-labelledby="st-detail-new">
+        {showsChanges ? (
+        <details key={`changes:${item.id}`} className="st-part st-whats-new" aria-labelledby="st-detail-new">
           <summary className="st-access-summary">
             <h2 id="st-detail-new" className="st-access-head st-access-summary-text">
-              <span className="st-sh-title">{hasUpdate ? updateHeading : "What's new"}</span>
+              <span className="st-sh-title">{hasUpdate ? updateHeading : `What's new in ${catalogVersion}`}</span>
               <span className="st-sh-sub">{hasUpdate ? (
                 <>{installedVer ? `Installed v${installedVer}` : 'Installed version unavailable'}
                   {!targetVersion ? ' · Version not available'
                     : targetVersion === installedVer ? ' · Rebuilt without a version bump' : ''}</>
-              ) : <>Version {catalogVersion}{shortDate(releasedAt) ? <> · {shortDate(releasedAt)}</> : null}</>}</span>
+              ) : shortDate(releasedAt)}</span>
             </h2>
             <ChevronDown className="st-access-chev" width={20} height={20} aria-hidden="true" />
           </summary>
@@ -563,53 +431,74 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
         </details>
         ) : null}
 
-        {canCommunityWithdraw && (
-          <div className="st-community-withdraw" role="group" aria-label="Manage your community listing">
-            {!confirmWithdraw ? (
-              <button type="button" className="st-community-withdraw-btn" disabled={communityBusy} onClick={() => setConfirmWithdraw(true)}>Withdraw from community</button>
-            ) : (
-              <div className="st-community-withdraw-confirm">
-                <span>Remove this listing from the community store? People will no longer find or install it. You can republish later.</span>
-                <div className="st-community-withdraw-actions">
-                  <button type="button" className="st-community-withdraw-confirm-btn" disabled={communityBusy}
-                    onClick={async () => { const ok = await onCommunityWithdraw?.(); if (!ok) setConfirmWithdraw(false) }}>
-                    {communityBusy ? 'Withdrawing…' : 'Withdraw'}
-                  </button>
-                  <button type="button" disabled={communityBusy} onClick={() => setConfirmWithdraw(false)}>Cancel</button>
-                </div>
-                {communityError && <span className="st-community-withdraw-error" role="alert">{communityError}</span>}
-              </div>
-            )}
-          </div>
-        )}
+        {communityFeedback ? (
+          <CommunityFeedback
+            key={communityFeedback.revision_id}
+            feedback={communityFeedback}
+            account={mobiusAccount}
+            canRate={verifiedCommunityInstall}
+            onSubmitFeedback={onCommunityFeedback}
+            onOpenMobiusAccount={onOpenMobiusAccount}
+            busy={communityBusy}
+            error={communityError}
+          />
+        ) : null}
 
-        {related?.byDeveloper?.length && renderRow ? (
-          <section className="st-sec" aria-labelledby="st-detail-moreby">
-            <SectionHead id="st-detail-moreby" title={`More by ${developer}`}
-              onSeeAll={related.byDeveloper.length > 3 && onOpenDeveloper ? () => onOpenDeveloper(developer) : undefined} />
-            <div className="st-grid3">{related.byDeveloper.slice(0, 3).map(renderRow)}</div>
+        {moreApps.length && onOpenRelated ? (
+          <section className="st-part st-also" aria-labelledby="st-detail-moreby">
+            <SectionHead id="st-detail-moreby" title={alsoBy ? `Also by ${developer}` : `More in ${detailCategory?.title || 'the App Store'}`}
+              onSeeAll={moreApps.length <= 4 ? undefined
+                : alsoBy ? (onOpenDeveloper ? () => onOpenDeveloper(developer) : undefined)
+                  : detailCategory && onOpenCategory ? () => onOpenCategory(detailCategory.id) : undefined} />
+            <div className="st-part-body st-also-grid">
+              {moreApps.slice(0, 4).map(other => (
+                <button key={other.id} type="button" className="st-also-row" data-focus-return={`related:${other.id}`} onClick={() => onOpenRelated(other)}>
+                  <IconBox item={other} token={token} />
+                  <span><b>{storeDisplayName(other.manifest.name)}</b><small>{catalogCardDescription(other, 120)}</small></span>
+                </button>
+              ))}
+            </div>
           </section>
         ) : null}
-        {related?.similar?.length && renderRow ? (
-          <section className="st-sec" aria-labelledby="st-detail-similar">
-            <SectionHead id="st-detail-similar" title="You may also like"
-              onSeeAll={detailCategory && onOpenCategory ? () => onOpenCategory(detailCategory.id) : undefined} />
-            <div className="st-grid3">{related.similar.slice(0, 6).map(renderRow)}</div>
-          </section>
-        ) : null}
-        <div className="st-detail-foot">
-          <div className="st-info-links">
-            {sourceUrl ? (
-              <a className="st-lnk" href={sourceUrl} target="_blank" rel="noopener noreferrer"><Code width={16} height={16} aria-hidden="true" /> Source code</a>
-            ) : null}
-            {item.community?.repository_url ? (
-              <a className="st-lnk" href={`${item.community.repository_url.replace(/\/$/, '')}/issues`} target="_blank" rel="noopener noreferrer"><Flag width={16} height={16} aria-hidden="true" /> Report a problem</a>
-            ) : null}
-          </div>
+        <section className="st-part st-detail-foot" aria-labelledby="st-detail-facts">
+          <SectionHead id="st-detail-facts" title="Details" />
+          <div className="st-part-body">
+          <p className="st-facts">
+            {showsChanges && !hasUpdate ? null : <span className="st-fine-version">Version {catalogVersion}</span>}
+            {publishedAt ? <span>Published {shortDate(publishedAt)}</span> : null}
+            <span>{m.license ? `${m.license} license` : 'License not stated'}</span>
+            {sourceAvailability ? <span title={sourceAvailability.description}>{sourceAvailability.label}</span> : null}
+          </p>
+          {sourceUrl || item.community?.repository_url || (canCommunityWithdraw && !confirmWithdraw) ? (
+            <div className="st-info-links">
+              {sourceUrl ? (
+                <a className="st-lnk" href={sourceUrl} target="_blank" rel="noopener noreferrer">Source code</a>
+              ) : null}
+              {item.community?.repository_url ? (
+                <a className="st-lnk" href={`${item.community.repository_url.replace(/\/$/, '')}/issues`} target="_blank" rel="noopener noreferrer">Report a problem</a>
+              ) : null}
+              {canCommunityWithdraw && !confirmWithdraw ? (
+                <button type="button" className="st-lnk is-danger" disabled={communityBusy} onClick={() => setConfirmWithdraw(true)}>Withdraw from community</button>
+              ) : null}
+            </div>
+          ) : null}
+          {canCommunityWithdraw && confirmWithdraw ? (
+            <div className="st-community-withdraw-confirm" role="group" aria-label="Withdraw this app">
+              <span>Remove this listing from the community store? People will no longer find or install it. You can republish later.</span>
+              <div className="st-community-withdraw-actions">
+                <button type="button" className="st-community-withdraw-confirm-btn" disabled={communityBusy}
+                  onClick={async () => { const ok = await onCommunityWithdraw?.(); if (!ok) setConfirmWithdraw(false) }}>
+                  {communityBusy ? 'Withdrawing…' : 'Withdraw'}
+                </button>
+                <button type="button" disabled={communityBusy} onClick={() => setConfirmWithdraw(false)}>Cancel</button>
+              </div>
+              {communityError && <span className="st-community-withdraw-error" role="alert">{communityError}</span>}
+            </div>
+          ) : null}
           {storeInstalled ? (
             <details className="st-technical-details">
               <summary className="st-access-summary st-technical-summary">
-                <span className="st-access-summary-text"><span className="st-technical-summary-main">Update source</span></span>
+                <span className="st-access-summary-text"><span className="st-technical-summary-main">Update check</span></span>
                 <ChevronDown className="st-access-chev" width={20} height={20} aria-hidden="true" />
               </summary>
               <div className="st-technical-body">
@@ -625,10 +514,76 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
               </div>
             </details>
           ) : null}
-        </div>
+          </div>
+        </section>
       </div>
       {viewer >= 0 && shots[viewer] ? (
         <ScreenshotViewer shots={shots} index={viewer} onIndex={setViewer} onClose={closeViewer} render={renderScreenshot} />
+      ) : null}
+    </div>
+  )
+}
+
+// The top of an app page: the listing's own artwork fading into the page, or,
+// without any, the app's icon on a soft wash of its category colour.
+function AppCover({ art, Asset, item, iconItem, hue, storeAppId, token }) {
+  const [state, setState] = useState(art ? 'loading' : 'icon')
+  const onFailure = useCallback(() => setState('icon'), [])
+  if (state === 'icon') {
+    return (
+      <div className="st-cover is-icon" style={hue ? { '--cat': hue } : undefined} aria-hidden="true">
+        <IconBox item={iconItem} size="cover" token={token} />
+      </div>
+    )
+  }
+  return (
+    <div className="st-cover is-art" data-state={state} style={{ '--focus': Asset === CatalogStoreImage ? catalogArtFocus(art) : undefined }} aria-hidden="true">
+      <Asset storeAppId={storeAppId} item={item} token={token} path={art} className="st-cover-art" loading="eager"
+        onLoad={() => setState('ready')} onFailure={onFailure} />
+    </div>
+  )
+}
+
+// Makers write listings with blank lines between paragraphs and "- " lists.
+export function descriptionBlocks(text) {
+  const blocks = []
+  for (const part of String(text || '').trim().split(/\n\s*\n/)) {
+    let prose = []
+    let list = null
+    const flush = () => { if (prose.length) blocks.push({ text: prose.join(' ') }); prose = [] }
+    for (const line of part.split('\n').map(value => value.trim()).filter(Boolean)) {
+      const bullet = /^[-*•]\s+(.+)$/.exec(line)
+      if (!bullet) { list = null; prose.push(line); continue }
+      flush()
+      if (!list) { list = []; blocks.push({ list }) }
+      list.push(bullet[1])
+    }
+    flush()
+  }
+  return blocks
+}
+
+const LONG_DESCRIPTION = 280
+
+// Opens as the first paragraph, four lines at most, so the pictures stay close;
+// More shows the rest as the maker laid it out.
+function AppDescription({ text }) {
+  const [open, setOpen] = useState(false)
+  const blocks = descriptionBlocks(text)
+  const long = blocks.length > 1 || text.length > LONG_DESCRIPTION
+  const lead = blocks[0]?.text || blocks[0]?.list?.join(' ')
+  return (
+    <div className="st-detail-desc-wrap">
+      {long && !open ? <p id="st-detail-desc" className="st-detail-desc is-folded">{lead}</p> : (
+        <div id="st-detail-desc" className="st-detail-desc">
+          {blocks.map((block, index) => block.list
+            ? <ul key={index}>{block.list.map((entry, n) => <li key={n}>{entry}</li>)}</ul>
+            : <p key={index} className={blocks[index + 1]?.list && block.text.length <= 60 ? 'is-label' : undefined}>{block.text}</p>)}
+        </div>
+      )}
+      {long ? (
+        <button type="button" className="st-see st-detail-more" aria-controls="st-detail-desc"
+          aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? 'Less' : 'More'}</button>
       ) : null}
     </div>
   )
@@ -640,17 +595,22 @@ const SCREENSHOT_FAILED = 'Screenshot couldn’t load.'
 function useScreenshotLoad() {
   const [state, setState] = useState('loading')
   const [retry, setRetry] = useState(0)
-  const onLoad = useCallback(() => setState('ready'), [])
+  const [wide, setWide] = useState(true)
+  const onLoad = useCallback((event) => {
+    const { naturalWidth = 0, naturalHeight = 0 } = event?.currentTarget || {}
+    setWide(naturalWidth >= naturalHeight)
+    setState('ready')
+  }, [])
   const onFailure = useCallback(() => setState('failed'), [])
   const tryAgain = () => { setState('loading'); setRetry(value => value + 1) }
-  return { state, tryAgain, request: { retry, onLoad, onFailure } }
+  return { state, wide, tryAgain, request: { retry, onLoad, onFailure } }
 }
 
 function ScreenshotThumb({ shot, render, onOpen }) {
-  const { state, tryAgain, request } = useScreenshotLoad()
+  const { state, wide, tryAgain, request } = useScreenshotLoad()
   const failed = state === 'failed'
   return (
-    <button type="button" className="st-shot" data-state={state}
+    <button type="button" className="st-shot" data-state={state} data-wide={wide || undefined}
       aria-disabled={state === 'loading' || undefined}
       aria-label={state === 'ready' ? `View ${shot.alt} full screen` : failed
         ? `${SCREENSHOT_FAILED} Try again: ${shot.alt}` : `${SCREENSHOT_LOADING} ${shot.alt}`}

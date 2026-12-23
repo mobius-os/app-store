@@ -166,3 +166,69 @@ test('the license picker offers the platform’s licenses, says what the app dec
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test('a screenshot asks the newest draft for a free slot, not the one on screen', async () => {
+  const require = createRequire(join(process.env.MOBIUS_FRONTEND_NODE_MODULES, 'package.json'))
+  const { rolldown } = await import(pathToFileURL(require.resolve('rolldown')).href)
+  await mkdir(buildDir, { recursive: true })
+  const build = await rolldown({
+    input: join(here, '..', 'ui', 'ListingEditor.jsx'), platform: 'node', tsconfig: false,
+    external: ['react', 'react/jsx-runtime'],
+    resolve: { alias: { '@openai/apps-sdk-ui/components/Icon': join(here, 'runtime-icon-stub.mjs') } },
+    transform: { jsx: 'react-jsx' },
+  })
+  const output = join(buildDir, 'editor-slots.mjs')
+  await build.write({ file: output, format: 'es' })
+  await build.close()
+  const { ListingEditor } = await import(pathToFileURL(output).href)
+  const dom = new JSDOM('<div id="root"></div>')
+  const keys = ['window', 'document', 'HTMLElement', 'IS_REACT_ACT_ENVIRONMENT']
+  const old = Object.fromEntries(keys.map(key => [key, globalThis[key]]))
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true })
+  const root = createRoot(dom.window.document.getElementById('root'))
+  const doc = dom.window.document
+  const shots = (count) => Array.from({ length: count }, (_, index) => ({ key: `shot-${index}`, url: `/${index}.png`, alt: `Shot ${index}`, label: '' }))
+  // The draft as last written, which a render may not show yet.
+  let latest = { tagline: 'A tagline', description: 'A description', icon: null, hero: null, screenshots: shots(4) }
+  let finish
+  const show = () => act(async () => root.render(React.createElement(ListingEditor, {
+    draft: latest, setDraft: (change) => { latest = change(latest) }, dirty: true, app: { name: 'Example' }, onSave() {},
+    onPrepareImage: () => new Promise((resolve) => { finish = resolve }),
+  })))
+  const save = () => doc.querySelector('button[type="submit"]')
+  const pick = () => act(async () => {
+    const input = doc.querySelector('input[aria-label="Add a screenshot"]')
+    Object.defineProperty(input, 'files', { configurable: true, value: [{ name: 'a.png' }] })
+    input.dispatchEvent(new dom.window.Event('change', { bubbles: true }))
+  })
+  const land = () => act(async () => { finish({ url: 'blob:picked', data: 'x' }) })
+  const picked = () => latest.screenshots.filter((shot) => shot.url === 'blob:picked').length
+  try {
+    await show()
+    await pick()
+    // A payouts answer fills the last slot, and nothing has rendered it yet.
+    latest = { ...latest, screenshots: shots(5) }
+    await land()
+    assert.deepEqual(latest.screenshots, shots(5), 'the list never grows past its limit')
+    assert.equal(save().disabled, true, 'the image still waits')
+    await show()
+    assert.equal(doc.querySelector('.st-edit-held img').getAttribute('src'), 'blob:picked')
+    // Removing one makes room: the waiting image goes in, once.
+    latest = { ...latest, screenshots: latest.screenshots.slice(1) }
+    await show()
+    assert.equal(picked(), 1)
+    assert.equal(latest.screenshots.length, 5)
+    await show()
+    assert.equal(doc.querySelector('.st-edit-held'), null)
+    assert.equal(save().disabled, false)
+    // Removed again by its owner, it stays removed.
+    latest = { ...latest, screenshots: latest.screenshots.filter((shot) => shot.url !== 'blob:picked') }
+    await show()
+    assert.equal(picked(), 0)
+  } finally {
+    await act(async () => root.unmount())
+    dom.window.close()
+    Object.assign(globalThis, old)
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})

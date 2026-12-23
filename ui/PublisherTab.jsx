@@ -1,6 +1,6 @@
 /* PublisherTab turns an accepted local app revision into one reviewable public listing. */
 import { ChevronLeft, FileUpload, Search } from '@openai/apps-sdk-ui/components/Icon'
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { focusReturnOf, focusTransition } from '../focus-return.js'
 import {
   LISTING_AGENT_POLL_MS,
@@ -31,22 +31,43 @@ import { LocalAppPage, LocalAppsList, PublishedAppPage, YourAppsList } from './P
 import { shareStatusLine } from '../private-sharing.js'
 import { SpotlightEditor } from './SpotlightEditor.jsx'
 
+// A GitHub release that does not follow on from the listing's previous
+// release: the platform refuses it until the publisher gives a reason.
+export const RELEASE_HISTORY_RESTARTED = 'release_history_restarted'
+export const HISTORY_RESTART_REASON_MAX = 500
+
 // Preview preparation crosses an async boundary while the owner can navigate
 // back and choose another app. Keep result acceptance explicit so a late
 // response can never pair one app's accepted source with another app's
-// publication action.
+// publication action, and an older reading of the same app never replaces a
+// newer one. Reads are numbered as they start; the ones up to `stale` no
+// longer count.
 export function createPublicationPreviewGate() {
-  let current = 0
+  let started = 0
+  let stale = 0
   return {
+    // Opening or saving a listing: every read already on its way is stale.
     begin() {
-      current += 1
-      return current
+      stale = started
+      started += 1
+      return started
+    },
+    // Re-reading the open listing, alongside whatever else is reading it.
+    beginRefresh() {
+      started += 1
+      return started
     },
     invalidate() {
-      current += 1
+      stale = started
     },
     isCurrent(requestId) {
-      return requestId === current
+      return requestId > stale
+    },
+    // Takes a refresh's answer, unless a newer read was taken first.
+    accept(requestId) {
+      if (requestId <= stale) return false
+      stale = requestId - 1
+      return true
     },
   }
 }
@@ -113,7 +134,9 @@ function AgentConflicts({ conflicts, onResolve }) {
             <div>
               <strong>The agent wrote a new {LISTING_FIELD_LABELS[field]}</strong>
               <span>You changed it here too, so yours is still in the form.</span>
-              {typeof value === 'string' && value.trim() ? <q>{value.trim().slice(0, 280)}</q> : null}
+              {typeof value === 'string' && value.trim() ? (
+                <q>{(field === 'category' && storeCategory(value)?.title) || value.trim().slice(0, 280)}</q>
+              ) : null}
             </div>
             <div className="st-agent-conflict-actions">
               <button type="button" className="st-btn st-btn-secondary" onClick={() => onResolve(field, true)}>
@@ -132,6 +155,7 @@ function AgentConflicts({ conflicts, onResolve }) {
 // chooser's heading or a published app's name, and the listing review itself.
 export const publishStepHeading = root => root.querySelector('.st-publisher [data-publish-step-heading]')
 const listingReview = root => root.querySelector('.st-listing-review')
+const paymentsItem = preview => (preview?.checklist || []).find((item) => item.id === 'payments' && !item.done)
 
 export function PublisherTab({
   installed,
@@ -140,6 +164,7 @@ export function PublisherTab({
   viewer,
   onRefreshViewer,
   onPreviewLocal,
+  onFindPublished,
   onListingAgent,
   onListingAgentStatus,
   onOpenChat,
@@ -204,6 +229,10 @@ export function PublisherTab({
   const [localRepositoryName, setLocalRepositoryName] = useState('')
   const [repository, setRepository] = useState('')
   const [commitSha, setCommitSha] = useState('')
+  // The last refused release request: { request, code, retryable }. It
+  // belongs to that exact repository and commit; editing either clears it.
+  const [releaseRefusal, setReleaseRefusal] = useState(null)
+  const [restartReason, setRestartReason] = useState('')
   const [appQuery, setAppQuery] = useState('')
   // home: your published apps · choose: pick an app to publish · app: one published app
   const setView = (next) => onViewChange?.(next)
@@ -215,6 +244,12 @@ export function PublisherTab({
   // focus where the person is.
   const reviewReturnRef = useRef(null)
   const [reviewFocus, setReviewFocus] = useState(null)
+  // The payout check the open review asked for again: { checking, failed }.
+  const [paymentsCheck, setPaymentsCheck] = useState(null)
+  // The open review's search for a version sent earlier: { checking, note }.
+  const [sentCheck, setSentCheck] = useState(null)
+  // An image the owner chose is still on its way into the draft.
+  const [imagePending, setImagePending] = useState(false)
   useLayoutEffect(() => {
     if (!reviewFocus || !document.hasFocus()) return
     focusTransition(publisherRef.current, reviewFocus)
@@ -234,15 +269,33 @@ export function PublisherTab({
   const listingWorkRef = useRef(null)
   // Latest form state for the agent refresh, which runs from a timer.
   const liveRef = useRef({})
-  const saveEpochRef = useRef(0)
+  // The open listing as last written, which a render may not show yet. Every
+  // change starts from here, so two that land together both count.
+  const openRef = useRef({ preview: null, draft: null })
   // Remounts the editor (clearing its image errors) on a full reload only,
   // never under the owner's cursor when an agent's part arrives.
   const [editorEpoch, setEditorEpoch] = useState(0)
   if (!previewGateRef.current) previewGateRef.current = createPublicationPreviewGate()
-  liveRef.current = { candidate, preview, draft, saving }
+  liveRef.current = { candidate, saving, imagePending }
   const agentActive = !!(agentRun?.active && candidate && agentRun.appId === candidate.id)
   const repositoryValid = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository.trim())
   const commitValid = /^[0-9a-fA-F]{40,64}$/.test(commitSha.trim())
+  const historyRestartRefused = releaseRefusal?.code === RELEASE_HISTORY_RESTARTED
+  const restartReasonValid = restartReason.trim().length > 0 && restartReason.trim().length <= HISTORY_RESTART_REASON_MAX
+  // One path for the first attempt, Try again and the history-restart
+  // resubmission: each sends the same repository and commit.
+  async function submitRelease(request) {
+    const outcome = await onRegisterRepository(request)
+    if (outcome?.ok) {
+      setRepository(''); setCommitSha(''); setReleaseRefusal(null); setRestartReason('')
+      return
+    }
+    if (outcome?.code === 'busy') return
+    // A refused history-restart resubmission keeps the explanation open.
+    const code = request.historyRestartReason ? RELEASE_HISTORY_RESTARTED : outcome?.code
+    const { historyRestartReason: _reason, ...revision } = request
+    setReleaseRefusal({ request: revision, code, retryable: outcome?.retryable === true })
+  }
   const localRepositoryValid = /^[A-Za-z0-9_.-]{1,100}$/.test(localRepositoryName.trim())
   const published = publishedEntries(installed, publicationStates, publicationListings)
   useEffect(() => { onRefreshPublicationStates() }, [onRefreshPublicationStates])
@@ -361,11 +414,22 @@ export function PublisherTab({
     return !needle || `${app.name || ''} ${app.slug || ''}`.toLowerCase().includes(needle)
   })
 
+  function writePreview(next) {
+    openRef.current = { ...openRef.current, preview: next }
+    setPreview(next)
+  }
+
+  function writeDraft(next, changed) {
+    openRef.current = { ...openRef.current, draft: next }
+    setDraft(next)
+    setDirty(changed)
+  }
+
   // Every preview the form adopts goes through here. Publish consent names one
   // exact accepted revision, so it never carries over to another one (an
   // agent's applied part, a save, or a re-read after the app moved).
   function adoptPreview(result) {
-    setPreview(result || null)
+    writePreview(result || null)
     setConfirmed(false)
     setConfirmingAnyway(false)
   }
@@ -373,8 +437,7 @@ export function PublisherTab({
   function showPreview(app, result) {
     const nextDraft = listingDraftFromPreview(result, app)
     adoptPreview(result)
-    setDraft(nextDraft)
-    setDirty(false)
+    writeDraft(nextDraft, false)
     setEditing(false)
     setAgentConflicts({})
     setEditorEpoch((epoch) => epoch + 1)
@@ -388,13 +451,15 @@ export function PublisherTab({
     setCandidate(app)
     setReviewFocus({ destination: listingReview })
     setAgentRun(null)
+    setPaymentsCheck(null)
+    setSentCheck(null)
     setAgentConflicts({})
     onListingAgentStatus?.(app).then((status) => {
       if (liveRef.current.candidate?.id !== app.id) return
       setAgentRun((run) => (run?.appId === app.id ? run : observedListingAgentRun(app.id, status)))
     }).catch(() => {})
     setConfirmed(false)
-    setPreview(null)
+    writePreview(null)
     setPreviewError('')
     setSaveError('')
     setLocalRepositoryName(String(app.slug || app.name || 'mobius-app')
@@ -413,7 +478,6 @@ export function PublisherTab({
     if (!candidate || !draft || saving || agentActive) return
     const app = candidate
     const requestId = previewGateRef.current.begin()
-    saveEpochRef.current += 1
     setSaving(true)
     setSaveError('')
     setConfirmed(false)
@@ -459,13 +523,15 @@ export function PublisherTab({
     onNavigate?.()
     setCandidate(null)
     setReviewFocus({ destination: publishStepHeading, returnTo: reviewReturnRef.current })
-    setPreview(null)
+    writePreview(null)
     setPreviewError('')
     setConfirmed(false)
     setLocalRepositoryName('')
-    setDraft(null)
+    writeDraft(null, false)
     setSaveError('')
     setAgentRun(null)
+    setPaymentsCheck(null)
+    setSentCheck(null)
     setAgentConflicts({})
   }
 
@@ -498,34 +564,43 @@ export function PublisherTab({
 
   // A newer accepted listing (the agent applied a part) merges into the open
   // form: untouched fields take it, the owner's edits stay. Skipped while a
-  // save is in flight, whose own reload is authoritative.
+  // save is in flight, whose own reload is authoritative. The same version is
+  // taken again only for a new payouts answer, which no version carries.
+  // Returns whether the open review is left without the answer it asked for.
   async function refreshListingFromSource(app) {
-    const epoch = saveEpochRef.current
-    if (liveRef.current.saving) return
-    let result
+    if (liveRef.current.candidate?.id !== app.id || liveRef.current.saving) return false
+    const requestId = previewGateRef.current.beginRefresh()
+    let result = null
     try {
       result = await onPreviewLocal?.(app.id)
-    } catch {
-      return
-    }
-    const live = liveRef.current
-    if (!result || live.candidate?.id !== app.id || live.saving || epoch !== saveEpochRef.current) return
+    } catch { /* reported below, like an empty answer */ }
+    if (!result) return previewGateRef.current.isCurrent(requestId)
+    if (previewGateRef.current.accept(requestId)) adoptListing(app, result)
+    return false
+  }
+
+  function adoptListing(app, result) {
+    const live = openRef.current
     if (!live.preview) {
       setPreviewError('')
       showPreview(app, result)
       return
     }
-    if (String(result.accepted_commit || '') === String(live.preview.accepted_commit || '')) return
+    if (String(result.accepted_commit || '') === String(live.preview.accepted_commit || '')
+      && paymentsItem(result)?.message === paymentsItem(live.preview)?.message) return
+    // Check again goes when the answer clears it or opens the other step, so
+    // focus moves to the review it was in.
+    if (paymentsItem(live.preview) && (!paymentsItem(result) || result.ready !== live.preview.ready)) {
+      setReviewFocus({ destination: listingReview })
+    }
     if (!live.draft) {
       showPreview(app, result)
       return
     }
     const theirs = listingDraftFromPreview(result, app)
     const merged = mergeListingUpdate(listingDraftFromPreview(live.preview, app), live.draft, theirs)
-    liveRef.current = { ...live, preview: result, draft: merged.draft }
     adoptPreview(result)
-    setDraft(merged.draft)
-    setDirty(merged.dirty)
+    writeDraft(merged.draft, merged.dirty)
     setAgentConflicts((current) => {
       const next = { ...current, ...merged.conflicts }
       for (const field of Object.keys(next)) {
@@ -534,18 +609,58 @@ export function PublisherTab({
       return next
     })
     // A listing that just became ready opens on Publish, unless that would
-    // hide edits the owner has not saved.
-    if (merged.dirty) setEditing(true)
+    // hide edits the owner has not saved or drop an image being prepared.
+    if (merged.dirty || liveRef.current.imagePending) setEditing(true)
   }
+
+  async function checkPaymentsAgain() {
+    if (!candidate || paymentsCheck?.checking) return
+    const check = { checking: true, failed: false }
+    setPaymentsCheck(check)
+    const failed = await refreshListingFromSource(candidate)
+    // Leaving the review forgets its check, so a late answer changes nothing.
+    setPaymentsCheck((current) => (current === check ? { checking: false, failed } : current))
+  }
+
+  // A publish can reach GitHub while its answer is lost. Once Möbius knows the
+  // version is public, a payouts refusal no longer hides the listing.
+  async function findSentVersion(event) {
+    event.preventDefault()
+    const name = localRepositoryName.trim()
+    if (!candidate || !name || saving || sentCheck?.checking) return
+    const check = { checking: true, note: '' }
+    setSentCheck(check)
+    let note
+    try {
+      const result = await onFindPublished(candidate.id, name)
+      if (result?.found) {
+        onRefreshPublicationStates?.()
+        note = await refreshListingFromSource(candidate)
+          ? 'It’s on GitHub, but the listing couldn’t be reopened. Choose Check again.'
+          : 'It’s on GitHub.'
+      } else {
+        note = `This version isn’t in ${githubLogin}/${name}.`
+      }
+    } catch (error) {
+      note = error?.message || 'GitHub could not be checked just now.'
+    }
+    // Leaving the review forgets its search, like its payouts check.
+    setSentCheck((current) => (current === check ? { checking: false, note } : current))
+  }
+
+  const noteImagePending = useCallback((pending) => {
+    liveRef.current.imagePending = pending
+    setImagePending(pending)
+  }, [])
 
   function resolveAgentConflict(field, useAgent) {
     const value = agentConflicts[field]
     setAgentConflicts(({ [field]: _resolved, ...rest }) => rest)
-    if (!useAgent || !draft) return
-    const next = { ...draft, [field]: value, ...(field === 'icon' ? { iconChanged: false } : {}) }
-    const saved = listingDraftFromPreview(preview, candidate)
-    setDraft(next)
-    setDirty(Object.keys(LISTING_FIELD_LABELS).some((name) => listingFieldsDiffer(next, saved, name)))
+    const open = openRef.current
+    if (!useAgent || !open.draft) return
+    const next = { ...open.draft, [field]: value, ...(field === 'icon' ? { iconChanged: false } : {}) }
+    const saved = listingDraftFromPreview(open.preview, candidate)
+    writeDraft(next, Object.keys(LISTING_FIELD_LABELS).some((name) => listingFieldsDiffer(next, saved, name)))
   }
 
   // While the listing agent works, follow its chat, and re-read the accepted
@@ -608,13 +723,20 @@ export function PublisherTab({
 
   function askAgentForListing(focus) {
     const missing = (preview?.checklist || [])
-      .filter((item) => !item.done && item.message && item.id !== 'license')
+      .filter((item) => !item.done && item.message && item.id !== 'license' && item.id !== 'payments')
       .map((item) => `${item.label}: ${item.message}`)
       .join(' ')
     askAgent(focus ? '' : missing, focus)
   }
 
   const listing = preview?.listing
+  // A ready listing carries this item only while Möbius couldn't check whether
+  // the owner can be paid. The publish asks again before anything goes public.
+  const uncheckedPayments = preview?.ready ? paymentsItem(preview) : null
+  // With only a payouts refusal left, this version may have been sent before
+  // it: nothing else would have stopped it.
+  const mayHaveBeenSent = !!onFindPublished && !!preview && !preview.ready && !!paymentsItem(preview)
+    && preview.checklist.every((item) => item.done || item.id === 'payments')
   const licensing = {
     ...listingLicensing(preview),
     // A refusal holds for the app revision it was made against.
@@ -729,7 +851,7 @@ export function PublisherTab({
         <section className="st-listing-review" aria-label={`${candidate.name || 'App'} publishing review`}>
           <div className="st-listing-review-top">
             <button type="button" className="st-back-btn" onClick={closePreview} disabled={!!publishingId}>Back</button>
-            <span>{preview ? (preview.ready ? 'Ready to publish' : 'Not ready yet') : 'Accepted source only'}</span>
+            <span>{!preview ? 'Accepted source only' : !preview.ready ? 'Not ready yet' : uncheckedPayments ? 'Payouts not checked' : 'Ready to publish'}</span>
           </div>
           {!preview && !previewError ? (
             <div className="st-listing-loading" role="status">Preparing {candidate.name}…</div>
@@ -758,13 +880,43 @@ export function PublisherTab({
               <ListingChecklist checklist={preview.checklist || []} agentBusy={askingAgent}
                                 agent={agentActive ? agentRun : null}
                                 onAgent={askAgentForListing} onViewAgent={viewAgent}
-                                onChooseLicense={typeof draft?.license === 'string' ? chooseLicense : null} />
+                                onChooseLicense={typeof draft?.license === 'string' ? chooseLicense : null}
+                                payments={{
+                                  checking: saving || !!paymentsCheck?.checking,
+                                  failed: !!paymentsCheck?.failed,
+                                  onCheck: checkPaymentsAgain,
+                                }} />
+              {mayHaveBeenSent ? (
+                <details className="st-find-sent">
+                  <summary>Did publishing this version get cut off?</summary>
+                  <form onSubmit={findSentVersion}>
+                    <p>Its source may already be public. Look for it under the repository name you chose. This only looks: nothing is sent.</p>
+                    <label className="st-publish-field">
+                      <span>Public repository</span>
+                      <div className="st-publisher-repository-name">
+                        <span aria-hidden="true">{githubLogin}/</span>
+                        <input value={localRepositoryName} autoCapitalize="none" autoCorrect="off"
+                               onChange={(event) => setLocalRepositoryName(event.target.value)} readOnly={!!sentCheck?.checking} />
+                      </div>
+                    </label>
+                    <button type="submit" className="st-btn st-btn-secondary" aria-busy={!!sentCheck?.checking}
+                            aria-disabled={saving || !!sentCheck?.checking || !localRepositoryName.trim()}>
+                      {sentCheck?.checking ? 'Looking…' : 'Look on GitHub'}
+                    </button>
+                    <p role="status">{sentCheck?.note || ''}</p>
+                  </form>
+                </details>
+              ) : null}
               <AgentConflicts conflicts={agentConflicts} onResolve={resolveAgentConflict} />
               {draft ? (
                 <ListingEditor
                   key={`${candidate.id}:${editorEpoch}`}
                   draft={draft}
-                  setDraft={(change) => { setDirty(true); setDraft(change) }}
+                  setDraft={(change) => {
+                    const { draft: current } = openRef.current
+                    const next = change(current)
+                    if (next !== current) writeDraft(next, true)
+                  }}
                   app={candidate}
                   licensing={licensing}
                   detailsNeedAgent={(preview.checklist || []).some((item) => (
@@ -779,12 +931,13 @@ export function PublisherTab({
                       : 'The agent is still working. Save when it finishes, or stop it in its chat.')
                     : ''}
                   onPrepareImage={onPrepareImage}
+                  onImagePending={noteImagePending}
                   onSave={saveListing}
                 />
               ) : null}
               {preview.ready ? (
                 <button type="button" className="st-btn st-btn-secondary st-listing-agent"
-                        disabled={saving} onClick={() => setEditing(false)}>
+                        disabled={saving || imagePending} onClick={() => setEditing(false)}>
                   Back to publishing
                 </button>
               ) : null}
@@ -837,6 +990,21 @@ export function PublisherTab({
                             onClick={() => { setConfirmed(false); setEditing(true) }}>
                       Change
                     </button>
+                  </div>
+                ) : null}
+                {uncheckedPayments ? (
+                  <div>
+                    <div className="st-publish-license">
+                      <span>{uncheckedPayments.label}</span>
+                      <strong>Not checked</strong>
+                      <button type="button" className="st-link-btn" aria-label={`${uncheckedPayments.label}: check again`}
+                              aria-disabled={!!paymentsCheck?.checking || !!publishingId} aria-busy={!!paymentsCheck?.checking}
+                              onClick={publishingId ? undefined : checkPaymentsAgain}>
+                        {paymentsCheck?.checking ? 'Checking…' : 'Check again'}
+                      </button>
+                    </div>
+                    <p className="st-edit-hint">We couldn’t check whether you can be paid. Publishing checks again first, and no new source goes public without a yes.</p>
+                    {paymentsCheck?.failed ? <p className="st-edit-hint is-needed" role="alert">This could not be checked just now. Try again in a moment.</p> : null}
                   </div>
                 ) : null}
                 <PublishCheck state={checkState} check={check} busy={checkBusy}
@@ -963,17 +1131,36 @@ export function PublisherTab({
             <div><h3 id="st-register-release-title">List a GitHub release</h3><p>Choose a public repository with <code>mobius.json</code> at its root and an exact commit. Möbius adds a proof without moving your main branch.</p></div>
             <p className="st-edit-hint">Before choosing the commit, set <code>store.category</code> so people can find the app, and preview a distinctive square icon at a small size.</p>
             <div className="st-publish-repository-grid">
-              <label className="st-publish-field"><span>Repository</span><input value={repository} placeholder="owner/repository" autoCapitalize="none" autoCorrect="off" onChange={(event) => setRepository(event.target.value)} disabled={!!publishingId} /></label>
-              <label className="st-publish-field"><span>Exact commit</span><input value={commitSha} placeholder="40-character Git commit" autoCapitalize="none" autoCorrect="off" onChange={(event) => setCommitSha(event.target.value)} disabled={!!publishingId} /></label>
+              <label className="st-publish-field"><span>Repository</span><input value={repository} placeholder="owner/repository" autoCapitalize="none" autoCorrect="off" onChange={(event) => { setRepository(event.target.value); setReleaseRefusal(null) }} disabled={!!publishingId} /></label>
+              <label className="st-publish-field"><span>Exact commit</span><input value={commitSha} placeholder="40-character Git commit" autoCapitalize="none" autoCorrect="off" onChange={(event) => { setCommitSha(event.target.value); setReleaseRefusal(null) }} disabled={!!publishingId} /></label>
             </div>
+            {historyRestartRefused ? (
+              <div className="st-notice st-publish-history" role="group" aria-labelledby="st-publish-history-title">
+                <p id="st-publish-history-title" className="st-publish-history-lead">This version doesn’t follow on from the one already in the Store, so people who installed it can’t update automatically.</p>
+                <p>If you rewrote the history on purpose, for example to remove private data, say why in a sentence and publish again.</p>
+                <label className="st-publish-field"><span>Why the history was restarted</span>
+                  <textarea value={restartReason} maxLength={HISTORY_RESTART_REASON_MAX} rows={2} autoComplete="off" enterKeyHint="done"
+                    aria-describedby="st-publish-history-count" onChange={(event) => setRestartReason(event.target.value)} disabled={!!publishingId} />
+                </label>
+                <span id="st-publish-history-count" className="st-publish-history-count">{restartReason.length}/{HISTORY_RESTART_REASON_MAX}</span>
+                <p>If you removed private data, also delete old copies that still hold it, such as old tags, branches or releases on GitHub.</p>
+              </div>
+            ) : null}
             <div className="st-publish-review-actions">
-              <button type="button" className="st-btn st-btn-primary" disabled={!signedIn || !githubReady || !repositoryValid || !commitValid || !!publishingId}
-                      onClick={async () => {
-                        const ok = await onRegisterRepository({ repository: repository.trim(), commitSha: commitSha.trim().toLowerCase(), publicIdentity: 'github' })
-                        if (ok) { setRepository(''); setCommitSha('') }
-                      }}>
-                {publishingId === 'github-release' ? 'Creating proof…' : 'Create proof & list'}
-              </button>
+              {releaseRefusal?.retryable && !historyRestartRefused ? (
+                <button type="button" className="st-btn st-btn-secondary" disabled={!!publishingId} onClick={() => submitRelease(releaseRefusal.request)}>Try again</button>
+              ) : null}
+              {historyRestartRefused ? (
+                <button type="button" className="st-btn st-btn-primary" disabled={!restartReasonValid || !!publishingId}
+                        onClick={() => submitRelease({ ...releaseRefusal.request, historyRestartReason: restartReason.trim() })}>
+                  {publishingId === 'github-release' ? 'Publishing…' : 'Publish as a history restart'}
+                </button>
+              ) : (
+                <button type="button" className="st-btn st-btn-primary" disabled={!signedIn || !githubReady || !repositoryValid || !commitValid || !!publishingId}
+                        onClick={() => submitRelease({ repository: repository.trim(), commitSha: commitSha.trim().toLowerCase(), publicIdentity: 'github' })}>
+                  {publishingId === 'github-release' ? 'Creating proof…' : 'Create proof & list'}
+                </button>
+              )}
             </div>
           </section>
         </details>

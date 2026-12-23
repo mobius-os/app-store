@@ -294,8 +294,12 @@ export async function prepareListingImage(file) {
 
 export async function registerCommunityRevision(
   token,
-  { repository, commitSha, publicIdentity = 'github' },
+  { repository, commitSha, publicIdentity = 'github', historyRestartReason = '' },
 ) {
+  // The publisher's one-sentence reason for a release that does not follow
+  // on from the listing's previous one. Sent only when given: without it the
+  // platform refuses such a release (release_history_restarted).
+  const reason = String(historyRestartReason || '').trim()
   const response = await fetch('/api/community/apps', {
     method: 'POST',
     headers: {
@@ -306,6 +310,7 @@ export async function registerCommunityRevision(
       repository,
       commit_sha: commitSha,
       public_identity: publicIdentity,
+      ...(reason ? { history_restart_reason: reason } : {}),
     }),
   })
   return communityResponse(response, 'This GitHub release could not be listed.')
@@ -330,6 +335,17 @@ export async function publishLocalAppToGithub(token, appId, repositoryName) {
   // cannot pin one, so callers compare it with the revision the owner reviewed.
   const published = response.headers.get('X-Mobius-Accepted-Source-Commit') || payload?.accepted_commit || ''
   return { ...payload, published_commit: String(published).toLowerCase() }
+}
+
+// Looks on GitHub for the accepted version under this repository name, for a
+// publish whose answer was lost. It sends no source: `{ found, publication }`.
+export async function findPublishedSource(token, appId, repositoryName) {
+  const response = await fetch('/api/community/publications/github/find', {
+    method: 'POST',
+    headers: { ...communityHeaders(token), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ app_id: appId, repository_name: repositoryName }),
+  })
+  return communityResponse(response, 'GitHub could not be checked just now.')
 }
 
 export async function saveCommunityReview(token, appId, stars, reviewText = null) {
@@ -771,24 +787,34 @@ export async function fetchCatalog(url, token, opts = {}) {
   const normalizeListing = (listing) => {
     if (!listing || typeof listing !== 'object' || Array.isArray(listing)) return null
     const hero = cleanAsset(typeof listing.hero === 'string' ? listing.hero : listing.hero?.path)
-    const screenshots = []
-    if (Array.isArray(listing.screenshots)) {
-      for (const rawShot of listing.screenshots.slice(0, LISTING_LIMITS.screenshots)) {
+    const cleanShots = (list, limit) => {
+      const shots = []
+      if (!Array.isArray(list)) return shots
+      for (const rawShot of list.slice(0, Math.max(0, limit))) {
         const src = cleanAsset(typeof rawShot === 'string' ? rawShot : rawShot?.src)
         if (!src) continue
-        screenshots.push({
+        shots.push({
           src,
           alt: textWithinByteLimit(rawShot?.alt, LISTING_LIMITS.altBytes) || '',
           label: textWithinByteLimit(rawShot?.label, LISTING_LIMITS.captionBytes) || '',
         })
       }
+      return shots
     }
+    const screenshots = cleanShots(listing.screenshots, LISTING_LIMITS.screenshots)
+    // Store builds released before this list existed drop it here, so it can
+    // name curated art that only newer Store packages ship.
+    const packagedScreenshots = cleanShots(
+      listing.packaged_screenshots,
+      LISTING_LIMITS.screenshots - screenshots.length,
+    )
     const tagline = textWithinByteLimit(listing.tagline, LISTING_LIMITS.taglineBytes)
     const description = textWithinByteLimit(listing.description, LISTING_LIMITS.descriptionBytes)
-    if (!hero && screenshots.length === 0 && !tagline && !description) return null
+    if (!hero && screenshots.length === 0 && packagedScreenshots.length === 0 && !tagline && !description) return null
     return {
       ...(hero ? { hero } : {}),
       ...(screenshots.length ? { screenshots } : {}),
+      ...(packagedScreenshots.length ? { packaged_screenshots: packagedScreenshots } : {}),
       ...(tagline ? { tagline } : {}),
       ...(description ? { description } : {}),
       featured: listing.featured === true,
@@ -859,6 +885,7 @@ export async function fetchCatalog(url, token, opts = {}) {
 function installRequestBody({
   manifest_url, manifest, raw_base, reviewed_capability_digest,
   reviewed_source_digest, update_app_id, reviewed_upstream_commit,
+  accept_history_restart,
 }) {
   const body = {}
   if (manifest_url) {
@@ -878,6 +905,10 @@ function installRequestBody({
   if (update_app_id && reviewed_upstream_commit) {
     body.update_app_id = update_app_id
     body.reviewed_upstream_commit = reviewed_upstream_commit
+    // The owner's explicit acceptance of a release whose history the
+    // publisher restarted. The platform honours it only for this exact
+    // reviewed commit, so it is never sent without one.
+    if (accept_history_restart === true) body.accept_history_restart = true
   }
   return body
 }
@@ -923,10 +954,12 @@ export class UpdateChangedError extends Error {
 export async function installApp({
   manifest_url, manifest, raw_base, token, reviewed_capability_digest,
   reviewed_source_digest, update_app_id, reviewed_upstream_commit,
+  accept_history_restart,
 }) {
   const body = installRequestBody({
     manifest_url, manifest, raw_base, reviewed_capability_digest,
     reviewed_source_digest, update_app_id, reviewed_upstream_commit,
+    accept_history_restart,
   })
   const res = await fetch('/api/apps/install', {
     method: 'POST',

@@ -137,7 +137,7 @@ test('search uses the existing empty state for pending and unavailable results',
 
 test('browse cards reserve accepted screenshots for the app description', () => {
   assert.doesNotMatch(catalogCard, /StoreImage|st-card-preview|listingScreenshot/)
-  assert.match(detailView, /st-detail-gallery[\s\S]*className=\{`st-detail-desc[^`]*`\}>\{listingDescription\}<\/p>/)
+  assert.match(detailView, /<AppDescription[^>]*text=\{listingDescription\}[\s\S]*st-detail-gallery/)
   assert.match(detailView, /listingScreenshots\.map/)
   assert.match(detailView, /function ScreenshotViewer/)
 })
@@ -179,9 +179,9 @@ test('Updates rows and bulk review use the same group; Library navigation uses u
   assert.match(catalogList, /tab === 'update' \? groupItems\('updates'\)/)
 })
 
-test('Discover leads with the Spotlight carousel, then featured cards, rated and picked panels, rankings, honest shelves and categories', () => {
+test('Discover leads with the Spotlight carousel, then the Our picks / Top rated shelf, rankings, honest shelves and categories', () => {
   const home = catalogList.slice(catalogList.indexOf('if (discover) {'))
-  const order = ['<Spotlight ', 'title="Highest rated"', 'title="Our picks"', "rankedShelf('trending'", "rankedShelf('most-downloaded'", 'id="updated"', 'id="arrivals"', '<CategoryList ']
+  const order = ["title: 'Our picks'", "title: 'Top rated'", '<Spotlight ', '<TabbedShelf ', "rankedShelf('trending'", "rankedShelf('most-downloaded'", 'id="updated"', 'id="arrivals"', '<CategoryList ']
     .map(marker => home.indexOf(marker))
   assert.ok(order.every(index => index >= 0), String(order))
   assert.deepEqual([...order].sort((a, b) => a - b), order)
