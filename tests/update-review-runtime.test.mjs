@@ -1359,20 +1359,21 @@ test("Update all opens the App Store's update sheet when that update changes its
 
 // Update all with Voice and the App Store (and Memory, when `apps` lists it).
 // `voicePreview`, `memoryPreview` and `storePreview` answer each candidate
-// check; `batches` the batch list; `batchPhase` whether Voice's server batch
-// is still 'applying' or 'complete'.
+// check; `batches` the batch list (null lists what was submitted); `submit`
+// and `readBatch` one batch; `batchPhase` whether Voice's server batch is
+// still 'applying' or 'complete'; `onStream` gets each progress stream.
 const voiceBatch = (id, phase) => ({ id, phase, entries: [{ app_id: 11, name: 'Voice', status: phase === 'complete' ? 'updated' : 'applying', error: '', warnings: [], version: '2.0.0' }] })
-function storeFollowRoutes({ installs, submitted, apps = [voiceRow], voicePreview = () => json(candidate(11)), memoryPreview = () => json({ detail: 'The publisher is unreachable' }, 502), memoryCheck = {}, storePreview = () => json(candidate(999)), batches = () => json({ batches: [] }), storeCheck = {}, batchPhase = () => 'complete', voiceInstall = null }) {
+function storeFollowRoutes({ installs, submitted, apps = [voiceRow], voicePreview = () => json(candidate(11)), memoryPreview = () => json({ detail: 'The publisher is unreachable' }, 502), memoryCheck = {}, storePreview = () => json(candidate(999)), batches = () => json({ batches: [] }), storeCheck = {}, batchPhase = () => 'complete', voiceInstall = null, submit = payload => json(voiceBatch(payload.id, batchPhase())), readBatch = id => json(voiceBatch(id, batchPhase())), onStream = () => {} }) {
   return async (path, options) => {
     if (path === '/api/apps/') return json(apps)
     if (path === '/api/apps/update-batches' && options?.method === 'POST') {
       const payload = JSON.parse(options.body)
       submitted.push(payload)
-      return json(voiceBatch(payload.id, batchPhase()))
+      return submit(payload)
     }
-    if (path === '/api/apps/update-batches') return batches()
-    if (/^\/api\/apps\/update-batches\/[^/]+\/events$/.test(path)) return new Response(new ReadableStream({ start() {} }), { headers: { 'content-type': 'text/event-stream' } })
-    if (/^\/api\/apps\/update-batches\/[^/]+$/.test(path)) return json(voiceBatch(path.split('/').pop(), batchPhase()))
+    if (path === '/api/apps/update-batches') return batches ? batches() : json({ batches: submitted.map(payload => voiceBatch(payload.id, batchPhase())) })
+    if (/^\/api\/apps\/update-batches\/[^/]+\/events$/.test(path)) return new Response(new ReadableStream({ start: onStream }), { headers: { 'content-type': 'text/event-stream' } })
+    if (/^\/api\/apps\/update-batches\/[^/]+$/.test(path)) return readBatch(path.split('/').pop())
     if (/^\/api\/apps\/12\/update-check/.test(path)) return json({ update_available: true, upstream_version: '2.0.0', pending_update_state: 'none', ...memoryCheck })
     if (/^\/api\/apps\/12\/update-candidate-preview/.test(path)) return memoryPreview()
     if (/^\/api\/apps\/999\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'none', ...storeCheck })
@@ -1601,7 +1602,7 @@ test('the App Store waits for open results that need attention to close before i
     assert.match(dialog.textContent, /1 updated · 1 need attention/, 'the batch finished with Memory still failing')
     assert.ok(reviewButton(doc, 'Done'), 'the results are open')
     assert.ok([...dialog.querySelectorAll('button')].some(button => button.textContent === 'Try again'), 'Memory can still be tried again')
-    assert.match(dialog.textContent, /The App Store updates when you close these results/)
+    assert.match(dialog.textContent, /The App Store updates after you close this window/)
     assert.equal(installs.length, 0, 'the Store does not reload over results it cannot restore')
     await act(async () => { reviewButton(doc, 'Done').click(); await wait(60) })
     assert.deepEqual(installs.map(body => body.update_app_id), [999], 'closing the results lets the Store follow')
@@ -1635,6 +1636,239 @@ test('on a Möbius without server batches a failed update stays readable until i
     restore()
     await rm(buildDir, { recursive: true, force: true })
   }
+})
+
+// Mounts the Store with `options` for storeFollowRoutes, runs `steps`, and
+// always unmounts. `remount` opens the Store again on the same platform.
+async function withStoreFollow(options, steps) {
+  const { dom, restore } = useDom()
+  const installs = []
+  const submitted = []
+  const doc = dom.window.document
+  const click = node => act(async () => { node.click(); await wait(60) })
+  let root
+  const mount = async () => { root = await mountApp(dom, storeFollowRoutes({ installs, submitted, ...options })) }
+  try {
+    await mount()
+    await steps({
+      dom, doc, submitted, click,
+      installed: () => installs.map(body => body.update_app_id),
+      review: () => doc.querySelector('.st-update-review:not(.st-selfupd-sheet)'),
+      storeSheet: () => doc.querySelector('.st-selfupd-sheet'),
+      updateAll: () => click(doc.querySelector('button[aria-label^="Update all"]')),
+      press: label => click(reviewButton(doc, label)),
+      lookAgain: () => act(async () => { showStore(dom); await wait(60) }),
+      remount: async () => { await act(async () => root.unmount()); await mount() },
+    })
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+}
+const refuse = () => json({ detail: 'App updates are unavailable while the server restarts.' }, 503)
+
+test('a first submission an older Möbius does not know falls back per app, and the App Store still installs last', async () => {
+  let answerList
+  const list = new Promise(resolve => { answerList = resolve })
+  await withStoreFollow({
+    batches: () => list.then(() => json({ detail: 'Not Found' }, 404)),
+    submit: () => json({ detail: 'Not Found' }, 404),
+  }, async ({ submitted, installed, updateAll, press }) => {
+    await updateAll()
+    await press('Confirm update')
+    assert.equal(submitted.length, 1, 'the missing routes show only when the first request is refused')
+    assert.deepEqual(installed(), [11, 999], 'Voice through the fallback, then the Store')
+    answerList()
+  })
+})
+
+test('a refused Try again keeps the App Store update that earlier finished work already confirmed', async () => {
+  let memoryReady = false
+  await withStoreFollow({
+    apps: [voiceRow, memoryRow],
+    memoryPreview: () => memoryReady ? json(candidate(12)) : json({ detail: 'The publisher is unreachable' }, 502),
+    submit: payload => payload.updates.some(update => update.app_id === 12) ? refuse() : json(voiceBatch(payload.id, 'complete')),
+  }, async ({ submitted, installed, review, click, updateAll, press }) => {
+    await updateAll()
+    await press('Confirm & update · 1')
+    assert.match(review().textContent, /The App Store updates after you close this window/)
+    memoryReady = true
+    await click([...review().querySelectorAll('button')].find(button => button.textContent === 'Try again'))
+    await press('Confirm & update · 1')
+    assert.equal(submitted.length, 2)
+    assert.match(review().textContent, /unavailable while the server restarts/, 'Memory was refused')
+    assert.match(review().textContent, /The App Store updates after you close this window/, 'the Store still follows Voice')
+    assert.deepEqual(installed(), [], 'not while Memory is still open')
+    await press('Done')
+    assert.deepEqual(installed(), [999])
+  })
+})
+
+test('a refused confirmation where nothing ran leaves the App Store alone and offers it again', async () => {
+  let restarting = true
+  await withStoreFollow({
+    submit: payload => restarting ? refuse() : json(voiceBatch(payload.id, 'complete')),
+  }, async ({ doc, installed, review, storeSheet, updateAll, press }) => {
+    await updateAll()
+    await press('Confirm update')
+    assert.match(review().textContent, /unavailable while the server restarts/)
+    assert.match(review().textContent, /The App Store updates too, last/, 'the review offers it again')
+    await press('Not now')
+    assert.deepEqual(installed(), [])
+    assert.ok(!storeSheet())
+    assert.ok(doc.querySelector('button[aria-label="Update all 2 apps"]'), 'the Store still counts as waiting')
+    restarting = false
+    await updateAll()
+    await press('Confirm update')
+    assert.deepEqual(installed(), [999], 'a later confirmation installs it once')
+  })
+})
+
+test('an App Store update confirmed with a lost submission waits until that approval is known', async () => {
+  let arrived = false
+  await withStoreFollow({
+    submit: () => { throw new TypeError('Failed to fetch') },
+    batches: () => json({ batches: arrived ? [voiceBatch(arrived, 'complete')] : [] }),
+    readBatch: id => arrived ? json(voiceBatch(id, 'complete')) : json({ detail: 'App update batch not found.' }, 404),
+  }, async ({ submitted, installed, review, storeSheet, updateAll, press, lookAgain }) => {
+    await updateAll()
+    await press('Confirm update')
+    assert.match(review().textContent, /Could not confirm whether the updates started/)
+    await press('Done')
+    await lookAgain()
+    assert.deepEqual(installed(), [], 'an unknown outcome is not a finished one')
+    assert.ok(!storeSheet())
+    arrived = submitted[0].id
+    await lookAgain()
+    assert.deepEqual(installed(), [999], 'the approval arrived and finished, so the Store follows')
+  })
+})
+
+test('Update for the App Store alone reopens an approval that is still pending instead of reloading over it', async () => {
+  await withStoreFollow({
+    apps: [voiceRow, memoryRow], memoryCheck: { access_change: 'widens' },
+    submit: () => { throw new TypeError('Failed to fetch') },
+    readBatch: () => json({ detail: 'App update batch not found.' }, 404),
+  }, async ({ doc, installed, review, click, press }) => {
+    await click(doc.querySelector('button[aria-label="Update Voice"]'))
+    await press('Confirm update')
+    await press('Done')
+    await click(doc.querySelector('button[aria-label="Review and update the app that keeps the same access"]'))
+    assert.deepEqual(installed(), [], 'the Store does not reload while Voice may still start')
+    assert.match(review().textContent, /may already be running/)
+    assert.doesNotMatch(review().textContent, /App Store/, 'the pending approval does not take the Store on')
+    await press('Done')
+    assert.deepEqual(installed(), [])
+  })
+})
+
+test('the App Store does not reload over a second review that is still open', async () => {
+  let phase = 'applying'
+  await withStoreFollow({
+    apps: [voiceRow, memoryRow], batchPhase: () => phase, memoryPreview: () => json(candidate(12)), batches: null,
+  }, async ({ doc, submitted, installed, review, click, updateAll, press, lookAgain }) => {
+    await updateAll()
+    await press('Confirm & update · 2')
+    await press('Continue in background')
+    await click(doc.querySelector('button[aria-label="Update Memory"]'))
+    assert.doesNotMatch(review().textContent, /App Store/, 'the second review does not take the Store over')
+    phase = 'complete'
+    await lookAgain()
+    assert.equal(submitted.length, 1)
+    assert.deepEqual(installed(), [], 'the open review is not lost to the reload')
+    assert.match(review().textContent, /The App Store updates after you close this window/)
+    await press('Not now')
+    assert.deepEqual(installed(), [999])
+  })
+})
+
+test('the App Store follows its batch even when the batch list answers before the submission does', async () => {
+  const streams = []
+  let answerSubmit
+  await withStoreFollow({
+    batchPhase: () => 'applying', batches: null, onStream: stream => { streams.push(stream) },
+    submit: payload => new Promise(resolve => { answerSubmit = () => resolve(json(voiceBatch(payload.id, 'applying'))) }),
+  }, async ({ submitted, installed, updateAll, press, lookAgain }) => {
+    await updateAll()
+    await press('Confirm update')
+    await lookAgain()
+    await press('Continue in background')
+    assert.equal(streams.length, 1)
+    const finished = new TextEncoder().encode(`data: ${JSON.stringify(voiceBatch(submitted[0].id, 'complete'))}\n\n`)
+    await act(async () => { streams[0].enqueue(finished); await wait(60) })
+    await act(async () => { answerSubmit(); await wait(60) })
+    assert.deepEqual(installed(), [999])
+  })
+})
+
+test('reopening the Store follows the running batch but updates the App Store only when asked again', async () => {
+  let phase = 'applying'
+  await withStoreFollow({ batchPhase: () => phase, batches: null }, async ({ doc, installed, storeSheet, updateAll, press, lookAgain, remount }) => {
+    await updateAll()
+    await press('Confirm update')
+    await remount()
+    assert.ok(doc.querySelector('.st-update-batch-list'), 'the running batch is recovered')
+    phase = 'complete'
+    await lookAgain()
+    assert.deepEqual(installed(), [], 'a recovered batch does not say what was confirmed for the Store')
+    assert.ok(!storeSheet())
+    assert.ok(doc.querySelector('.st-selfupd-row'), 'the Store update is still listed')
+    assert.match(doc.querySelector('button[aria-label^="Update all"]').getAttribute('aria-label'), /Update all \d/)
+  })
+})
+
+const restarted = id => json({ ...candidate(id), history_restart: { declared: true, reason: 'Cleaned up the repository.' } })
+
+test('an App Store release that restarts its history is never installed without its own review', async () => {
+  // Alone: Update all opens the sheet.
+  await withStoreFollow({ apps: [], storePreview: () => restarted(999) }, async ({ installed, storeSheet, updateAll }) => {
+    await updateAll()
+    assert.deepEqual(installed(), [])
+    assert.ok(storeSheet(), 'the sheet opens for review')
+  })
+  // With other apps: the review says so, and the sheet opens after them.
+  await withStoreFollow({
+    storeCheck: { access_change: 'unchanged' }, storePreview: () => restarted(999),
+  }, async ({ installed, review, storeSheet, updateAll, press }) => {
+    await updateAll()
+    assert.match(review().textContent, /opens for you to review once these apps finish/)
+    await press('Confirm update')
+    assert.deepEqual(installed(), [])
+    assert.ok(storeSheet(), 'the sheet opens for review')
+  })
+})
+
+test('accepting another app’s new history first keeps the App Store in the review', async () => {
+  await withStoreFollow({
+    apps: [voiceRow, memoryRow], memoryPreview: () => restarted(12),
+  }, async ({ submitted, installed, review, click, updateAll, press }) => {
+    await updateAll()
+    await click(review().querySelector('button[aria-label="Accept new history for Memory"]'))
+    assert.deepEqual(installed(), [12], 'accepting covers Memory only')
+    assert.match(review().textContent, /The App Store updates too, last/)
+    await press('Confirm & update · 1')
+    assert.equal(submitted.length, 1)
+    assert.deepEqual(installed(), [12, 999])
+  })
+})
+
+test('a retry whose check fails again keeps waiting for the App Store, without offering it twice', async () => {
+  let voiceReachable = true
+  await withStoreFollow({
+    batches: () => json({ detail: 'Not Found' }, 404),
+    voicePreview: () => voiceReachable ? json(candidate(11)) : json({ detail: 'The publisher is unreachable' }, 502),
+    voiceInstall: () => json({ detail: { code: 'source_unavailable', message: 'The source could not be read.', retryable: true } }, 503),
+  }, async ({ doc, installed, review, click, updateAll, press }) => {
+    await updateAll()
+    await press('Confirm update')
+    voiceReachable = false
+    await click([...review().querySelectorAll('button')].find(button => button.textContent === 'Try again'))
+    assert.match(review().textContent, /The App Store updates after you close this window/)
+    assert.ok(!reviewButton(doc, 'Update App Store'))
+    await press('Not now')
+    assert.deepEqual(installed(), [11, 999])
+  })
 })
 
 test('a Store update whose access rows change is reviewed, even with an empty contract diff', async () => {

@@ -3,7 +3,7 @@ import { RowMenu } from './CatalogCard.jsx'
 import { Check, X } from '@openai/apps-sdk-ui/components/Icon'
 import { STORE_SELF } from '../constants.js'
 import { createConflictResolverChat, fetchReleaseNotes, fetchUpdateCheck, installApp, loadUpdateCandidatePreview, openChat } from '../api.js'
-import { accessRowsUnchanged, capabilityDiffNeedsReview, hasAccessRows, MISSING_ACCESS_ROWS, shortDate } from '../domain.js'
+import { accessRowsUnchanged, capabilityDiffNeedsReview, hasAccessRows, historyRestartOf, MISSING_ACCESS_ROWS, shortDate } from '../domain.js'
 import { useSheetFocus } from './sheetFocus.js'
 import { CapabilityContract } from './CapabilityContract.jsx'
 import { UpdateAgentChooser } from './UpdateReviewModal.jsx'
@@ -170,8 +170,10 @@ export function useSelfUpdate({ appId, token, libraryUpdates = null, readLibrary
   }
 
   // A verified release whose access stays the same needs no review, as in
-  // Update all's batch for every other app.
+  // Update all's batch for every other app. A restarted history is the
+  // owner's decision, there and here.
   const installsWithoutReview = kind === 'update' && ['idle', 'error'].includes(phase) && accessChange === 'unchanged'
+    && !historyRestartOf(review.candidate.history_restart)
   // What Update all would do with the Store now. A review that is confirmed
   // keeps this, so the Store later does what the owner was shown: install
   // this exact candidate, or open the sheet.
@@ -194,7 +196,7 @@ export function useSelfUpdate({ appId, token, libraryUpdates = null, readLibrary
   // Update all: install the same-access release the owner confirmed. A
   // confirmed review, or a candidate that changed or lost its same access
   // since, opens the sheet instead.
-  const updateWithAll = async (confirmed = updateAllAction) => {
+  const updateWithAll = async confirmed => {
     if (kind !== 'update') return
     if (confirmed.action !== 'install' || confirmed.candidate !== updateAllAction.candidate) { openPanel(); return }
     await install()
@@ -251,7 +253,7 @@ export function useSelfUpdate({ appId, token, libraryUpdates = null, readLibrary
     notes: notesKey && notes.key === notesKey ? notes : {
       status: notesKey ? (showNotes ? 'loading' : 'idle') : 'error', items: [], releasedAt: '',
     },
-    installsWithoutReview, updateAllAction, updateWithAll,
+    updateAllAction, updateWithAll,
     panelOpen, setPanelOpen, openPanel, update, resolve, choosingAgent, setChoosingAgent, token,
   }
 }

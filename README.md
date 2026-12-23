@@ -22,16 +22,18 @@ and registers any cron schedule as one transaction.
 changed in the review dialog, even when every candidate keeps the same access.
 Nothing is applied until the owner confirms there. In **Update all** the
 Store's own update goes last and does what the confirmed review showed: a
-verified release with the same access installs once the other apps finish
-(after open results that need attention are closed, since the install
-reloads the Store); any other release opens its update sheet. Confirming
-sends one exact set of app ids, Git commits, source digests and access
-digests to the platform's update-batch owner (`POST /api/apps/update-batches`,
-Möbius with mobius-os/mobius#1843). The dialog follows per-app progress over
-the batch's event stream; closing it or the Store never cancels the work,
-and Library shows **View update progress** until it finishes. A lost answer
-resends the same batch id, so it attaches to the batch rather than approving
-a second one.
+verified release with the same access and an unbroken history installs once
+the other apps finish; any other release opens its update sheet. The install
+reloads the Store, so it waits for an open review or results that need
+attention to close, and for an approval whose outcome is still unknown. The
+Store runs its own update, so closing the Store before that turn leaves the
+update listed in Library. Confirming sends one exact set of app ids, Git
+commits, source digests and access digests to the platform's update-batch
+owner (`POST /api/apps/update-batches`, Möbius with mobius-os/mobius#1843).
+The dialog follows per-app progress over the batch's event stream; closing it
+or the Store never cancels the work, and Library shows **View update
+progress** until it finishes. A lost answer resends the same batch id, so it
+attaches to the batch rather than approving a second one.
 
 On a Möbius without the batch routes (its batch list answers with a generic
 404/405, or the 422 an older app route gives), the Store falls back to the

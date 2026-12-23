@@ -276,8 +276,8 @@ function ReviewEntry({ entry, locked, onRetry, onAskAgent, onResolveOne, onOpenC
 // dialog. Closing it never cancels server work; reopening shows the progress.
 // `storeFollows` says the App Store's own update follows this review:
 // 'install' (verified, same access) or 'review' (opens its own sheet).
-// `storeWaits`: the work finished, and the Store waits for these results to
-// close so reloading it does not erase them.
+// `storeWaits`: the Store's turn has come, and it waits for this window to
+// close so reloading it does not erase what the window shows.
 export function UpdateReviewModal({ review, agentReviewing = false, onClose, onConfirm, onRetry, onResolveAll, onResolveOne, onOpenChat, onAskAgent, onOpenBatch, onAcceptHistory, storeFollows = null, storeWaits = false, onConfirmStore }) {
   const dialogRef = useRef(null)
   const closeRef = useRef(null)
@@ -298,7 +298,7 @@ export function UpdateReviewModal({ review, agentReviewing = false, onClose, onC
   const hasResults = Boolean(review.batchId) || review.applied === true || updatedCount > 0
   const cleanReview = phase === 'review' && !error && !hasResults && ready.length === entries.length && ready.length > 0
   // Nothing else to confirm: the Store's own update is confirmed on its own.
-  const storeOnly = Boolean(storeFollows && onConfirmStore) && phase === 'review' && !hasResults && !ready.length
+  const storeOnly = Boolean(storeFollows) && !storeWaits && phase === 'review' && !ready.length
   const title = checking ? 'Checking for updates'
     : phase === 'resolving' ? 'Starting resolver chat'
       : applying ? 'Updating apps'
@@ -372,12 +372,12 @@ export function UpdateReviewModal({ review, agentReviewing = false, onClose, onC
               ) : null}
             </div>
           ) : null}
-          {storeFollows && (!hasResults || storeWaits) ? (
+          {storeFollows ? (
             <p className="st-update-review-notice">
               {storeWaits
                 ? storeFollows === 'install'
-                  ? 'The App Store updates when you close these results.'
-                  : 'The App Store’s update opens for you to review when you close these results.'
+                  ? 'The App Store updates after you close this window.'
+                  : 'The App Store’s update opens for you to review after you close this window.'
                 : storeOnly
                   ? storeFollows === 'install'
                     ? 'The App Store’s update is verified and keeps the same access.'

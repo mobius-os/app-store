@@ -2058,10 +2058,10 @@ test('both update entry points use one reviewed server batch with bound digests'
   assert.match(indexSource, /loadUpdateCandidatePreview\(\s*installedApp\.id, updateItem\.manifest_url, token, \{ signal \}/)
   assert.match(indexSource, /openUpdateBatch\(\)\?\.check\(\[item\]\)/)
   assert.match(indexSource, /reviewUpdatesThenStore\(updateItems, selfInUpdateAll\)/)
-  assert.match(indexSource, /const batch = openUpdateBatch\(\)[\s\S]{0,160}return batch\.check\(items\)/)
+  assert.match(indexSource, /const batch = openUpdateBatch\(\)[\s\S]{0,200}return batch\.check\(items\)/)
   assert.match(indexSource, /submit: payload => submitUpdateBatch\(payload, token\)/)
   assert.match(indexSource, /onConfirm=\{handleConfirmUpdates\}/)
-  assert.match(indexSource, /const handleConfirmUpdates = \(\) => \{[\s\S]{0,600}return batch\.confirm\(\)/)
+  assert.match(indexSource, /const handleConfirmUpdates = \(\) => \{[\s\S]{0,200}return updateBatchRef\.current\?\.confirm\(\)/)
   // The browser never applies a reviewed update itself.
   assert.doesNotMatch(indexSource, /updateAppId: entry|deferResolver|batch: true/)
   assert.doesNotMatch(controller, /installApp/)
