@@ -1787,7 +1787,7 @@ export const CSS = `
 }
 
 /* Library keeps maintenance controls compact, leaving room for the apps. */
-.st-scroll.is-library .st-update-all-trigger { width: auto; min-height: 44px; margin-left: 0; padding: 8px 16px; }
+.st-scroll.is-library .st-update-all-trigger { width: auto; margin-left: 0; }
 .st-scroll.is-library .st-update-batch-list { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
 .st-scroll.is-library .st-update-batch-list .st-update-all-trigger { margin-left: 0; }
 
@@ -2488,8 +2488,7 @@ button.st-dh-dev:hover { text-decoration: underline; }
   .st-card.is-row .st-fillp-text > span { padding: 0 3px; }
   .st-ranked .st-card.is-row .st-card-byline .st-card-publisher { display: none; }
 }
-.st-update-batch-list .st-update-all-trigger { position: relative; overflow: hidden; }
-.st-batch-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: color-mix(in srgb, var(--accent) 20%, transparent); }
+.st-batch-bar { position: absolute; left: var(--card-action-radius, 9px); right: var(--card-action-radius, 9px); bottom: 0; height: 3px; border-radius: 3px; overflow: hidden; background: color-mix(in srgb, var(--accent) 20%, transparent); }
 .st-batch-bar i { display: block; height: 100%; background: var(--accent); transition: width .4s; }
 
 /* Store release notes use the same centered update review panel. */
