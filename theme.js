@@ -2122,26 +2122,29 @@ export const CSS = `
 /* Header: brand · tabs · search + Publish. Phones move tabs to a bottom bar. */
 .st-title-row { grid-template-columns: auto minmax(0, 1fr) clamp(176px, 26%, 300px); grid-template-areas: "brand tabs tools"; gap: 0 clamp(8px, 2vw, 22px); }
 .st-header-tools { grid-area: tools; display: flex; align-items: center; gap: 12px; justify-content: flex-end; min-width: 0; }
+/* The search field is a round pill, the same tint as the round buttons on app
+   pages. A cover behind the header sets --st-field and --st-field-ring. */
 .st-searchbox {
-  display: flex; align-items: center; gap: 8px; flex: 0 1 300px; min-width: 0; height: 38px;
-  border: 1px solid var(--border); border-radius: 12px;
-  background: var(--surface); color: var(--muted); cursor: text;
-  transition: border-color .15s, box-shadow .15s;
+  display: flex; align-items: center; gap: 8px; flex: 0 1 300px; min-width: 0; height: 44px;
+  border: 0; border-radius: 999px;
+  background: var(--st-field, color-mix(in srgb, var(--text) 9%, transparent)); color: var(--muted); cursor: text;
+  box-shadow: inset 0 0 0 1px var(--st-field-ring, transparent); transition: box-shadow .15s;
 }
 .st-search-label {
-  display: flex; align-items: center; align-self: stretch; gap: 8px; flex: 1; min-width: 0; padding-inline-start: 12px;
+  display: flex; align-items: center; align-self: stretch; gap: 10px; flex: 1; min-width: 0; padding-inline-start: 16px;
 }
-.st-search-label:last-child { padding-inline-end: 8px; }
-.st-search-label > svg { width: 16px; height: 16px; flex: none; }
-.st-searchbox:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent); }
-.st-searchbox:focus-within .st-search-label > svg { color: var(--st-link); }
+.st-search-label:last-child { padding-inline-end: 16px; }
+.st-search-label > svg { width: 18px; height: 18px; flex: none; }
+.st-searchbox:focus-within { box-shadow: inset 0 0 0 1.5px var(--text); }
+.st-searchbox:focus-within .st-search-label > svg { color: var(--text); }
 .st-searchbox .st-search-input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; padding: 0; background: none; color: var(--text); font: var(--t-body) var(--font); }
 .st-searchbox .st-search-input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
-.st-search-clear { width: 28px; height: 28px; flex: none; margin-inline-end: 8px; display: grid; place-items: center; border: 0; border-radius: 50%; background: var(--surface-2); color: var(--muted); cursor: pointer; }
+.st-search-clear { width: 28px; height: 28px; flex: none; margin-inline-end: 8px; display: grid; place-items: center; border: 0; border-radius: 50%; background: color-mix(in srgb, var(--text) 14%, transparent); color: var(--text); cursor: pointer; }
 .st-search-clear svg { width: 13px; height: 13px; }
 .st-title-row .st-tabs { justify-self: start; max-width: 100%; }
 .st-title-row .st-tab { flex: 0 0 auto; padding: 0 clamp(8px, 1.15vw, 16px); min-height: 50px; }
-.st-title-row .st-searchwrap { flex: 1 1 100%; }
+.st-title-row .st-searchwrap { flex: 0 1 220px; transition: flex-basis .2s ease; }
+.st-title-row .st-searchwrap:is(:focus-within, :has(.st-search-clear)) { flex-basis: 300px; }
 
 /* Big page titles inside the scroll area. */
 .st-pagehead { padding: 18px 0 4px; }
@@ -2155,7 +2158,7 @@ export const CSS = `
   .st-title-row { grid-template-areas: "brand tools"; }
   .st-brand-name { display: none; }
   .st-header-tools { gap: 8px; }
-  .st-searchbox { flex: 1 1 auto; height: 40px; }
+  .st-searchbox { flex: 1 1 auto; }
   .st-searchbox .st-search-input { font-size: var(--t-body); }
   .st-header { padding-bottom: 10px; }
   .st-pagehead-title { font-size: var(--t-title); }
@@ -2506,7 +2509,7 @@ button.st-dh-dev:hover { text-decoration: underline; }
 @media (max-width: 680px) { .st-qhead .st-pagehead-title { font-size: var(--t-title); } }
 
 .st-header-tools { position: relative; }
-.st-qdrop { position: absolute; top: calc(100% + 8px); left: 0; right: 0; z-index: 30; min-width: 280px; max-height: 70vh; overflow: auto; padding: 6px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); box-shadow: 0 16px 40px rgba(0,0,0,.28); }
+.st-qdrop { position: absolute; top: calc(100% + 8px); left: 0; right: 0; z-index: 30; box-sizing: border-box; min-width: 280px; max-height: 70vh; overflow: auto; padding: 6px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); box-shadow: 0 16px 40px rgba(0,0,0,.28); }
 .st-qdrop-head { display: flex; justify-content: space-between; align-items: center; padding: 8px 8px 4px; color: var(--muted); font-size: var(--t-micro); letter-spacing: .08em; text-transform: uppercase; }
 .st-qdrop-head b { font-weight: 600; }
 .st-search-controls { display: contents; }
@@ -2533,7 +2536,6 @@ button.st-dh-dev:hover { text-decoration: underline; }
 .st-searchbox .st-search-input::-webkit-search-decoration,
 .st-searchbox .st-search-input::-webkit-search-results-button,
 .st-searchbox .st-search-input::-webkit-search-results-decoration { -webkit-appearance: none; display: none; }
-@media (max-width: 1060px) and (min-width: 900px) { .st-searchwrap { flex-basis: 220px; } }
 @media (max-width: 680px) { .st-searchwrap { flex: 1 1 auto; } }
 
 .st-search-clear { width: 32px; height: 32px; }
@@ -2775,7 +2777,7 @@ button.st-dh-dev:hover { text-decoration: underline; }
   .st-mobius-back:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .st-phone-search { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
   .st-phone-search .st-searchwrap { flex: 1; min-width: 0; }
-  .st-phone-search .st-searchbox { width: 100%; height: 44px; }
+  .st-phone-search .st-searchbox { width: 100%; }
   .st-search-landing { margin-top: 10px; }
   .st-search-landing .st-qdrop-head { padding-inline: 0; margin-top: 12px; }
   .st-search-landing .st-qdrop-item { padding-inline: 0; height: 48px; }
@@ -2801,9 +2803,7 @@ button.st-dh-dev:hover { text-decoration: underline; }
   .st-phonebar { overflow: hidden; }
   .st-storebar { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; height: 52px; }
   .st-phonebar.has-shell-menu .st-storebar-start { min-width: 44px; }
-  .st-storebar-end .st-backlink { margin: 0; min-height: 44px; }
   .st-storebar-start { justify-self: start; }
-  .st-storebar-end { justify-self: end; }
   .st-storebar-brand { display: flex; align-items: center; gap: 8px; font: 700 var(--t-body) var(--font); letter-spacing: 0; }
   .st-storebar-brand img { width: 26px; height: 26px; border-radius: 8px; }
 }
@@ -3353,21 +3353,51 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
 .st-scroll.is-detail { --st-gutter: max(16px, env(safe-area-inset-left), env(safe-area-inset-right)); padding: 0 0 max(48px, env(safe-area-inset-bottom)); }
 .st-scroll.is-detail > * { width: calc(100% - 2 * var(--st-gutter)); margin-inline: auto; }
 .st-scroll.is-detail > .st-cover { width: 100%; max-width: none; }
+/* Header over the cover. The page starts behind the Store header, so the art
+   (or the category wash) is the header's background; once the page scrolls,
+   data-over="solid" gives it the page colour back. The bar is drawn by the
+   page because the header itself is only as wide as the content rail. */
+.st-detail-v2 { --over: 0px; }
+.st-root > :is(.st-header, .st-phonebar)[data-over] { position: relative; z-index: 4; background: none; }
+.st-header[data-over]:not([data-over="solid"]) { border-bottom-color: transparent; }
+.st-root > :is(.st-header, .st-phonebar)[data-over] ~ .st-detail-v2 { --over: var(--st-head, 0px); margin-top: calc(-1 * var(--over)); }
+.st-root > :is(.st-header, .st-phonebar)[data-over] ~ .st-detail-v2 > .st-scroll.is-detail { padding-top: var(--over); scroll-padding-top: var(--over); }
+.st-root > :is(.st-header, .st-phonebar)[data-over] ~ .st-detail-v2::before {
+  content: ""; position: absolute; z-index: 3; inset: 0 0 auto; height: var(--over); pointer-events: none;
+  background: var(--bg); opacity: 0; transition: opacity .2s ease;
+}
+.st-root > :is(.st-header, .st-phonebar)[data-over="solid"] ~ .st-detail-v2::before { opacity: 1; }
+/* Text colour for the art behind it, whatever the theme. headerInkFor checks
+   the --muted strengths against the art: change HEADER_INK with them. */
+.st-root > :is(.st-header, .st-phonebar)[data-over="light"] :is(.st-store-brand, .st-tabs, .st-searchbox, .st-storebar) { --text: #fff; --muted: rgb(255 255 255 / .84); --st-field: rgb(0 0 0 / .3); --st-field-ring: rgb(255 255 255 / .2); }
+.st-root > :is(.st-header, .st-phonebar)[data-over="dark"] :is(.st-store-brand, .st-tabs, .st-searchbox, .st-storebar) { --text: #0d0d0d; --muted: rgb(0 0 0 / .74); --st-field: rgb(255 255 255 / .66); }
+.st-phonebar[data-over] :is(.st-storebar-brand, .st-mobius-back) { color: var(--text); }
 .st-cover-bar { position: relative; z-index: 2; display: flex; align-items: center; height: 56px; }
-.st-cover-bar .st-backlink { margin: 0; min-height: 44px; padding: 0 14px 0 8px; }
+.st-cover-bar .st-backlink { display: grid; margin: 0; }
 .st-cover-tools { display: flex; gap: 8px; margin-left: auto; }
 .st-cover-bar .st-icon-btn { width: 44px; height: 44px; }
-/* Artwork can be dark on a light page or the reverse, so its controls carry the page colour. */
-.st-cover-bar:has(+ .is-art) :is(.st-backlink, .st-icon-btn) { border-radius: 999px; background: color-mix(in srgb, var(--bg) 78%, transparent); }
-.st-cover { position: relative; margin-top: -56px; overflow: hidden; }
-.st-cover.is-art { height: clamp(400px, 44vw, 560px); }
+/* Back, save and share are one set of round buttons with the search box's faint
+   tint, in the colour that reads on the art behind them; the outline keeps the
+   circle visible on black art. Where no colour reads, they carry the page's. */
+.st-cover-bar .st-icon-btn { color: var(--text); background: color-mix(in srgb, var(--text) 9%, transparent); }
+.st-cover-bar[data-ink="light"] .st-icon-btn { color: #fff; background: rgb(0 0 0 / .3); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .2); }
+.st-cover-bar[data-ink="dark"] .st-icon-btn { color: #0d0d0d; background: rgb(255 255 255 / .5); }
+.st-cover-bar[data-ink="solid"] .st-icon-btn { background: color-mix(in srgb, var(--bg) 78%, transparent); }
+@media (hover: hover) {
+  .st-cover-bar .st-icon-btn:hover { background: color-mix(in srgb, var(--text) 16%, transparent); }
+  .st-cover-bar[data-ink="light"] .st-icon-btn:hover { background: rgb(0 0 0 / .46); }
+  .st-cover-bar[data-ink="dark"] .st-icon-btn:hover { background: rgb(255 255 255 / .74); }
+  .st-cover-bar[data-ink="solid"] .st-icon-btn:hover { background: var(--bg); }
+}
+.st-cover { position: relative; margin-top: calc(-56px - var(--over)); overflow: hidden; }
+.st-cover.is-art { height: calc(clamp(400px, 44vw, 560px) + var(--over)); }
 .st-cover-art {
   display: block; width: 100%; height: 100%; object-fit: cover; object-position: var(--focus, 92% 0); opacity: 0;
   -webkit-mask-image: linear-gradient(#000 45%, transparent 96%); mask-image: linear-gradient(#000 45%, transparent 96%);
 }
-.st-cover[data-state="ready"] .st-cover-art { opacity: 1; transition: opacity .25s ease-out; }
-.st-cover.is-icon { height: 380px; background: linear-gradient(color-mix(in srgb, var(--cat, var(--muted)) 20%, var(--bg)), var(--bg)); }
-.st-cover-icon { position: absolute; left: 50%; top: 56px; display: grid; place-items: center; width: 240px; height: 240px; transform: translateX(-50%); border-radius: 54px; overflow: hidden; }
+.st-cover[data-ink-known] .st-cover-art { opacity: 1; transition: opacity .25s ease-out; }
+.st-cover.is-icon { height: calc(380px + var(--over)); background: linear-gradient(color-mix(in srgb, var(--cat, var(--muted)) 20%, var(--bg)), var(--bg)); }
+.st-cover-icon { position: absolute; left: 50%; top: calc(56px + var(--over)); display: grid; place-items: center; width: 240px; height: 240px; transform: translateX(-50%); border-radius: 54px; overflow: hidden; }
 .st-cover-icon .st-icon-img { width: 100%; height: 100%; object-fit: contain; }
 .st-cover-icon.is-letter { background: var(--surface-2); }
 .st-cover-icon.is-letter .st-hero-icon-letter { font-size: 104px; }
@@ -3476,8 +3506,8 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
   .st-also-grid { grid-template-columns: minmax(0, 1fr); gap: 18px; }
 }
 @media (max-width: 680px) {
-  .st-cover.is-art { height: 400px; }
-  .st-cover.is-icon { height: 300px; }
+  .st-cover.is-art { height: calc(400px + var(--over)); }
+  .st-cover.is-icon { height: calc(300px + var(--over)); }
   .st-cover-icon { width: 180px; height: 180px; border-radius: 40px; }
   .st-detail-v2 .st-dh, .st-detail-v2 .is-icon + .st-dh { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; margin-top: -44px; }
   .st-detail-v2 .st-dh-sub { margin-top: 8px; font-size: var(--t-body); }
