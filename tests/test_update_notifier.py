@@ -174,6 +174,8 @@ class FakeMoebius:
     self.paths.append(path)
     if path == "/api/private-invites":
       return {"invites": []}
+    if path == "/api/community/publications?limit=100":
+      return {"items": []}
     if path == "/api/apps/":
       return self.apps
     if "/update-check" in path:
@@ -561,6 +563,78 @@ class CommunityUpdateSourceTests(unittest.TestCase):
     self.assertEqual(platform.badge["count"], 1)
 
 
+class ReviewNotifierTests(unittest.TestCase):
+  """The creator hears once what the Store decided about each version."""
+
+  def run_job(self, reviews, storage, sent, *argv, unreachable=()):
+    def request(method, path, body=None, socket_timeout=None):
+      if path == "/api/community/publications?limit=100":
+        return {"items": [{"local_app_id": f"app:{n}", "review": review} for n, review in enumerate(reviews)]}
+      if path.endswith("/review-notifications.json"):
+        if method == "PUT":
+          storage["reviews"] = body
+        elif "reviews" not in storage:
+          raise urllib.error.HTTPError(path, 404, "Not Found", {}, None)
+        return storage["reviews"]
+      if path == "/api/notifications/send":
+        if body["title"] in unreachable:
+          raise urllib.error.URLError("timed out")
+        sent.append(body)
+        return {"id": "notification"}
+      raise urllib.error.HTTPError(path, 404, "Not Found", {}, None)
+
+    with mock.patch.object(notifier, "TOKEN", "scoped-token"), mock.patch.object(
+      notifier, "check_installed_apps", return_value=(set(), []),
+    ), mock.patch.object(
+      notifier, "claim_library_updates", return_value=(None, {}),
+    ), mock.patch.object(notifier, "request", side_effect=request), mock.patch.object(
+      notifier.sys, "argv", ["notify-updates.py", "39", *argv],
+    ):
+      self.assertEqual(notifier.main(), 0)
+
+  def review(self, status, version="1.1.0", note=""):
+    return {
+      "status": status, "commit_sha": version.replace(".", "") * 13,
+      "name": "Pocket List", "version": version, "note": note,
+    }
+
+  def test_each_decision_is_announced_once_with_its_reason(self):
+    storage, sent = {}, []
+    waiting, never_reviewed = self.review("in_review"), None
+    self.run_job([waiting, never_reviewed], storage, sent)
+    self.assertEqual((sent, storage), ([], {}))
+    rejected = self.review("rejected", note="It sends your contacts to another site.")
+    for _ in range(2):
+      self.run_job([rejected], storage, sent)
+    self.assertEqual([(push["title"], push["body"]) for push in sent], [
+      ("Pocket List 1.1.0 wasn’t approved", "It sends your contacts to another site."),
+    ])
+    self.assertEqual(sent[0]["target"], "/shell/?app=39&intent=yours")
+    for _ in range(2):
+      self.run_job([self.review("approved", "1.2.0")], storage, sent)
+    self.assertEqual([push["title"] for push in sent[1:]], ["Pocket List 1.2.0 is live in the Store"])
+
+  def test_going_back_to_a_version_or_a_failed_notice_repeats_nothing(self):
+    storage, sent = {}, []
+    first, second = self.review("approved", "1.0.0"), self.review("rejected", "1.1.0")
+    for reviews in ([first], [second], [first]):
+      self.run_job(reviews, storage, sent)
+    self.assertEqual(len(sent), 2)
+    incomplete, new = {"status": "approved"}, [self.review("approved", v) for v in ("1.2.0", "1.3.0")]
+    for unreachable in (["Pocket List 1.3.0 is live in the Store"], []):
+      self.run_job([incomplete, *new], storage, sent, unreachable=unreachable)
+    self.assertEqual([push["title"] for push in sent[2:]], [
+      "Pocket List 1.2.0 is live in the Store", "Pocket List 1.3.0 is live in the Store",
+    ])
+
+  def test_a_dry_run_sends_and_remembers_nothing(self):
+    storage, sent = {}, []
+    with mock.patch("builtins.print") as printed:
+      self.run_job([self.review("approved")], storage, sent, "--dry-run")
+    self.assertEqual((sent, storage), ([], {}))
+    self.assertIn("Pocket List 1.1.0 is live", printed.call_args_list[0].args[0])
+
+
 class InviteNotifierTests(unittest.TestCase):
   """A new private-app invite pushes once; nothing else ever re-announces it."""
 
@@ -570,6 +644,8 @@ class InviteNotifierTests(unittest.TestCase):
         if invites_error:
           raise invites_error
         return {"invites": invites}
+      if path == "/api/community/publications?limit=100":
+        return {"items": []}
       if path.endswith("/invite-notifications.json"):
         if method == "GET":
           if "invites" not in storage:

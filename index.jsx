@@ -3230,12 +3230,17 @@ export default function App({ appId, token }) {
     async function openDestination() {
       if (highlight) {
         await openLibraryRoute(highlight, undefined, signal)
-      } else if (destination.kind === 'updates' || destination.kind === 'invites') {
+      } else if (['updates', 'invites', 'yours'].includes(destination.kind)) {
         closeDetail()
         closeCollection()
         selectTab('library')
-        setCategory(destination.kind === 'updates' ? 'update' : 'invites')
+        setCategory(destination.kind === 'updates' ? 'update' : destination.kind)
         setQuery('')
+        if (destination.kind === 'yours') {
+          // Your apps may already be open, still showing what was true before the decision.
+          setPublication(null)
+          void refreshPublicationStates()
+        }
       } else if (destination.kind === 'collection') {
         await openCollection(destination.collectionId, signal)
         finish(destination.itemId
@@ -3274,7 +3279,8 @@ export default function App({ appId, token }) {
     void openDestination()
   }, [intentDestination, destinationResolution, loadingCatalog, catalogHydrated,
     installedLoadError, catalogLoadError, otherInstalledCatalogSources, otherInstalledCatalog, token,
-    closeDetail, closeCollection, selectTab, openCollection, openDetail, libraryRouteFor, openLibraryRoute])
+    closeDetail, closeCollection, selectTab, openCollection, openDetail, libraryRouteFor, openLibraryRoute,
+    refreshPublicationStates])
 
   // Category suggestions for the shared search field.
   const topCategories = (() => {
