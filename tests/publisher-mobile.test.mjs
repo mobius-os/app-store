@@ -6,8 +6,10 @@ const publisher = readFileSync(new URL('../ui/PublisherTab.jsx', import.meta.url
 const theme = readFileSync(new URL('../theme.js', import.meta.url), 'utf8')
 
 test('Your apps rows match the other Library rows: icon, one line of facts, one action', () => {
-  assert.match(theme, /\.st-mine-row \{[^}]*grid-template-columns: 48px minmax\(0, 1fr\) auto/)
-  assert.match(theme, /\.st-mine-row \{[^}]*min-height: 76px/)
+  for (const row of ['\\.st-mine-row', '\\.st-libpane \\.st-card\\.is-list']) {
+    assert.match(theme, new RegExp(`${row} \\{[^}]*grid-template-columns: 52px minmax\\(0, 1fr\\) auto`))
+    assert.match(theme, new RegExp(`${row} \\{[^}]*min-height: 68px`))
+  }
   assert.match(theme, /\.st-mine-facts \{[^}]*white-space: nowrap/)
 })
 

@@ -8,6 +8,7 @@ import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { MANIFEST_SNAPSHOTS } from '../manifest-snapshots.js'
+import { appStatus, flowOf, flowStep, flowText, openLibrary, press, pressSpot, spotText, updateButton, updateOne } from './update-flow-helpers.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const buildDir = join(here, '.build-managed-event-runtime')
@@ -63,7 +64,7 @@ async function mount(fetchApps, { catalog = [], hidden = false, catalogGate = nu
   }
   let width = 1360
   let phoneLayoutListener
-  dom.window.matchMedia = () => ({
+  dom.window.matchMedia = query => /reduced-motion/.test(query) ? { matches: true, addEventListener() {}, removeEventListener() {} } : ({
     get matches() { return width <= 680 },
     addEventListener(event, callback) { if (event === 'change') phoneLayoutListener = callback },
     removeEventListener() {},
@@ -163,24 +164,17 @@ async function mount(fetchApps, { catalog = [], hidden = false, catalogGate = nu
         for (const appId of ids) dom.window.dispatchEvent(new dom.window.MessageEvent('message', { source: parent, data: { type: 'moebius:managed-app-event', event: { type: 'app_updated', appId } } }))
       })
     },
-    // Library opens on what needs you; Installed lists every app with its action.
-    async library(libraryTab = 'installed') {
-      await act(async () => dom.window.document.querySelector('#st-tab-library').click())
-      await act(async () => dom.window.document.querySelector(`[data-library-tab="${libraryTab}"]`)?.click())
-    },
-    // A maintenance action (Update, Resolve…) is a button; a ready installed
-    // row has none and the row tap itself opens the app.
-    // Installed is a poster grid: a poster carries the app's Library status
-    // (ready, update or needs), and its page holds the one action.
+    // Apps lists every installed app with its state; a conflict's action is
+    // in Needs you, a waiting update's on the Updates page.
+    library: (place = 'home') => openLibrary(dom.window.document, place),
     voiceAction() {
       const card = [...dom.window.document.querySelectorAll('.st-card')]
         .find(node => node.querySelector('.st-card-open')?.textContent === 'Voice')
       if (!card) {
-        const poster = [...dom.window.document.querySelectorAll('[data-lib-capsule]')]
-          .find(node => node.querySelector('.st-lib-capsule-name')?.textContent === 'Voice')
-        return poster ? `Voice — ${poster.dataset.status}` : undefined
+        const status = appStatus(dom.window.document, 'voice')
+        return status ? `Voice — ${status}` : undefined
       }
-      const action = card.querySelector('.st-card-action')
+      const action = card.querySelector('.st-card-action, .st-up-pill')
       return action ? action.getAttribute('aria-label') : card.querySelector('.st-card-open').getAttribute('aria-label')
     },
     async close() {
@@ -219,10 +213,9 @@ test('resolver completion refreshes an open Store, including repeated events dur
     return json({ update_available: !resolved, pending_update_state: resolved ? 'none' : 'needs_resolution' })
   })
   try {
-    await view.library('needs')
-    // A conflict reads as a calm review, saying first that the edits are safe.
-    assert.match(view.voiceAction(), /Review/)
-    assert.match(view.dom.window.document.querySelector('#st-library-panel').textContent, /Your edits are safe\. An update is waiting\./)
+    await view.library('update')
+    // Blocked by the owner's changes, it still waits as an ordinary update.
+    assert.ok(updateButton(view.dom.window.document, 'voice'))
     assert.equal(reads, 2)
     assert.equal(checks, 1)
     await view.message({ source: view.dom.window })
@@ -233,7 +226,7 @@ test('resolver completion refreshes an open Store, including repeated events dur
     await view.message()
     assert.equal(reads, 3)
     assert.equal(checks, 2, 'completion bypasses the foreground-check debounce')
-    await view.library('installed')
+    await view.library()
     assert.equal(view.voiceAction(), 'Voice — ready', 'fresh pending state removes the resolver action')
 
     await view.message()
@@ -243,10 +236,9 @@ test('resolver completion refreshes an open Store, including repeated events dur
     await act(async () => release())
     assert.equal(reads, 5, 'a newer event never waits for the in-flight installed read')
     assert.equal(checks, 3)
-    await view.library('needs')
-    // A conflict reads as a calm review, saying first that the edits are safe.
-    assert.match(view.voiceAction(), /Review/)
-    assert.match(view.dom.window.document.querySelector('#st-library-panel').textContent, /Your edits are safe\. An update is waiting\./)
+    await view.library('update')
+    // Blocked by the owner's changes, it still waits as an ordinary update.
+    assert.ok(updateButton(view.dom.window.document, 'voice'))
   } finally {
     release?.()
     await view.close()
@@ -450,12 +442,8 @@ test('an event during hung startup checks probes only its app and preserves unre
     await act(async () => releaseMaps())
     await view.library()
     assert.equal(view.voiceAction(), 'Voice — ready', 'older startup state cannot overwrite the event result')
-    await view.library('needs')
-    const mapsAction = [...view.dom.window.document.querySelectorAll('.st-card-action')]
-      .find(button => button.getAttribute('aria-label')?.endsWith(' Maps'))?.getAttribute('aria-label')
-    assert.match(mapsAction, /Review/, 'the unaffected startup answer is not discarded')
-    const mapsCard = [...view.dom.window.document.querySelectorAll('.st-card')].find(node => node.querySelector('.st-card-open')?.textContent === 'Maps')
-    assert.match(mapsCard?.textContent || '', /Your edits are safe\. An update is waiting\./, 'Maps keeps its conflict reason')
+    await view.library('update')
+    assert.ok(updateButton(view.dom.window.document, 'maps'), 'the unaffected startup answer is not discarded')
   } finally { await act(async () => releaseMaps?.()); await view.close() }
 })
 
@@ -484,15 +472,10 @@ test('a local update supersedes an older background check without waiting for it
     await view.library('update')
     await view.message()
     assert.ok(releaseCheck)
-    const update = [...view.dom.window.document.querySelectorAll('.st-card-action')]
-      .find(button => button.getAttribute('aria-label') === 'Update Voice')
-    assert.ok(update)
-    await act(async () => update.click())
-    const confirm = view.dom.window.document.querySelector('.st-update-review-actions button.st-btn-primary')
-    assert.ok(confirm)
-    await act(async () => confirm.click())
+    await updateOne(view.dom.window.document, 'voice')
+    await pressSpot(view.dom.window.document, 'voice', 'Allow and update')
     assert.ok(updated)
-    await view.library('installed')
+    await view.library()
     assert.equal(view.voiceAction(), 'Voice — ready')
     await act(async () => releaseCheck())
     assert.equal(view.voiceAction(), 'Voice — ready', 'the pre-install resolver answer cannot undo local success')
@@ -509,14 +492,14 @@ const updateResult = id => json({
   id, slug: id === 11 ? 'voice' : 'maps', name: id === 11 ? 'Voice' : 'Maps',
   version: '2.0.0', mode: 'update', divergence: 'fast_forward',
 })
+// An updated row says so for a moment before it leaves the list.
+const settled = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 2700)) })
+
 async function confirmVoiceUpdate(view) {
   await view.library('update')
-  const update = view.dom.window.document.querySelector('button[aria-label="Update Voice"]')
-  assert.ok(update)
-  await act(async () => update.click())
-  const confirm = view.dom.window.document.querySelector('.st-update-review-actions button.st-btn-primary')
-  assert.ok(confirm)
-  await act(async () => confirm.click())
+  await updateOne(view.dom.window.document, 'voice')
+  // This fixture's release asks for more access: the owner allows it here.
+  await pressSpot(view.dom.window.document, 'voice', 'Allow and update')
 }
 
 for (const event of ['completion', 'focus', 'failed older read']) {
@@ -598,8 +581,7 @@ test('Library waits for installed, managed and self checks; both responsive badg
       // Updates wait inside Library: they never raise the Library tab's dot.
       assert.equal(badges().length, 0, `${width}: updates alone raise no Library dot`)
       assert.equal(doc.querySelector('[data-library-tab="update"] .st-libtab-count').textContent, '2')
-      assert.equal(doc.querySelector('[data-library-tab="installed"] .st-libtab-count').textContent, '1')
-      assert.deepEqual([...doc.querySelectorAll('.st-lib-panel [data-library-item]')].map(row => row.dataset.libraryItem),
+      assert.deepEqual([...doc.querySelectorAll('.st-up [data-library-item]')].map(row => row.dataset.libraryItem),
         ['store', 'voice'])
     }
     const strip = doc.querySelector('.st-libtabs')
@@ -634,7 +616,7 @@ test('an installed source has the same Library identity without a community disc
   })
   const doc = view.dom.window.document
   const verify = () => {
-    const row = doc.querySelector('.st-lib-panel [data-library-item]')
+    const row = doc.querySelector('.st-up [data-library-item]')
     assert.equal(row?.dataset.libraryItem, 'other-installed-78')
     assert.match(row.textContent, /Installed Widget/)
     assert.equal(doc.querySelector('[data-library-tab="update"] .st-libtab-count').textContent, '1')
@@ -649,136 +631,6 @@ test('an installed source has the same Library identity without a community disc
     verify()
     assert.deepEqual(checkUrls, Array(2).fill('/api/apps/78/update-check'),
       'neither scoped community results nor fallback hydration redirect the update check to a mutable browsed listing')
-  } finally { await view.close() }
-})
-
-test('a branch-tracking install is never offered its older registry listing', async () => {
-  const url = 'https://raw.githubusercontent.com/test/bridge/main/mobius.json'
-  const older = `https://raw.githubusercontent.com/test/bridge/${'d'.repeat(40)}/mobius.json`
-  const source = { id: 80, slug: 'bridge', name: 'Bridge', version: '0.17.0',
-    manifest_url: 'https://raw.githubusercontent.com/test/bridge/main#manifest-id=bridge', source_manifest: { id: 'bridge', url } }
-  // The registry lags behind the branch the app was installed from.
-  const registry = { id: 'app_bridge', name: 'Bridge', repository: 'test/bridge', manifest: { id: 'bridge', name: 'Bridge', version: '0.7.2' },
-    created_at: '2026-12-01T10:00:00Z',
-    latest_revision: { id: 'rev_old', manifest_url: older, raw_base: older.replace('/mobius.json', '') } }
-  const searches = []
-  const checks = []
-  const view = await mount(async path => {
-    if (path === '/api/apps/') return json([source])
-    checks.push(path)
-    // The platform compares content, so any other candidate reads as an update.
-    const candidate = path.includes('manifest_url=')
-    return json({ update_available: candidate, upstream_version: candidate ? '0.7.2' : '0.17.0', pending_update_state: 'none' })
-  }, {
-    communityFetch: path => {
-      if (new URL(path, 'https://store.test').searchParams.get('q') === 'bridge') searches.push(path)
-      return json({ items: [registry], has_more: false })
-    },
-    location: { tab: 'library', category: 'update', query: '' },
-  })
-  const doc = view.dom.window.document
-  const updates = () => doc.querySelector('[data-library-tab="update"] .st-libtab-count')?.textContent || '0'
-  try {
-    await act(async () => doc.querySelector('#st-tab-browse').click())
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
-    await view.library('update')
-    await view.message({ appId: 80 })
-    assert.deepEqual(searches, [], 'a branch-tracking install never looks up its listing')
-    assert.ok(checks.length >= 2)
-    assert.deepEqual(new Set(checks), new Set(['/api/apps/80/update-check']),
-      'every check leaves the branch to the platform\'s own fallback')
-    assert.equal(updates(), '0')
-    assert.equal(doc.querySelector('button[aria-label="Update Bridge"]'), null, 'and no downgrade is offered')
-  } finally { await view.close() }
-})
-
-test('a pinned community install is offered its listing\'s next commit, independent of the browse window', async () => {
-  const at = sha => `https://raw.githubusercontent.com/test/pinned/${sha.repeat(40)}/mobius.json`
-  const source = {
-    id: 79, slug: 'pinned', name: 'Pinned', version: '1.0',
-    manifest_url: `https://raw.githubusercontent.com/test/pinned/${'a'.repeat(40)}#manifest-id=pinned`,
-    source_manifest: { id: 'pinned', url: at('a') },
-  }
-  let revision = 'a'
-  const listing = () => ({
-    id: 'app_pinned', name: 'Pinned', repository: 'test/pinned', manifest: { id: 'pinned', name: 'Pinned' },
-    created_at: '2026-12-01T10:00:00Z',
-    latest_revision: { id: `rev_${revision}`, manifest_url: at(revision), raw_base: at(revision).replace('/mobius.json', '') },
-  })
-  const searches = []
-  const checks = []
-  const previews = []
-  const view = await mount(async (path, options) => {
-    if (path === '/api/apps/') return json([source])
-    if (path.includes('/update-candidate-preview')) { previews.push(path); return preview(79) }
-    if (path === '/api/apps/install') return json({ id: 79, slug: 'pinned', name: 'Pinned', version: '2.0', mode: 'update' })
-    checks.push(path)
-    const candidate = decodeURIComponent(path.split('manifest_url=')[1] || '')
-    return json({ update_available: candidate === at('b'), upstream_version: candidate === at('b') ? '2.0' : '1.0', pending_update_state: 'none' })
-  }, {
-    // Discover's pages never list it; only the direct lookup by its manifest
-    // id finds the listing, which the repository then ties to this install.
-    communityFetch: path => {
-      const query = new URL(path, 'https://store.test').searchParams.get('q')
-      if (query === 'pinned') { searches.push(path); return json({ items: [listing()], has_more: false }) }
-      return json({ items: [], has_more: false })
-    },
-    location: { tab: 'library', category: 'update', query: '' },
-  })
-  const doc = view.dom.window.document
-  const updates = () => doc.querySelector('[data-library-tab="update"] .st-libtab-count')?.textContent || '0'
-  try {
-    assert.ok(searches.length >= 1, 'the listing is looked up directly')
-    assert.deepEqual(checks, [`/api/apps/79/update-check?manifest_url=${encodeURIComponent(at('a'))}`])
-    assert.equal(updates(), '0')
-
-    revision = 'b'
-    await view.message({ appId: 79 })
-    assert.equal(checks.at(-1), `/api/apps/79/update-check?manifest_url=${encodeURIComponent(at('b'))}`,
-      'the next check follows the listing to its new commit, not the installed pin')
-    assert.equal(updates(), '1')
-
-    await view.library('update')
-    const update = doc.querySelector('button[aria-label="Update Pinned"]')
-    assert.ok(update)
-    await act(async () => update.click())
-    assert.deepEqual(previews, [`/api/apps/79/update-candidate-preview?manifest_url=${encodeURIComponent(at('b'))}`],
-      'the update previews the listing\'s new commit')
-    const confirm = doc.querySelector('.st-update-review-actions button.st-btn-primary')
-    assert.ok(confirm)
-    await act(async () => confirm.click())
-    assert.equal(view.batchPayloads.at(-1)?.updates?.[0]?.manifest_url, at('b'), 'and applies that same commit')
-  } finally { await view.close() }
-})
-
-test('while the registry is down, a pinned install is never read as current, and its waiting update still counts', async () => {
-  const source = {
-    id: 79, slug: 'pinned', name: 'Pinned', version: '1.0',
-    manifest_url: `https://raw.githubusercontent.com/test/pinned/${'a'.repeat(40)}#manifest-id=pinned`,
-    source_manifest: { id: 'pinned', url: `https://raw.githubusercontent.com/test/pinned/${'a'.repeat(40)}/mobius.json` },
-  }
-  let check = { update_available: false, pending_update_state: 'none' }
-  const checks = []
-  const view = await mount(async path => {
-    if (path === '/api/apps/') return json([source])
-    checks.push(path)
-    return json(check)
-  }, { communityFetch: () => json({}, 503), location: { tab: 'library', category: 'update', query: '' } })
-  const updates = () => view.dom.window.document.querySelector('[data-library-tab="update"] .st-libtab-count')?.textContent || '0'
-  try {
-    assert.deepEqual(checks, ['/api/apps/79/update-check'])
-    assert.equal(view.sidebar.file.apps[79], undefined, 'matching its own pinned source says nothing about the latest release')
-
-    check = { update_available: true, pending_update_state: 'replay_pending', upstream_version: '2.0' }
-    await view.message({ appId: 79 })
-    assert.equal(updates(), '1')
-    assert.equal(view.sidebar.file.apps[79].place, 'ready')
-    assert.equal(view.sidebar.reports.at(-1).count, 1)
-
-    check = { update_available: false, pending_update_state: 'none' }
-    await view.message({ appId: 79 })
-    assert.equal(updates(), '1')
-    assert.equal(view.sidebar.reports.at(-1).count, 1, 'the Library and the sidebar keep the last confirmed answer')
   } finally { await view.close() }
 })
 
@@ -814,56 +666,13 @@ test('a successful Store update with an interleaved completion read has no false
     assert.ok(releaseRead)
     await view.message()
     await act(async () => releaseRead())
-    await view.library('installed')
+    assert.equal(updateButton(view.dom.window.document, 'voice').getAttribute('aria-label'), 'Voice is updated')
+    assert.equal(flowOf(view.dom.window.document), null, 'one app updates in its row')
+    await settled()
+    assert.doesNotMatch(view.dom.window.document.body.textContent, /could not be refreshed/)
+    await view.library()
     assert.equal(view.voiceAction(), 'Voice — ready')
-    assert.match(view.dom.window.document.querySelector('.st-update-review')?.textContent || '', /1 updated/)
-    assert.doesNotMatch(view.dom.window.document.querySelector('.st-update-review')?.textContent || '', /could not be refreshed/)
   } finally { await act(async () => releaseRead?.()); await view.close() }
-})
-
-test('the sidebar count drops with the re-check that follows a local update', async () => {
-  let updated = false
-  const view = await mount(async path => {
-    if (path === '/api/apps/') return json(installed(updated ? '2.0.0' : '1.0.0'))
-    if (path.includes('/update-candidate-preview')) return preview(11)
-    if (path === '/api/apps/install') { updated = true; return updateResult(11) }
-    return json({ update_available: !updated, pending_update_state: 'none' })
-  })
-  const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
-  const latest = () => view.sidebar.reports.reduce((last, report) => (report.revision > last.revision ? report : last))
-  try {
-    await settle()
-    assert.equal(latest().count, 1)
-    await confirmVoiceUpdate(view)
-    // The shell announces the finished update; the Store re-checks that app.
-    await view.message()
-    await settle()
-    assert.equal(latest().count, 0)
-    assert.equal(latest().revision, view.sidebar.file.generation)
-    assert.equal(view.sidebar.file.apps['11'].place, 'none')
-  } finally { await view.close() }
-})
-
-test('a completed update clears the sidebar count even when the re-check gives no answer', async () => {
-  let updated = false
-  const view = await mount(async path => {
-    if (path === '/api/apps/') return json(installed(updated ? '2.0.0' : '1.0.0'))
-    if (path.includes('/update-candidate-preview')) return preview(11)
-    if (path === '/api/apps/install') { updated = true; return updateResult(11) }
-    if (updated) return json({ detail: 'unavailable' }, 503)
-    return json({ update_available: true, pending_update_state: 'none' })
-  })
-  const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
-  const latest = () => view.sidebar.reports.reduce((last, report) => (report.revision > last.revision ? report : last))
-  try {
-    await settle()
-    assert.equal(latest().count, 1)
-    await confirmVoiceUpdate(view)
-    await view.message()
-    await settle()
-    assert.equal(latest().count, 0)
-    assert.equal(view.sidebar.file.apps['11'].place, 'none')
-  } finally { await view.close() }
 })
 
 test('a due foreground full check includes pending event IDs and unrelated apps', async () => {
@@ -948,10 +757,15 @@ test('an authoritative installed read in flight survives a server batch submissi
     const updateAll = view.dom.window.document.querySelector('button[aria-label^="Update all"]')
     assert.ok(updateAll)
     await act(async () => updateAll.click())
-    await act(async () => view.dom.window.document.querySelector('.st-update-review-actions button.st-btn-primary').click())
+    const doc = view.dom.window.document
+    await press(doc, 'Allow')
+    await press(doc, 'Allow')
+    await press(doc, 'Update 2 apps')
     assert.ok(releaseInstall, 'the server fixture finished one app and waits on its sibling')
     await act(async () => releaseRead())
-    assert.equal(Boolean(view.dom.window.document.querySelector('button[aria-label$=" Maps"]')), false, 'the installed read is applied while the batch is still running')
+    await view.library()
+    assert.equal(appStatus(doc, 'voice') !== null, true)
+    assert.equal(appStatus(doc, 'maps'), null, 'the installed read is applied while the batch is still running')
     await act(async () => releaseInstall())
   } finally { await act(async () => { releaseRead?.(); releaseInstall?.() }); await view.close() }
 })
@@ -966,52 +780,269 @@ test('a genuinely failed latest installed read still reports the refresh failure
   })
   try {
     await confirmVoiceUpdate(view)
-    assert.match(view.dom.window.document.querySelector('.st-update-review')?.textContent || '', /1 updated[\s\S]*app list could not be refreshed/)
+    assert.equal(updateButton(view.dom.window.document, 'voice').getAttribute('aria-label'), 'Voice is updated')
+    await settled()
+    assert.match(view.dom.window.document.body.textContent, /app list could not be refreshed/)
   } finally { await view.close() }
 })
 
-test('a batch conflict waits for an explicit Resolve and settles when its resolver finishes', async () => {
-  let conflict = false
-  let resolved = false
-  let resolvers = 0
-  const view = await mount(async (path, options) => {
-    if (path === '/api/apps/') return json(installed(resolved ? '2.0.0' : '1.0.0'))
-    if (path.includes('/update-candidate-preview')) return preview(11)
-    if (path === '/api/apps/install') {
-      conflict = true
-      return json({ id: 11, mode: 'conflict', upstream_version: '2.0.0' })
-    }
-    if (path === '/api/apps/conflict-resolver-batch') {
-      assert.deepEqual(JSON.parse(options.body).agent, { provider: 'codex', model: 'test-agent', effort: 'high' })
-      resolvers++
-      return json({ chat_id: 'resolver', started: true })
-    }
-    return json({ update_available: !resolved, pending_update_state: conflict && !resolved ? 'needs_resolution' : 'none' })
+for (const place of ['one app', 'Update all']) {
+  test(`a blocked update goes on in the background and settles when Möbius finishes (${place})`, async () => {
+    let conflict = false
+    let resolved = false
+    const resolvers = []
+    const posted = []
+    const mapsUrl = 'https://raw.githubusercontent.com/mobius-os/app-maps/main/mobius.json'
+    const rows = () => [...installed(resolved ? '2.0.0' : '1.0.0'), ...(place === 'one app' ? []
+      : [{ id: 12, slug: 'maps', name: 'Maps', version: '1.0.0', manifest_url: mapsUrl, source_manifest: { id: 'maps', url: mapsUrl } }])]
+    let mapsDone = false
+    const view = await mount(async (path, options) => {
+      if (path === '/api/apps/') return json(rows())
+      if (path.includes('/update-candidate-preview')) return preview(Number(path.match(/apps\/(\d+)/)[1]))
+      if (path === '/api/apps/install') {
+        const id = JSON.parse(options.body).update_app_id
+        if (id === 12) { mapsDone = true; return updateResult(12) }
+        conflict = true
+        return json({ id: 11, mode: 'conflict', upstream_version: '2.0.0' })
+      }
+      if (path === '/api/apps/conflict-resolver-batch') {
+        resolvers.push(JSON.parse(options.body))
+        return json({ chat_id: 'resolver', started: true })
+      }
+      if (path.includes('/12/')) return json({ update_available: !mapsDone, pending_update_state: 'none' })
+      return json({ update_available: !resolved, pending_update_state: conflict && !resolved ? 'needs_resolution' : 'none' })
+    })
+    const doc = view.dom.window.document
+    const parentPost = view.dom.window.parent.postMessage
+    view.dom.window.parent.postMessage = (message, ...rest) => { posted.push(message); return parentPost?.call(view.dom.window.parent, message, ...rest) }
+    try {
+      if (place === 'one app') await confirmVoiceUpdate(view)
+      else {
+        await view.library('update')
+        await act(async () => doc.querySelector('button[aria-label^="Update all"]').click())
+        await press(doc, 'Allow')
+        await press(doc, 'Allow')
+        assert.deepEqual(resolvers, [], 'nothing starts before the owner confirms')
+        await press(doc, 'Update 2 apps')
+      }
+      assert.deepEqual(resolvers, [{ app_ids: [11], resolution_policy: 'preserve_local' }], 'Möbius starts by itself, once, with the owner\'s default agent')
+      assert.equal(doc.querySelector('.st-agent-choice'), null, 'no agent to choose')
+      assert.ok(!posted.some(message => /chat/i.test(message?.type || '')), 'no chat opens')
+      if (place === 'Update all') {
+        assert.equal(flowStep(doc), 'fixing')
+        assert.match(flowText(doc), /Möbius is working on it[\s\S]*is updated\./)
+        assert.ok(doc.querySelector('.st-flow-say .st-lines .is-now').textContent, 'a changing line says Möbius is at work')
+      } else {
+        assert.match(doc.querySelector('.st-up-fixing').textContent, /Möbius is working on it[\s\S]*Voice[\s\S]*Just started/)
+        assert.ok(doc.querySelector('.st-up-fixing li .st-lines .is-now').textContent)
+      }
+      await view.library()
+      assert.match(spotText(doc, 'voice'), /Möbius is working on it/)
+      assert.equal(updateButton(doc, 'voice'), null, 'nothing to press meanwhile')
+      assert.equal(doc.querySelector('[data-lib-app="voice"] .st-lines .is-now').textContent, 'Möbius is working on it', 'the row says what is going on before the small talk')
+      resolved = true
+      await view.message()
+      assert.equal(view.voiceAction(), 'Voice — ready')
+      assert.doesNotMatch(doc.body.textContent, /working on it/)
+      assert.equal(doc.querySelector('.st-lines'), null)
+      assert.equal(resolvers.length, 1, 'completion never starts Möbius or an install again')
+    } finally { await view.close() }
   })
+}
+
+test('a blocked update Möbius cannot start on says so and can be tried again', async () => {
+  let conflict = false
+  let online = false
+  let tries = 0
+  const view = await mount(async path => {
+    if (path === '/api/apps/') return json(installed())
+    if (path.includes('/update-candidate-preview')) return preview(11)
+    if (path === '/api/apps/install') { conflict = true; return json({ id: 11, mode: 'conflict', upstream_version: '2.0.0' }) }
+    if (path === '/api/apps/conflict-resolver-batch') { tries++; return online ? json({ chat_id: 'resolver', started: true }) : json({ detail: 'No agent is connected' }, 503) }
+    return json({ update_available: true, pending_update_state: conflict ? 'needs_resolution' : 'none' })
+  })
+  const doc = view.dom.window.document
   try {
     await confirmVoiceUpdate(view)
-    assert.equal(resolvers, 0, 'confirming updates never starts an agent')
-    const modal = () => view.dom.window.document.querySelector('.st-update-review')
-    assert.match(modal()?.textContent || '', /Local edits need review/)
-    await view.library('needs')
-    assert.equal(view.voiceAction(), 'Review Voice', 'the card shows the conflict the batch reported')
-    assert.match(view.dom.window.document.querySelector('#st-library-panel').textContent, /Your edits are safe\. An update is waiting\./)
-    const resolve = [...modal().querySelectorAll('.st-update-review-section button')].find(button => button.textContent === 'Fix in chat')
-    await act(async () => resolve.click())
-    assert.equal(resolvers, 0, 'opening the chooser never starts an agent')
-    const chooser = () => view.dom.window.document.querySelector('.st-agent-choice')
-    await act(async () => chooser().querySelector('.st-btn-secondary').click())
-    assert.equal(resolvers, 0, 'cancelling the chooser never starts an agent')
-    assert.equal(chooser(), null)
-    await act(async () => resolve.click())
-    await act(async () => chooser().querySelector('.st-btn-primary').click())
-    assert.equal(resolvers, 1, 'confirming the chosen agent starts the resolver once')
-    assert.match(modal().textContent, /Open resolver chat/)
-    resolved = true
+    await view.library()
+    assert.match(spotText(doc, 'voice'), /No agent is connected[\s\S]*Your version still works/)
+    assert.equal(tries, 1)
+    online = true
+    await pressSpot(doc, 'voice', 'Try again Voice')
+    assert.equal(tries, 2)
+    assert.match(spotText(doc, 'voice'), /Möbius is working on it/)
+  } finally { await view.close() }
+})
+
+test('a branch-tracking install is never offered its older registry listing', async () => {
+  const url = 'https://raw.githubusercontent.com/test/bridge/main/mobius.json'
+  const older = `https://raw.githubusercontent.com/test/bridge/${'d'.repeat(40)}/mobius.json`
+  const source = { id: 80, slug: 'bridge', name: 'Bridge', version: '0.17.0',
+    manifest_url: 'https://raw.githubusercontent.com/test/bridge/main#manifest-id=bridge', source_manifest: { id: 'bridge', url } }
+  // The registry lags behind the branch the app was installed from.
+  const registry = { id: 'app_bridge', name: 'Bridge', repository: 'test/bridge', manifest: { id: 'bridge', name: 'Bridge', version: '0.7.2' },
+    created_at: '2026-12-01T10:00:00Z',
+    latest_revision: { id: 'rev_old', manifest_url: older, raw_base: older.replace('/mobius.json', '') } }
+  const searches = []
+  const checks = []
+  const view = await mount(async path => {
+    if (path === '/api/apps/') return json([source])
+    checks.push(path)
+    // The platform compares content, so any other candidate reads as an update.
+    const candidate = path.includes('manifest_url=')
+    return json({ update_available: candidate, upstream_version: candidate ? '0.7.2' : '0.17.0', pending_update_state: 'none' })
+  }, {
+    communityFetch: path => {
+      if (new URL(path, 'https://store.test').searchParams.get('q') === 'bridge') searches.push(path)
+      return json({ items: [registry], has_more: false })
+    },
+    location: { tab: 'library', category: 'update', query: '' },
+  })
+  const doc = view.dom.window.document
+  const updates = () => doc.querySelector('[data-library-tab="update"] .st-libtab-count')?.textContent || '0'
+  try {
+    await act(async () => doc.querySelector('#st-tab-browse').click())
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
+    await view.library('update')
+    await view.message({ appId: 80 })
+    assert.deepEqual(searches, [], 'a branch-tracking install never looks up its listing')
+    assert.ok(checks.length >= 2)
+    assert.deepEqual(new Set(checks), new Set(['/api/apps/80/update-check']),
+      'every check leaves the branch to the platform\'s own fallback')
+    assert.equal(updates(), '0')
+    assert.equal(doc.querySelector('button[aria-label="Update Bridge"]'), null, 'and no downgrade is offered')
+  } finally { await view.close() }
+})
+
+test('a completed update clears the sidebar count even when the re-check gives no answer', async () => {
+  let updated = false
+  const view = await mount(async path => {
+    if (path === '/api/apps/') return json(installed(updated ? '2.0.0' : '1.0.0'))
+    if (path.includes('/update-candidate-preview')) return preview(11)
+    if (path === '/api/apps/install') { updated = true; return updateResult(11) }
+    if (updated) return json({ detail: 'unavailable' }, 503)
+    return json({ update_available: true, pending_update_state: 'none' })
+  })
+  const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
+  const latest = () => view.sidebar.reports.reduce((last, report) => (report.revision > last.revision ? report : last))
+  try {
+    await settle()
+    assert.equal(latest().count, 1)
+    await confirmVoiceUpdate(view)
     await view.message()
-    assert.match(modal().textContent, /1 updated · 0 need attention/)
-    await view.library('installed')
-    assert.equal(view.voiceAction(), 'Voice — ready')
-    assert.equal(resolvers, 1, 'completion never relaunches a resolver or an install')
+    await settle()
+    assert.equal(latest().count, 0)
+    assert.equal(view.sidebar.file.apps['11'].place, 'none')
+  } finally { await view.close() }
+})
+
+test('a pinned community install is offered its listing\'s next commit, independent of the browse window', async () => {
+  const at = sha => `https://raw.githubusercontent.com/test/pinned/${sha.repeat(40)}/mobius.json`
+  const source = {
+    id: 79, slug: 'pinned', name: 'Pinned', version: '1.0',
+    manifest_url: `https://raw.githubusercontent.com/test/pinned/${'a'.repeat(40)}#manifest-id=pinned`,
+    source_manifest: { id: 'pinned', url: at('a') },
+  }
+  let revision = 'a'
+  const listing = () => ({
+    id: 'app_pinned', name: 'Pinned', repository: 'test/pinned', manifest: { id: 'pinned', name: 'Pinned' },
+    created_at: '2026-12-01T10:00:00Z',
+    latest_revision: { id: `rev_${revision}`, manifest_url: at(revision), raw_base: at(revision).replace('/mobius.json', '') },
+  })
+  const searches = []
+  const checks = []
+  const previews = []
+  const view = await mount(async (path, options) => {
+    if (path === '/api/apps/') return json([source])
+    if (path.includes('/update-candidate-preview')) { previews.push(path); return preview(79) }
+    if (path === '/api/apps/install') return json({ id: 79, slug: 'pinned', name: 'Pinned', version: '2.0', mode: 'update' })
+    checks.push(path)
+    const candidate = decodeURIComponent(path.split('manifest_url=')[1] || '')
+    return json({ update_available: candidate === at('b'), upstream_version: candidate === at('b') ? '2.0' : '1.0', pending_update_state: 'none' })
+  }, {
+    // Discover's pages never list it; only the direct lookup by its manifest
+    // id finds the listing, which the repository then ties to this install.
+    communityFetch: path => {
+      const query = new URL(path, 'https://store.test').searchParams.get('q')
+      if (query === 'pinned') { searches.push(path); return json({ items: [listing()], has_more: false }) }
+      return json({ items: [], has_more: false })
+    },
+    location: { tab: 'library', category: 'update', query: '' },
+  })
+  const doc = view.dom.window.document
+  const updates = () => doc.querySelector('[data-library-tab="update"] .st-libtab-count')?.textContent || '0'
+  try {
+    assert.ok(searches.length >= 1, 'the listing is looked up directly')
+    assert.deepEqual(checks, [`/api/apps/79/update-check?manifest_url=${encodeURIComponent(at('a'))}`])
+    assert.equal(updates(), '0')
+
+    revision = 'b'
+    await view.message({ appId: 79 })
+    assert.equal(checks.at(-1), `/api/apps/79/update-check?manifest_url=${encodeURIComponent(at('b'))}`,
+      'the next check follows the listing to its new commit, not the installed pin')
+    assert.equal(updates(), '1')
+
+    await view.library('update')
+    const update = doc.querySelector('button[aria-label="Update Pinned"]')
+    assert.ok(update)
+    await act(async () => { update.click(); await new Promise(resolve => setTimeout(resolve, 30)) })
+    assert.deepEqual(previews, [`/api/apps/79/update-candidate-preview?manifest_url=${encodeURIComponent(at('b'))}`],
+      'the update previews the listing\'s new commit')
+    await pressSpot(doc, 'other-installed-79', 'Allow and update', () => new Promise(resolve => setTimeout(resolve, 30)))
+    assert.equal(view.batchPayloads.at(-1)?.updates?.[0]?.manifest_url, at('b'), 'and applies that same commit')
+  } finally { await view.close() }
+})
+
+test('the sidebar count drops with the re-check that follows a local update', async () => {
+  let updated = false
+  const view = await mount(async path => {
+    if (path === '/api/apps/') return json(installed(updated ? '2.0.0' : '1.0.0'))
+    if (path.includes('/update-candidate-preview')) return preview(11)
+    if (path === '/api/apps/install') { updated = true; return updateResult(11) }
+    return json({ update_available: !updated, pending_update_state: 'none' })
+  })
+  const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
+  const latest = () => view.sidebar.reports.reduce((last, report) => (report.revision > last.revision ? report : last))
+  try {
+    await settle()
+    assert.equal(latest().count, 1)
+    await confirmVoiceUpdate(view)
+    // The shell announces the finished update; the Store re-checks that app.
+    await view.message()
+    await settle()
+    assert.equal(latest().count, 0)
+    assert.equal(latest().revision, view.sidebar.file.generation)
+    assert.equal(view.sidebar.file.apps['11'].place, 'none')
+  } finally { await view.close() }
+})
+
+test('while the registry is down, a pinned install is never read as current, and its waiting update still counts', async () => {
+  const source = {
+    id: 79, slug: 'pinned', name: 'Pinned', version: '1.0',
+    manifest_url: `https://raw.githubusercontent.com/test/pinned/${'a'.repeat(40)}#manifest-id=pinned`,
+    source_manifest: { id: 'pinned', url: `https://raw.githubusercontent.com/test/pinned/${'a'.repeat(40)}/mobius.json` },
+  }
+  let check = { update_available: false, pending_update_state: 'none' }
+  const checks = []
+  const view = await mount(async path => {
+    if (path === '/api/apps/') return json([source])
+    checks.push(path)
+    return json(check)
+  }, { communityFetch: () => json({}, 503), location: { tab: 'library', category: 'update', query: '' } })
+  const updates = () => view.dom.window.document.querySelector('[data-library-tab="update"] .st-libtab-count')?.textContent || '0'
+  try {
+    assert.deepEqual(checks, ['/api/apps/79/update-check'])
+    assert.equal(view.sidebar.file.apps[79], undefined, 'matching its own pinned source says nothing about the latest release')
+
+    check = { update_available: true, pending_update_state: 'replay_pending', upstream_version: '2.0' }
+    await view.message({ appId: 79 })
+    assert.equal(updates(), '1')
+    assert.equal(view.sidebar.file.apps[79].place, 'ready')
+    assert.equal(view.sidebar.reports.at(-1).count, 1)
+
+    check = { update_available: false, pending_update_state: 'none' }
+    await view.message({ appId: 79 })
+    assert.equal(updates(), '1')
+    assert.equal(view.sidebar.reports.at(-1).count, 1, 'the Library and the sidebar keep the last confirmed answer')
   } finally { await view.close() }
 })

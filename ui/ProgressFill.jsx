@@ -10,9 +10,9 @@ export const MIN_VISIBLE_MS = 1000
 
 const RUNNING = { target: 0.9, rate: 1 / 2600 }
 // Frames when the page paints them; a timer where there is no frame clock.
-const nextFrame = (cb) => (typeof requestAnimationFrame === 'function'
+export const nextFrame = (cb) => (typeof requestAnimationFrame === 'function'
   ? requestAnimationFrame(cb) : setTimeout(() => cb(performance.now()), 16))
-const cancelFrame = (id) => (typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame(id) : clearTimeout(id))
+export const cancelFrame = (id) => (typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame(id) : clearTimeout(id))
 const FINISHING = { target: 1.02, rate: 1 / 140 }
 
 export function ProgressFill({ busy, label, value = null, children }) {

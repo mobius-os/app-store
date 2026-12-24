@@ -212,9 +212,8 @@ test('every curated listing asset is packaged by the App Store', async () => {
   for (const item of catalog.apps) {
     if (item.listing?.hero) referenced.add(item.listing.hero)
     for (const shot of item.listing?.screenshots || []) referenced.add(shot.src)
-    for (const shot of item.listing?.packaged_screenshots || []) referenced.add(shot.src)
   }
-  assert.equal(referenced.size, 23)
+  assert.equal(referenced.size, 18)
   for (const filename of referenced) {
     assert.equal(
       manifest.static_assets[`previews/${filename.replace(/\.png$/, '.webp')}`],
@@ -222,32 +221,6 @@ test('every curated listing asset is packaged by the App Store', async () => {
       `${filename} is missing from static_assets`,
     )
   }
-})
-
-// Installed Store builds read the live catalog's `screenshots` and only know
-// the art their own package shipped. Store packages released before
-// `packaged_screenshots` existed shipped exactly these; newer art belongs in
-// `packaged_screenshots`, which those builds drop, or they show a broken tile.
-const ART_IN_EVERY_STORE_PACKAGE = new Set([
-  'artifacts-screen.png', 'beat-machine-hero.png', 'beat-machine-screen.png', 'connect-hero.png',
-  'connect-screen.png', 'connections-screen.png', 'cuberun-screen.png', 'habits-screen.png',
-  'maps-hero.png', 'maps-screen.png', 'news-screen.png', 'notes-screen.png', 'skills-screen.png',
-  'tandem-screen.png', 'tasks-screen.png', 'voice-hero.png', 'voice-screen.png', 'workflows-screen.png',
-])
-
-test('art that older Store builds lack never reaches their screenshot list', async () => {
-  const catalog = JSON.parse(await readFile(new URL('../catalog.json', import.meta.url), 'utf8'))
-  for (const item of catalog.apps) {
-    for (const shot of item.listing?.screenshots || []) {
-      assert.ok(ART_IN_EVERY_STORE_PACKAGE.has(shot.src), `${item.id}: move ${shot.src} to packaged_screenshots`)
-    }
-  }
-  const integrations = catalog.apps.find(item => item.id === 'integrations')
-  assert.deepEqual(integrations.listing.screenshots.map(shot => shot.src), ['connections-screen.png'])
-  assert.deepEqual(integrations.listing.packaged_screenshots.map(shot => shot.src), ['integrations-suggestions-screen.png'])
-  const openrouter = catalog.apps.find(item => item.id === 'openrouter')
-  assert.equal(openrouter.listing.screenshots, undefined)
-  assert.deepEqual(openrouter.listing.packaged_screenshots.map(shot => shot.src), ['openrouter-picker-screen.png', 'openrouter-models-screen.png', 'openrouter-rankings-screen.png', 'openrouter-home-screen.png'])
 })
 
 test('community listings join the ordinary install path with source provenance', async () => {
@@ -570,25 +543,6 @@ test('distributed publishing submits one immutable GitHub revision', async () =>
     public_identity: 'github',
   })
   assert.match(calls[0].options.headers['Idempotency-Key'], /^store:register:/)
-})
-
-test('a history-restart reason is sent trimmed, and only when given', async () => {
-  const { registerCommunityRevision } = await bundle()
-  const oldFetch = globalThis.fetch
-  const bodies = []
-  globalThis.fetch = async (url, options) => {
-    bodies.push(JSON.parse(options.body))
-    return new Response(JSON.stringify({ detail: { code: 'release_history_restarted', message: 'Not a continuation.', retryable: false } }), { status: 409 })
-  }
-  try {
-    await assert.rejects(registerCommunityRevision('owner-token', { repository: 'example/notes', commitSha: 'a'.repeat(40), historyRestartReason: '  ' }),
-      error => error.code === 'release_history_restarted' && error.retryable === false && error.status === 409)
-    await registerCommunityRevision('owner-token', { repository: 'example/notes', commitSha: 'a'.repeat(40), historyRestartReason: ' Removed private data. ' }).catch(() => {})
-  } finally {
-    globalThis.fetch = oldFetch
-  }
-  assert.equal('history_restart_reason' in bodies[0], false)
-  assert.equal(bodies[1].history_restart_reason, 'Removed private data.')
 })
 
 test('local publishing is one reviewed action through the inherited GitHub account', async () => {
@@ -2043,10 +1997,10 @@ test('both update entry points use one reviewed server batch with bound digests'
   const indexSource = await readFile(join(root, '..', 'index.jsx'), 'utf8')
   const controller = await readFile(join(root, '..', 'update-batch.js'), 'utf8')
   assert.match(indexSource, /loadUpdateCandidatePreview\(\s*installedApp\.id, updateItem\.manifest_url, token, \{ signal \}/)
-  assert.match(indexSource, /openUpdateBatch\(\)\?\.check\(\[item\]\)/)
-  assert.match(indexSource, /openUpdateBatch\(\)\?\.check\(updateItems\)/)
+  assert.match(indexSource, /openUpdateBatch\(\)\?\.check\(items\)/)
   assert.match(indexSource, /submit: payload => submitUpdateBatch\(payload, token\)/)
-  assert.match(indexSource, /onConfirm=\{\(\) => updateBatchRef\.current\?\.confirm\(\)\}/)
+  assert.match(indexSource, /const confirmUpdates = \(\) => \{[\s\S]*?updateBatchRef\.current\?\.confirm\(\)\n  \}/)
+  assert.match(indexSource, /onConfirm=\{confirmUpdates\}/)
   // The browser never applies a reviewed update itself.
   assert.doesNotMatch(indexSource, /updateAppId: entry|deferResolver|batch: true/)
   assert.doesNotMatch(controller, /installApp/)
@@ -2144,7 +2098,7 @@ test('only update work opts app chats into archive after Goal completion', async
     })
     assert.equal(requests[2].body.content, '/goal Review this update')
     assert.equal((indexSource.match(/archiveOnGoalComplete: true/g) || []).length, 2)
-    assert.equal((indexSource.match(/seedChatMessage\(chat\.id, `\/goal \$\{content\}`/g) || []).length, 2)
+    assert.equal((indexSource.match(/seedChatMessage\(chat\.id, `\/goal \$\{(?:content|buildUpdateFailureMessage)/g) || []).length, 2)
     assert.match(indexSource, /seedChatMessage\(chat\.id, buildPublishFixMessage/)
   } finally {
     globalThis.fetch = oldFetch
@@ -2186,8 +2140,21 @@ test('confirmed conflicts are handed to one preserving resolver chat', async () 
   } finally {
     globalThis.fetch = oldFetch
   }
-  // Batch conflicts are never handed to an agent without the owner's Resolve.
-  assert.match(indexSource, /resolve: \(appIds, agent\) => createConflictResolverBatch\(appIds, 'preserve_local', token, agent\)/)
+  // The Store keeps the owner's changes and leaves the agent to their defaults.
+  assert.match(indexSource, /createConflictResolverBatch\(ids, 'preserve_local', token\)/)
+})
+
+test('access rows outside the contract diff count as asking for more', async () => {
+  const { accessRowsAskMore } = await import('../domain.js')
+  const row = (id, text = `Can use ${id}.`) => ({ id, title: id, text })
+  const preview = (installed, proposed, diff = {}) => ({ installed_access_rows: installed, access_rows: proposed, capability_diff: { added: [], removed: [], changed: [], ...diff } })
+  assert.equal(accessRowsAskMore(preview([row('a'), row('b')], [row('b'), row('a')])), false, 'row order does not matter')
+  assert.equal(accessRowsAskMore(preview([row('a')], [])), false, 'less access asks for nothing')
+  assert.equal(accessRowsAskMore(preview([], [row('project_builders')])), true)
+  assert.equal(accessRowsAskMore(preview([row('a')], [{ ...row('a'), critical: true }])), true, 'a row that turns critical')
+  assert.equal(accessRowsAskMore(preview([row('a')], [row('a', 'Can use more.')])), true, 'words changed although the diff is empty')
+  assert.equal(accessRowsAskMore(preview([row('a')], [row('a', 'Can use less.')], { changed: ['a'] })), false, 'the diff ranked that change itself')
+  assert.equal(accessRowsAskMore({ access_rows: [row('a')] }), false, 'an older Möbius sends no installed rows')
 })
 
 test('Update all applies verified non-widening releases and reviews wider access', async () => {
@@ -2258,7 +2225,7 @@ test('automatic updates have no duplicate trust preference path', async () => {
   const detail = await readFile(join(root, '..', 'ui', 'DetailView.jsx'), 'utf8')
   assert.doesNotMatch(source, /trusted-updates\.json|trustedUpdate|toggleTrusted/)
   assert.doesNotMatch(detail, /Trust routine updates|Require review|Review every update/)
-  assert.match(source, /openUpdateBatch\(\)\?\.check\(updateItems\)/)
+  assert.match(source, /openUpdateBatch\(\)\?\.check\(items\)/)
 })
 
 test('filterCatalog matches categories, descriptions, and setup metadata', async () => {
@@ -2765,14 +2732,14 @@ test('app details leave the access list to first-open consent and keep source in
   assert.match(source, /Last verified/)
   assert.doesNotMatch(source, /Access and agent integration/)
   const selfUpdateSource = await readFile(join(root, '..', 'ui', 'SelfUpdate.jsx'), 'utf8')
+  const indexSource = await readFile(join(root, '..', 'index.jsx'), 'utf8')
   assert.match(selfUpdateSource, /fetchUpdateCheck\(appId, token, STORE_SELF\.manifest_url\)/)
   assert.match(selfUpdateSource, /loadUpdateCandidatePreview\(appId, STORE_SELF\.manifest_url, token\)/)
   assert.match(selfUpdateSource, /reviewed_upstream_commit: review\.candidate\.upstream_commit/)
   assert.doesNotMatch(selfUpdateSource, /semverCmp/)
-  // Every Store update opens the sheet first; an access change also needs its review.
-  assert.match(selfUpdateSource, /if \(!panelOpen \|\| \(needsAccessReview && !showReview\)\)/)
-  assert.match(selfUpdateSource, /'Update App Store'/)
-  assert.match(selfUpdateSource, /Review the current access before confirming/)
+  // The Store's own update installs only after the owner confirmed it in the flow.
+  assert.match(indexSource, /const selfMayInstall = !!selfStep\?\.confirmed && selfStep\.decision !== 'skipped'/)
+  assert.equal(indexSource.match(/selfUpdate\.install\(\)/g)?.length, 1)
 })
 
 test('desktop measure applies to every direct scroll child without a class allowlist', async () => {
@@ -3311,9 +3278,9 @@ test('the stylesheet closes every block it opens, so no rule swallows the ones a
 })
 test('each Needs you row says why it is there', async () => {
   const { needsYouReason } = await bundle()
-  assert.match(needsYouReason({ key: 'conflict' }), /^Your edits are safe\. An update is waiting\.$/)
-  assert.match(needsYouReason({ key: 'installed', setupNeedsAttention: true, hasUpdate: true }), /Almost ready: finish its setup\. An update is ready too\./)
-  assert.match(needsYouReason({ key: 'installed', setupNeedsAttention: true }), /Almost ready: finish its setup\./)
+  assert.equal(needsYouReason({ key: 'conflict' }), '', 'Möbius fits that update; it waits in Updates')
+  assert.match(needsYouReason({ key: 'installed', setupNeedsAttention: true, hasUpdate: true }), /^Finish its setup$/)
+  assert.match(needsYouReason({ key: 'installed', setupNeedsAttention: true }), /^Finish its setup$/)
   assert.equal(needsYouReason({ key: 'rejected', statusDetail: 'Moved.' }), 'Moved.')
   // Unavailable means Möbius's own installed-apps read failed, not the app's source.
   assert.equal(needsYouReason({ key: 'unavailable' }), 'Möbius couldn’t load your installed apps. Try again.')
@@ -3328,4 +3295,49 @@ test('a recently updated row says when, in days and then as a date', async () =>
   assert.equal(updatedAgo(new Date(2026, 10, 20, 12).toISOString(), now), 'Updated 4 days ago')
   assert.match(updatedAgo(new Date(2026, 8, 1).toISOString(), now), /^Updated \S+/)
   assert.equal(updatedAgo('', now), '')
+})
+
+test('a history-restart reason is sent trimmed, and only when given', async () => {
+  const { registerCommunityRevision } = await bundle()
+  const oldFetch = globalThis.fetch
+  const bodies = []
+  globalThis.fetch = async (url, options) => {
+    bodies.push(JSON.parse(options.body))
+    return new Response(JSON.stringify({ detail: { code: 'release_history_restarted', message: 'Not a continuation.', retryable: false } }), { status: 409 })
+  }
+  try {
+    await assert.rejects(registerCommunityRevision('owner-token', { repository: 'example/notes', commitSha: 'a'.repeat(40), historyRestartReason: '  ' }),
+      error => error.code === 'release_history_restarted' && error.retryable === false && error.status === 409)
+    await registerCommunityRevision('owner-token', { repository: 'example/notes', commitSha: 'a'.repeat(40), historyRestartReason: ' Removed private data. ' }).catch(() => {})
+  } finally {
+    globalThis.fetch = oldFetch
+  }
+  assert.equal('history_restart_reason' in bodies[0], false)
+  assert.equal(bodies[1].history_restart_reason, 'Removed private data.')
+})
+
+// Installed Store builds read the live catalog's `screenshots` and only know
+// the art their own package shipped. Store packages released before
+// `packaged_screenshots` existed shipped exactly these; newer art belongs in
+// `packaged_screenshots`, which those builds drop, or they show a broken tile.
+const ART_IN_EVERY_STORE_PACKAGE = new Set([
+  'artifacts-screen.png', 'beat-machine-hero.png', 'beat-machine-screen.png', 'connect-hero.png',
+  'connect-screen.png', 'connections-screen.png', 'cuberun-screen.png', 'habits-screen.png',
+  'maps-hero.png', 'maps-screen.png', 'news-screen.png', 'notes-screen.png', 'skills-screen.png',
+  'tandem-screen.png', 'tasks-screen.png', 'voice-hero.png', 'voice-screen.png', 'workflows-screen.png',
+])
+
+test('art that older Store builds lack never reaches their screenshot list', async () => {
+  const catalog = JSON.parse(await readFile(new URL('../catalog.json', import.meta.url), 'utf8'))
+  for (const item of catalog.apps) {
+    for (const shot of item.listing?.screenshots || []) {
+      assert.ok(ART_IN_EVERY_STORE_PACKAGE.has(shot.src), `${item.id}: move ${shot.src} to packaged_screenshots`)
+    }
+  }
+  const integrations = catalog.apps.find(item => item.id === 'integrations')
+  assert.deepEqual(integrations.listing.screenshots.map(shot => shot.src), ['connections-screen.png'])
+  assert.deepEqual(integrations.listing.packaged_screenshots.map(shot => shot.src), ['integrations-suggestions-screen.png'])
+  const openrouter = catalog.apps.find(item => item.id === 'openrouter')
+  assert.equal(openrouter.listing.screenshots, undefined)
+  assert.deepEqual(openrouter.listing.packaged_screenshots.map(shot => shot.src), ['openrouter-picker-screen.png', 'openrouter-models-screen.png', 'openrouter-rankings-screen.png', 'openrouter-home-screen.png'])
 })

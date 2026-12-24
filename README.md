@@ -18,33 +18,38 @@ and registers any cron schedule as one transaction.
 
 ## Reviewed updates run on the server
 
-**Update** and **Update all** check each candidate (read-only) and show what
-changed in the review dialog, even when every candidate keeps the same access.
-Nothing is applied until the owner confirms there. The Store's own update
-opens its update sheet the same way, after the other apps when it is part
-of **Update all**. Confirming sends one exact set of app ids, Git commits,
-source digests and access digests to the platform's update-batch owner
-(`POST /api/apps/update-batches`, Möbius with mobius-os/mobius#1843). The
-dialog follows per-app progress over the batch's event stream; closing it or
-the Store never cancels the work, and Library shows **View update progress**
-until it finishes. A lost answer resends the same batch id, so it attaches
-to the batch rather than approving a second one.
+**Update** on one app checks its candidate (read-only) and applies it on the
+spot, in its own row or on its app page. It asks first only when the release
+wants more access, or when the publisher started its code over. **Update all**
+opens the update page in Library › Updates: it checks every candidate, asks
+about each app that wants more access, and applies nothing until the owner
+confirms there. The Store's own update is one of those apps and goes last,
+because installing it reloads the Store. Each request names exact app ids, Git
+commits, source digests and access digests, and goes to the platform's
+update-batch owner (`POST /api/apps/update-batches`, Möbius with
+mobius-os/mobius#1843). The page follows per-app progress over the batch's
+event stream; leaving it or the Store never cancels the work. A lost answer
+resends the same batch id, so it attaches to the batch rather than approving a
+second one.
 
 On a Möbius without the batch routes (its batch list answers with a generic
 404/405, or the 422 an older app route gives), the Store falls back to the
 per-app reviewed update it used before: the same `/api/apps/install` request
-with the reviewed digests, one app at a time, with the dialog kept open
-until it finishes.
+with the reviewed digests, one app at a time.
 
-Confirming never starts an agent. A conflict keeps the current app live and
-offers **Resolve in chat**. A failure the platform marks `retryable` offers
-**Try again** (a fresh check, then a new confirmation); a permanent one offers
-**Ask agent**.
+An update the owner's own changes block keeps the current app live, and Möbius
+starts fitting it around those changes in a background chat. This only follows
+an update the owner asked for; reopening an older batch never starts work.
+**See chat** opens that chat beside the Store, and when it has a question the
+Store says so first, with **Answer** (from the update check's `resolver`; on a
+Möbius that does not send it, the Store says only that the update is being
+fixed). A failure the platform marks `retryable` offers **Try again** (a fresh
+check, then a new confirmation); a permanent one offers to let Möbius fix it.
 
 ## Private sharing
 
 An owner can share one of their own unpublished apps with chosen people
-instead of publishing it. Library › Your apps lists apps that are not in the
+instead of publishing it. Library › Published lists apps that are not in the
 Store; each app's page has **Share privately**, a sheet where the owner
 invites GitHub usernames, sees who joined or is still invited, sends an update
 when the app changed, and stops sharing. Möbius keeps the app in a private
@@ -53,14 +58,14 @@ collaborator (platform routes `/api/private-shares`). GitHub gives
 collaborators on a personal repository write access and refuses read-only, so
 the sheet says so; the next **Send update** replaces anything they pushed.
 
-People who were invited see **Library › Invites** (after Needs you).
+People who were invited see **Library › Shared**, next to what they shared.
 **Accept** answers the GitHub invitation, then the Store shows its usual
 access list and installs through the ordinary `/api/apps/install` path with
 the manifest URL the platform returns. **Not now — leave this app** gives the
-access back. An accepted app that is not installed yet stays in Invites with
+access back. An accepted app that is not installed yet stays in Shared with
 **Get** and **Leave**; the platform lists these (`/api/private-invites/received`),
 including apps accepted from GitHub's own email, so the Store keeps no copy.
-Expired invites stay visible with **Dismiss**. Invites counts what is still
+Expired invites stay visible with **Dismiss**. Shared counts what is still
 waiting, and the daily notifier sends one push per new invite
 (`invite-notifications.json` remembers which were announced). Installed shared
 apps read "Shared by @login" in Library and on their app page; if the sharer
@@ -68,10 +73,10 @@ removes someone, the app page says it keeps working without updates. Shared
 apps never appear in Discover, Apps, Games or Search (platform routes
 `/api/private-invites`).
 
-On a Möbius without these routes (a generic 404/405), Invites and Share
+On a Möbius without these routes (a generic 404/405), Shared and Share
 privately are not shown at all and every other flow is unchanged. Any other
 failed read (GitHub needs reconnecting, is rate-limiting, or did not answer)
-keeps Invites with "Couldn't load invites" and **Try again**, plus a link to
+keeps Shared with "Couldn't load invites" and **Try again**, plus a link to
 Settings › GitHub when reconnecting would help, and keeps the last known
 shared apps so they never reappear in Discover. All calls
 and response shapes live in the private-sharing block of `api.js`.
@@ -200,9 +205,11 @@ loaded inside the collection view. Empty searches retain the collection Back.
 Publication dates, not revision updates, determine New arrivals order. Entries
 without a known publication date remain in the ordinary catalogue.
 
-Library uses compact rows grouped into Needs attention, Updates available, and
-Installed apps. Existing setup, permission review, conflict resolution, and
-update controls remain authoritative; grouping does not bypass any action.
+Library opens on the last opened app and lists the rest under it. Its tabs
+(Apps, Updates, Shared, Saved, Published) sit in a fixed row under the header,
+so they stay put whichever page is open; covers run up behind them. Apps that
+need the owner open from a line above the list. Setup, access review and update
+controls stay authoritative; the layout does not bypass any action.
 
 Publisher labels come from each app's repository identity, not a community
 feedback submitter. Kanban's curated entry points only to

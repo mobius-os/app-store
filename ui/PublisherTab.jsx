@@ -93,7 +93,7 @@ export function publishedEntries(installed, publicationStates, publicationListin
 }
 
 export function publishedOverview(count) {
-  return `${count} ${count === 1 ? 'published app' : 'published apps'} · Manage your listings and prepare updates.`
+  return `${count} ${count === 1 ? 'published app' : 'published apps'}`
 }
 
 // Why publishing without a passing verdict takes one more confirmation.
@@ -203,7 +203,6 @@ export function PublisherTab({
   // Share privately, where this Möbius supports it:
   // { available, sharesByAppId, onOpen(app) }.
   privateSharing = null,
-  showHomeOverview = true,
 }) {
   const apps = publishableApps(installed).sort((left, right) => (
     Date.parse(right.updated_at || '') - Date.parse(left.updated_at || '')
@@ -1095,7 +1094,6 @@ export function PublisherTab({
         />
       ) : view !== 'choose' ? (
         <>
-          {showHomeOverview ? <div className="st-libbar"><p>{publishedOverview(published.length)}</p></div> : null}
           {published.length ? (
           <YourAppsList entries={published}
                         onOpen={(app) => { setOpenAppId(app.id); setView('app'); onNavigate?.() }} />

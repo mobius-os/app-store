@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Check, ChevronDown, ChevronLeft, ChevronRight, SavedFilledXs, SavedXs, Share, X } from '@openai/apps-sdk-ui/components/Icon'
 import { appLifecycleFor, busyLabelForAction, catalogCardDescription, catalogCategory, catalogKind, catalogPublisher, checkedInstallDigest, communityFeedbackOf, formatDownloadSize, storeCategory, hasAccessRows, isTrustedHost, MISSING_ACCESS_ROWS, recoveryNote, scheduleSummary, showsSnapshotManifest, sourceAvailabilityStatus, shortDate, storeDisplayName } from '../domain.js'
-import { IconBox, installedIconUrl } from './IconBox.jsx'
+import { IconBox, installedIconUrl, useEdgeTone } from './IconBox.jsx'
 import { CommunityFeedback, StarIcon } from './CommunityFeedback.jsx'
-import { CatalogStoreImage, StoreImage, catalogArtFocus, catalogAssetUrl, catalogListingScreenshots, headerInkOver, readableCopy, storeAssetUrls } from './StoreImage.jsx'
+import { CatalogStoreImage, StoreImage, catalogArtFocus, catalogAssetUrl, catalogListingScreenshots, headerInkFor, headerInkOver, readableCopy, storeAssetUrls } from './StoreImage.jsx'
 import { SectionHead } from './StoreSections.jsx'
 import { progressStageFor } from './CatalogCard.jsx'
 import { LibraryStatus, libraryStatusAria } from './LibraryStatus.jsx'
 import { StatusBadge } from './StatusBadge.jsx'
 import { ProgressFill } from './ProgressFill.jsx'
+import { UpdateButton } from './LibraryActions.jsx'
+import { UpdateNote } from './UpdateReviewModal.jsx'
 import { fetchRecentChanges } from '../api.js'
 import { useSheetFocus } from './sheetFocus.js'
 import { SharedAccessRemoved } from './PrivateInvites.jsx'
@@ -38,7 +40,7 @@ function checkedAtText(value) {
   })
 }
 
-export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabilityReview, uninstalledApp, installed, updateChecks = {}, onBack, onInstall, installError, canRetryInstall, onUninstall, onOpenInstalled, onSetup, onRetryInstalled, busy, busyActionKind, libraryRoute, onOpenLibraryRoute, onCommunityFeedback, onCommunityWithdraw, onOpenMobiusAccount, canCommunityWithdraw = false, communityBusy = false, communityError = '', mobiusAccount = 'loading', token, installedUnavailable = false, setupCompletions = {}, systemSetupReady = false, actionsLoading = false, focusSection = '', related = null, onOpenRelated = null, onOpenDeveloper = null, onOpenCategory = null, saved = false, onToggleSaved = null, onShare = null, updateStage = null, shared = null, sourceRemoved = false, onHeaderOver = null }) {
+export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabilityReview, uninstalledApp, installed, updateChecks = {}, onBack, onInstall, installError, canRetryInstall, onUninstall, onOpenInstalled, onSetup, onRetryInstalled, busy, busyActionKind, libraryRoute, onOpenLibraryRoute, onCommunityFeedback, onCommunityWithdraw, onOpenMobiusAccount, canCommunityWithdraw = false, communityBusy = false, communityError = '', mobiusAccount = 'loading', token, installedUnavailable = false, setupCompletions = {}, systemSetupReady = false, actionsLoading = false, focusSection = '', related = null, onOpenRelated = null, onOpenDeveloper = null, onOpenCategory = null, saved = false, onToggleSaved = null, onShare = null, updateStage = null, update = null, onHeaderOver = null, shared = null, sourceRemoved = false }) {
   // `shared`: an app someone shared privately, { fromLogin, access }.
   // `sourceRemoved`: its update check found the private source closed to
   // this owner.
@@ -46,7 +48,10 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
   // The Store header sits over the cover until the page scrolls under it.
   const [coverInk, setCoverInk] = useState('page')
   const [scrolled, setScrolled] = useState(false)
-  useEffect(() => { onHeaderOver?.(scrolled ? 'solid' : coverInk) }, [onHeaderOver, scrolled, coverInk])
+  // The scrolled header keeps the cover's colour until the cover is gone.
+  const [coverTone, setCoverTone] = useState(null)
+  const [pastCover, setPastCover] = useState(false)
+  useEffect(() => { onHeaderOver?.(headerOverCover(coverInk, { scrolled, tone: pastCover ? null : coverTone })) }, [onHeaderOver, scrolled, coverInk, pastCover, coverTone])
   useEffect(() => () => onHeaderOver?.(null), [onHeaderOver])
   // An app opened from another app's page starts at its own cover. A Back that
   // restores an earlier position does so after this.
@@ -213,11 +218,12 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
     : item
   const listingHero = typeof listing?.hero === 'string' ? listing.hero : listing?.hero?.path || ''
 
+  const openLabel = catalogKind(item) === 'games' ? 'Play' : 'Open'
   const primaryLabel = busy ? busyLabelForAction(busyActionKind || lifecycle.actionKind)
     : checkingInstall ? 'Checking access…'
     : retryAccess ? 'Retry access check'
     : lifecycle.actionKind === 'retry' ? 'Retry'
-    : storeInstalled ? (catalogKind(item) === 'games' ? 'Play' : 'Open')
+    : storeInstalled ? openLabel
     : lifecycle.actionKind === 'install' ? (recovery ? 'Reinstall' : 'Add to Möbius')
     : lifecycle.actionLabel
   const runPrimary = () => {
@@ -244,9 +250,11 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
   const moreApps = alsoBy || related?.similar || []
 
   return (
-    <div className="st-detail-v2" id="st-tabpanel">
+    <div className="st-detail-v2" id="st-tabpanel" style={coverTone && !pastCover ? { '--bar-tone': coverTone } : undefined}>
       <div className="st-scroll is-detail" ref={scrollRef} onScroll={(event) => {
-        if (event.target === event.currentTarget) setScrolled(event.currentTarget.scrollTop > 4)
+        if (event.target !== event.currentTarget) return
+        setScrolled(event.currentTarget.scrollTop > 4)
+        setPastCover(isPastCover(event.currentTarget))
       }}>
         <div className="st-cover-bar" data-ink={coverInk}>
           <button type="button" className="st-backlink st-icon-btn" onClick={onBack} aria-label="Back">
@@ -267,19 +275,24 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
           </span>
         </div>
         <AppCover key={`${item.id}:${listingHero}`} art={listingHero} Asset={ScreenshotAsset} item={reviewedItem}
-          iconItem={coverItem} hue={detailCategory?.color} storeAppId={storeAppId} token={token} onInk={setCoverInk} />
+          iconItem={coverItem} hue={detailCategory?.color} storeAppId={storeAppId} token={token} onInk={setCoverInk} onTone={setCoverTone} />
         <header className="st-dh">
           <div className="st-dh-text">
             <h1 id="st-detail-name" className="st-dh-name" tabIndex={-1}>{storeDisplayName(m.name)}</h1>
             <p className="st-dh-sub">{listingTagline}</p>
           </div>
           <div className="st-dh-acts" aria-busy={actionsLoading || undefined}>
-            {/* One main action (Add or Open); updates and merges live in the
-                Library, so the page links there instead. Uninstall is a quiet
-                link at the end rather than its peer. */}
+            {/* One main action (Add or Open), with an update running right
+                here beside it. Uninstall is a quiet link at the end rather
+                than its peer. */}
             {actionsLoading ? <span className="st-skeleton-block st-detail-action-skeleton" role="status">
               <span className="st-sr-only">Checking app status…</span>
-            </span> : libraryRoute ? (
+            </span> : <>
+            <button type="button" className="st-dbtn is-primary" data-tone={storeInstalled ? 'secondary' : 'primary'}
+              disabled={update ? !storeInstalled : primaryActionDisabled} onClick={update ? () => onOpenInstalled(storeInstalled.id) : runPrimary}>
+              {update ? openLabel : <ProgressFill busy={busy} label={progressStageFor(busyActionKind || lifecycle.actionKind, updateStage).label}>{primaryLabel}</ProgressFill>}
+            </button>
+            {update ? <UpdateButton name={storeDisplayName(m.name)} className="is-page" {...update} /> : libraryRoute?.category === 'needs' ? (
               <a className="st-detail-status-link" data-focus-return={`library-status:${item.id}`}
                 href={`/shell/?app=${encodeURIComponent(storeAppId)}&intent=${encodeURIComponent(`highlight:${libraryRoute.itemId}`)}`}
                 aria-label={libraryStatusAria(m.name, libraryRoute, updateStage)}
@@ -289,16 +302,13 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
                 }}>
                 <LibraryStatus route={libraryRoute} updateStage={updateStage} />
               </a>
-            ) : !['update', 'resolve'].includes(lifecycle.actionKind) ? (
-              <button type="button" className="st-dbtn is-primary" data-tone={lifecycle.actionKind === 'open' ? 'secondary' : 'primary'}
-                disabled={primaryActionDisabled} onClick={runPrimary}>
-                <ProgressFill busy={busy} label={progressStageFor(busyActionKind || lifecycle.actionKind, updateStage).label}>{primaryLabel}</ProgressFill>
-              </button>
             ) : null}
+            </>}
             {storeInstalled ? (
               <button type="button" className="st-dbtn is-link" onClick={() => onUninstall(storeInstalled)} disabled={busy}>Uninstall</button>
             ) : null}
           </div>
+          {update ? <UpdateNote name={storeDisplayName(m.name)} {...update} /> : null}
           <p className="st-facts">
             {/* The maker comes first: anyone can publish, so who made it belongs beside the button. */}
             {shared ? <span className="st-dh-dev">{sharedByText(shared)}</span> : <span>By {onOpenDeveloper ? (
@@ -533,9 +543,34 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
   )
 }
 
-// The top of an app page: the listing's own artwork fading into the page, or,
-// without any, the app's icon on a soft wash of its category colour.
-function AppCover({ art, Asset, item, iconItem, hue, storeAppId, token, onInk }) {
+// Whether the page scrolled so far that no cover is left behind the header.
+export function isPastCover(scroller) {
+  const cover = scroller.querySelector('.st-cover')
+  return !cover || scroller.scrollTop > cover.offsetHeight * .72
+}
+
+// The text colour for one flat colour behind the header. A wash is close to the
+// page's own colour, so the page's text reads on it.
+const toneInk = (tone) => (tone?.startsWith('rgb(') ? headerInkFor([...tone.match(/\d+/g).map(Number), 255]) : 'page')
+
+// `data-over` on the Store header: the text colour that reads on what is behind
+// it, plus "bar" once the page scrolls under it, or when no text reads on the
+// art. The bar has the cover's own colour (`tone`), or the page's when the cover
+// is gone or has none.
+export function headerOverCover(ink, { scrolled, tone }) {
+  return ink !== 'solid' && !scrolled ? ink : `${toneInk(tone)} bar`
+}
+
+// How strongly an app's colour tints the page, light and dark, in percent.
+export const washTone = (hue, [light, dark]) => (
+  `light-dark(color-mix(in srgb, ${hue} ${light}%, var(--bg)), color-mix(in srgb, ${hue} ${dark}%, var(--bg)))`)
+
+// The top of an app page, and of Library: the listing's own artwork fading into
+// the page, or, without any, the app's icon on a soft wash of its colour.
+// `onTone` reports the colour behind the header: the art's top edge, or the wash.
+// With `band` the art starts under the header and tabs, and its own edge colour
+// carries on behind them, so no text ever sits on the picture.
+export function AppCover({ art, Asset, item, iconItem, hue, wash = [20, 20], band = false, storeAppId, token, onInk, onTone }) {
   const [state, setState] = useState(art ? 'loading' : 'icon')
   const onFailure = useCallback(() => setState('icon'), [])
   // 'page': nothing but the page's own colours is behind the header.
@@ -544,8 +579,12 @@ function AppCover({ art, Asset, item, iconItem, hue, storeAppId, token, onInk })
   // never white on a pale cover for a moment.
   const [inkKnown, setInkKnown] = useState(false)
   const coverRef = useRef(null)
+  // Only an edge colour that header text reads on can stand behind the header.
+  const edgeTone = useEdgeTone(state === 'ready' ? src : null)
+  const artTone = toneInk(edgeTone) === 'solid' ? null : edgeTone
   useEffect(() => {
     if (state !== 'ready') { onInk('page'); return undefined }
+    if (band) { onInk(toneInk(artTone)); return undefined }
     let live = true
     let observer
     readableCopy(src).then((copy) => {
@@ -562,16 +601,20 @@ function AppCover({ art, Asset, item, iconItem, hue, storeAppId, token, onInk })
       observer.observe(cover)
     })
     return () => { live = false; observer?.disconnect() }
-  }, [state, src, onInk])
+  }, [state, src, onInk, band, artTone])
+  const washed = washTone(hue || 'var(--muted)', wash)
+  const tone = state === 'icon' ? washed : artTone
+  useEffect(() => { onTone?.(tone) }, [tone, onTone])
   if (state === 'icon') {
     return (
-      <div className="st-cover is-icon" style={hue ? { '--cat': hue } : undefined} aria-hidden="true">
+      <div className="st-cover is-icon" style={{ '--wash': washed }} aria-hidden="true">
         <IconBox item={iconItem} size="cover" token={token} />
       </div>
     )
   }
   return (
-    <div className="st-cover is-art" ref={coverRef} data-state={state} data-ink-known={inkKnown || undefined} style={{ '--focus': Asset === CatalogStoreImage ? catalogArtFocus(art) : undefined }} aria-hidden="true">
+    <div className="st-cover is-art" ref={coverRef} data-state={state} data-ink-known={inkKnown || (band && state === 'ready') || undefined}
+      style={{ '--focus': Asset === CatalogStoreImage ? catalogArtFocus(art) : undefined, '--band': (band && artTone) || undefined }} aria-hidden="true">
       <Asset storeAppId={storeAppId} item={item} token={token} path={art} className="st-cover-art" loading="eager"
         onLoad={(event) => { setSrc(event.currentTarget.currentSrc || event.currentTarget.src); setState('ready') }} onFailure={onFailure} />
     </div>

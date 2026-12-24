@@ -223,9 +223,8 @@ test('publishing steps open at their heading, and Back returns to the row or lau
 
     const launcher = view.doc.querySelector('[data-focus-return="publish"]')
     await view.activate(launcher)
-    await until(() => view.doc.querySelector('.st-publish-heading.is-choose'), 'the app chooser')
-    assert.equal(view.focused(), launcher, 'Library’s launcher outlives the swap, so it keeps focus')
-    view.doc.querySelector('.st-publish-heading .st-back-btn').focus()
+    await until(() => view.focused()?.matches('.st-publish-heading.is-choose h2'), 'the chooser heading to take focus')
+    assert.ok(!view.doc.querySelector('[data-focus-return="publish"]'), 'the launcher does not repeat the page it opened')
     await act(async () => view.doc.querySelector('.st-publish-heading .st-back-btn').click())
     assert.equal(view.focused()?.dataset.focusReturn, 'publish', 'Your apps returns to the launcher')
   } finally { await view.close() }

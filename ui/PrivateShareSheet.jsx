@@ -92,8 +92,8 @@ export function PrivateShareSheet({
           Only people you invite can see and install {name}. They need GitHub connected in Möbius. GitHub also lets them edit this shared copy, but your next Send update replaces anything they change.
         </p>
         {blocked ? (
-          <div className="st-pv-notice" role="status">
-            <span className="st-pv-notice-copy">
+          <div className="st-lib-notice st-pv-notice" role="status">
+            <span className="st-lib-notice-copy">
               <strong>{github.connected ? 'Turn on private GitHub access' : 'Connect GitHub first'}</strong>
               <span>Your app is shared from a private repository on your GitHub, so Möbius needs private access to it.</span>
             </span>
@@ -102,7 +102,7 @@ export function PrivateShareSheet({
         ) : null}
         {loadError ? <div className="st-notice is-warning" role="status">{loadError}</div> : null}
         <form className="st-pv-field" onSubmit={invite}>
-          <input ref={inputRef} className="st-pv-input" value={value} onChange={event => setValue(event.target.value)}
+          <input ref={inputRef} className="st-lib-input" value={value} onChange={event => setValue(event.target.value)}
             aria-label="GitHub username" placeholder="GitHub username" autoCapitalize="none" autoCorrect="off"
             spellCheck={false} autoComplete="off" disabled={!!blocked} />
           <button type="submit" className="st-btn st-btn-primary" disabled={!login || !!busy || !!blocked}>
@@ -117,7 +117,7 @@ export function PrivateShareSheet({
           </div>
         ) : null}
         {share && share.peopleAvailable === false && !blocked ? (
-          <p className="st-pv-hint">GitHub couldn’t list who has this app right now.</p>
+          <p className="st-lib-note">GitHub couldn’t list who has this app right now.</p>
         ) : null}
         {people.length ? (
           <>

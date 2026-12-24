@@ -17,3 +17,18 @@ test('every Store text size comes from the shared scale, in three weights', () =
   }
   assert.deepEqual(strays, [])
 })
+
+// One look per role, so two headings never differ by a hair.
+const ROLES = { display: ['1.05', '-.035em'], title: ['1.15', '-.03em'], heading: ['1.25', '-.02em'] }
+test('names, titles and headings each have one weight, line height and spacing', () => {
+  const css = CSS.replace(/\/\*[\s\S]*?\*\//g, '')
+  const strays = []
+  for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const role = body.match(/font(?:-size)?:[^;]*var\(--t-(display|title|heading)\)/)?.[1]
+    if (!role || GLYPH.test(selector)) continue
+    const [line, spacing] = ROLES[role]
+    if (!body.includes(`font: 700 var(--t-${role})/${line} var(--font); letter-spacing: ${spacing}`)) strays.push(selector.trim())
+  }
+  assert.deepEqual(strays, [])
+  assert.doesNotMatch(css, /text-transform: uppercase/)
+})

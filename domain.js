@@ -824,6 +824,22 @@ export function capabilityDiffNeedsReview(diff) {
   )
 }
 
+// Some access is listed beside the contract and never appears in its diff (the
+// platform's project builder row). A row the installed app does not have, or one
+// that turns critical, is more access whatever the diff says; with an empty diff
+// so is any row whose words changed.
+export function accessRowsAskMore(preview) {
+  if (!Array.isArray(preview?.access_rows) || !Array.isArray(preview.installed_access_rows)) return false
+  const installed = new Map(preview.installed_access_rows.map(row => [row.id, row]))
+  const diff = preview.capability_diff
+  const silent = !['added', 'removed', 'changed'].some(key => diff?.[key]?.length)
+  return preview.access_rows.some((row) => {
+    const before = installed.get(row.id)
+    return !before || (row.critical && !before.critical)
+      || (silent && ['title', 'text', 'level', 'grant'].some(key => (before[key] ?? '') !== (row[key] ?? '')))
+  })
+}
+
 // "Update all" applies every exact, non-widening candidate immediately.
 // Anything that widens access or cannot be verified stays on the individual
 // review path rather than being silently approved by the batch action.
@@ -1749,6 +1765,11 @@ export function listingAgentScope(appId) {
   return `store-listing:${appId}`
 }
 
+// The chat fixing one app's failed update, found again by this scope.
+export function updateFixScope(appId) {
+  return `update-fix:${appId}`
+}
+
 export const LISTING_AGENT_POLL_MS = 5000
 // A just-sent request may not have started a turn yet: quiet polls only count
 // as finished once the agent was seen working or this long has passed.
@@ -2096,13 +2117,10 @@ export function creatorStorefront(items, name) {
 // says what it needs rather than leaning on one shared explanation.
 export function needsYouReason(lifecycle) {
   if (!lifecycle) return ''
-  if (lifecycle.key === 'conflict') return 'Your edits are safe. An update is waiting.'
   if (lifecycle.key === 'rejected') return lifecycle.statusDetail || 'Möbius would not apply this app’s update.'
   if (lifecycle.key === 'unavailable') return 'Möbius couldn’t load your installed apps. Try again.'
   if (lifecycle.key === 'unverified') return 'Möbius couldn’t check this app for updates.'
-  if (lifecycle.setupNeedsAttention) {
-    return lifecycle.hasUpdate ? 'Almost ready: finish its setup. An update is ready too.' : 'Almost ready: finish its setup.'
-  }
+  if (lifecycle.setupNeedsAttention) return 'Finish its setup'
   return ''
 }
 
@@ -2119,8 +2137,11 @@ export function libraryCollections(items, lifecycleById) {
     const identity = String(state.installedApp.id)
     if (seen.has(identity)) continue
     seen.add(identity)
-    const attention = state.setupNeedsAttention || ['conflict', 'rejected', 'unverified', 'unavailable'].includes(state.key)
-    const update = state.key === 'update' || (state.hasUpdate && state.pendingUpdateState !== 'needs_resolution' && state.key !== 'conflict')
+    // A check that could not run is tried again by itself: nothing there needs
+    // the owner. Neither does an app Möbius is already fixing.
+    const attention = state.setupNeedsAttention || ['rejected', 'unavailable'].includes(state.key)
+    // An update the owner's own changes block is still one tap: Möbius fits it.
+    const update = ['update', 'conflict'].includes(state.key) || (state.hasUpdate && state.key !== 'fixing')
     // Setup and waiting updates are independent. A known update stays listed
     // even while its action is paused for an installed-state refresh.
     if (attention) buckets[0].items.push(item)
@@ -2158,14 +2179,15 @@ export function resolveSavedApps(savedIds, catalog, lookups = {}, { catalogHydra
 // Every count describes the same rows the Library tabs render. An app with
 // setup to finish and an available update belongs to both lists and counts in
 // each. The Library tab itself shows only a dot, raised by Needs you.
-export function libraryTabCounts(groups, { selfTab, savedCount = 0 } = {}) {
+export function libraryTabCounts(groups, { selfWaits = false, savedCount = 0, inviteCount = 0 } = {}) {
   const attention = groups.find(group => group.id === 'attention')?.items || []
   const updates = groups.find(group => group.id === 'updates')?.items || []
   return {
-    needs: attention.length + (selfTab === 'needs' ? 1 : 0),
-    update: updates.length + (selfTab === 'update' ? 1 : 0),
+    needs: attention.length,
+    update: updates.length + (selfWaits ? 1 : 0),
     installed: groups.find(group => group.id === 'installed')?.items.length || 0,
     saved: savedCount,
+    invites: inviteCount,
   }
 }
 

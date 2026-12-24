@@ -518,6 +518,11 @@ export async function fetchUpdateCheck(appId, token, candidateManifestUrl = '') 
       // "removed": the app's private source no longer lets this owner read
       // it (its sharer removed them or stopped sharing). Updates stop there.
       ...(body?.source_access === 'removed' ? { sourceAccess: 'removed' } : {}),
+      // The chat fitting a blocked update, live now. A Möbius that predates it
+      // says nothing.
+      ...(typeof body?.resolver?.chat_id === 'string' ? {
+        resolver: { chatId: body.resolver.chat_id, running: !!body.resolver.running, asking: !!body.resolver.awaiting_owner },
+      } : {}),
     }
   } catch {
     return null
@@ -1191,7 +1196,7 @@ export async function watchUpdateBatch(id, token, onSnapshot, { signal } = {}) {
   }
 }
 
-export async function createAppChat(title, token, { ownerVisible = false, agent = null, archiveOnGoalComplete = false } = {}) {
+export async function createAppChat(title, token, { ownerVisible = false, agent = null, archiveOnGoalComplete = false, scope = '' } = {}) {
   const res = await fetch('/api/app-chats', {
     method: 'POST',
     headers: {
@@ -1201,6 +1206,7 @@ export async function createAppChat(title, token, { ownerVisible = false, agent 
     body: JSON.stringify({
       title, owner_visible: ownerVisible, ...(agent || {}),
       ...(archiveOnGoalComplete ? { archive_on_goal_complete: true } : {}),
+      ...(scope ? { scope } : {}),
     }),
   })
   return await readJsonOrThrow(res, 'Could not create review chat')
@@ -1265,9 +1271,11 @@ export async function seedChatMessage(chatId, content, token) {
   }
 }
 
-export function openChat(chatId) {
+// `preview` reads the chat beside the Store (over it on a phone) instead of
+// leaving for it; its own "Open chat" goes there.
+export function openChat(chatId, { preview = false } = {}) {
   window.parent.postMessage(
-    { type: 'moebius:open-chat', chatId },
+    { type: 'moebius:open-chat', chatId, ...(preview ? { preview: true } : {}) },
     window.location.origin,
   )
 }

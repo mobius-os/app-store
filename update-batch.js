@@ -34,7 +34,7 @@ const REVIEW_AGAIN_CODES = new Set(['update_not_applied', 'update_changed', 'cap
 
 // The release does not continue the installed history (the publisher
 // rewrote it). Neither a retry nor an agent gets past that: only the owner's
-// explicit "Accept new history" does.
+// explicit acceptance does.
 export const HISTORY_RESTART_CODE = 'upstream_history_restarted'
 
 const NOT_UPDATED = 'This update could not be completed.'
@@ -90,7 +90,7 @@ export function updateBatchBusy(review) {
 // "Try again" re-checks a failed app (read-only) so the owner can confirm it
 // again. A permanent failure gets "Ask agent" instead. An older platform that
 // does not say which applies (retryable null) offers both. A restarted
-// history offers only "Accept new history".
+// history offers only its explicit acceptance.
 export function failedEntryActions(entry) {
   if (entry?.status !== 'failed') return { retry: false, askAgent: false, acceptHistory: false }
   if (entry.errorCode === HISTORY_RESTART_CODE) return { retry: false, askAgent: false, acceptHistory: true }
@@ -102,9 +102,12 @@ export function failedEntryActions(entry) {
   }
 }
 
-// Whether the owner can accept this entry's restarted history now: it was
-// offered (by the preview or by the refusal) and its reviewed release is
-// still in hand. Without that release, accepting starts with a fresh check.
+// An app waiting for that acceptance, offered by the check or by a refusal.
+export const offersNewHistory = entry => entry?.status === 'history_restart' || failedEntryActions(entry).acceptHistory
+
+// Whether the owner can accept this entry's restarted history now: its
+// reviewed release is still in hand. Without that release, accepting starts
+// with a fresh check.
 export function historyRestartReviewed(entry) {
   const preview = entry?.prepared?.preview
   return !!(preview?.upstream_commit && preview.source_digest && entry.prepared.item?.manifest_url
@@ -117,6 +120,32 @@ export function batchProgress(entries = []) {
     active: entries.filter(entry => ACTIVE_ENTRY_STATUSES.includes(entry.status)).length,
     total: entries.length,
   }
+}
+
+// Möbius fits a blocked update around the owner's own changes in the
+// background. One request covers every app it can; an app already being fixed
+// keeps the work it has, and one that cannot start never holds back the rest.
+export async function startFixes(ids, resolve) {
+  const started = new Map()
+  const failed = new Map()
+  const queue = [[...new Set(ids)]]
+  while (queue.length) {
+    const group = queue.shift()
+    try {
+      const resolver = await resolve(group)
+      if (!resolver?.chat_id) throw new Error('Möbius could not start on this update. Try again.')
+      const named = Array.isArray(resolver.app_ids) && resolver.app_ids.length ? new Set(resolver.app_ids.map(Number)) : null
+      const covered = named ? group.filter(id => named.has(Number(id))) : group
+      if (!covered.length) throw new Error('Möbius is still finishing another app. Try this one again after that.')
+      for (const id of covered) started.set(id, resolver)
+      const rest = group.filter(id => !covered.includes(id))
+      if (rest.length) queue.push(rest)
+    } catch (error) {
+      if (group.length > 1) queue.push(...group.map(id => [id]))
+      else failed.set(group[0], error?.message || 'Möbius could not start on this update. Try again.')
+    }
+  }
+  return { started, failed }
 }
 
 function errorFields(error, fallback) {
@@ -135,8 +164,8 @@ function errorFields(error, fallback) {
 // itself did accept the batch: the outcome stays uncertain.
 const GATEWAY_STATUSES = new Set([502, 504])
 
-// One controller owns review, submission, recovered snapshots and explicit
-// resolver actions. Browser teardown never cancels server-owned update work.
+// One controller owns review, submission, recovered snapshots and the fixes
+// that follow updates the owner asked for here. Browser teardown never cancels server-owned update work.
 // `applyOne` is the fallback for a Möbius without server batches: the
 // per-app reviewed update, one app at a time, while the Store stays open.
 // `batchesMissing(error)` says whether this Möbius has no batch routes: with
@@ -147,6 +176,9 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
   let checkController = null
   let watchController = null
   let disposed = false
+  // Whether the owner asked for these updates here. Only then does a blocked
+  // one get fixed without another tap; reading an old batch never starts work.
+  let asked = false
   let watchedId = null
   const snapshots = new Map()
   let uncertain = false
@@ -202,6 +234,7 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
         if (!disposed) emit({ error: 'Update results are kept, but the app list could not be refreshed. Reopen Store to refresh it.' })
       }
       void Promise.resolve().then(refresh).then(result => { if (!result) refreshFailed() }).catch(refreshFailed)
+      void fixBlocked()
     }
   }
   async function watchBatch(id) {
@@ -240,6 +273,7 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
       emit({ error: 'The confirmed updates may already be running. Confirm again to resend the same request. A new check can start once their outcome is known.' })
       return
     }
+    asked = true
     checkController = new AbortController()
     const { signal } = checkController
     const ids = new Set(items.map(item => item.id))
@@ -251,7 +285,7 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
       try {
         const prepared = await prepare(item, { signal })
         // A stale check can offer an update whose last attempt still has an
-        // unresolved merge: it is resolved in chat, never confirmed again.
+        // unresolved merge: it is fixed first, never confirmed again.
         if (prepared.preview?.pending_update_state === 'needs_resolution') {
           return { item, prepared, status: 'conflict', error: '', resolver: null }
         }
@@ -274,10 +308,11 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
       if (!entry || seen.has(appId(entry))) return false
       seen.add(appId(entry)); return true
     })] })
+    if (!state.entries.some(entry => entry.status === 'ready')) await fixBlocked()
   }
   async function confirm() {
     if (!idle()) return
-    const approved = state.entries.filter(entry => entry.status === 'ready')
+    const approved = state.entries.filter(entry => entry.status === 'ready' && entry.decision !== 'skipped')
     if (!approved.length) return
     // Known missing batch routes go straight to the per-app fallback. Posting
     // first would show "Starting", and a close then would leave the fallback
@@ -352,34 +387,37 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
     }
     if (disposed) return
     emit({ phase: 'review', local: false, applied: true })
+    void fixBlocked()
     const refreshFailed = () => {
       if (!disposed) emit({ error: 'Update results are kept, but the app list could not be refreshed. Reopen Store to refresh it.' })
     }
     await Promise.resolve().then(refresh).then(result => { if (!result) refreshFailed() }).catch(refreshFailed)
   }
-  async function resolveEntries(ids, agent) {
+  async function fix(ids) {
     if (!idle()) return
-    const conflicts = state.entries.filter(entry => entry.status === 'conflict' && !entry.resolver && ids.includes(appId(entry)))
-    if (!conflicts.length) return
+    const blocked = state.entries.filter(entry => entry.status === 'conflict' && !entry.resolver && ids.includes(appId(entry)))
+    if (!blocked.length) return
     emit({ phase: 'resolving' })
-    try {
-      const resolver = await resolve([...new Set(conflicts.map(appId))], agent)
-      if (!resolver?.chat_id) throw new Error('The resolver chat was not returned. Try again.')
-      const bound = Array.isArray(resolver.app_ids) && resolver.app_ids.length ? new Set(resolver.app_ids.map(Number)) : null
-      for (const entry of conflicts) {
-        if (bound && !bound.has(appId(entry))) {
-          replace(appId(entry), { error: 'A resolver is already running for another app. Resolve this one separately when it finishes.' })
-        } else replace(appId(entry), { resolver, error: '' })
-      }
-    } catch (error) {
-      for (const entry of conflicts) replace(appId(entry), { error: error.message || 'The resolver could not be started. Try again.' })
-    } finally { if (!disposed) emit({ phase: 'review' }) }
+    const { started, failed } = await startFixes(blocked.map(appId), resolve)
+    for (const [id, resolver] of started) replace(id, { resolver, error: '' })
+    for (const [id, error] of failed) replace(id, { error })
+    emit({ phase: 'review' })
+  }
+  function fixBlocked() {
+    return asked ? fix(state.entries.filter(entry => entry.status === 'conflict').map(appId)) : undefined
   }
   return {
     get state() { return state },
     // A submission whose outcome is unknown (its answer was lost).
     get uncertain() { return uncertain },
     check, confirm,
+    // The owner's answer to one app's access question: 'allowed' or
+    // 'skipped'. A skipped app stays out of the confirmed batch. A new check
+    // makes a new entry, so a changed release is asked about again.
+    decide(itemId, decision) {
+      if (!idle()) return
+      emit({ entries: state.entries.map(entry => entry.item.id === itemId && entry.status === 'ready' ? { ...entry, decision } : entry) })
+    },
     recover(snapshot) {
       mergeSnapshot(snapshot)
       if (state.phase === 'applying') void watchBatch(state.batchId)
@@ -435,8 +473,7 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
         emit({ error: 'The confirmed updates may already be running. Confirm again to resend the same request, or reopen Store to see their status before checking again.' })
         return
       }
-      const entry = state.entries.find(entry => appId(entry) === Number(id)
-        && (entry.status === 'history_restart' || failedEntryActions(entry).acceptHistory))
+      const entry = state.entries.find(entry => appId(entry) === Number(id) && offersNewHistory(entry))
       if (!entry) return
       if (!historyRestartReviewed(entry)) {
         if (entry.item?.manifest_url) await check([entry.item])
@@ -446,16 +483,16 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
         replace(appId(entry), { error: 'This Möbius cannot accept a new history from the Store. Update Möbius and try again.' })
         return
       }
+      asked = true
       await applyEach([entry], { acceptHistoryRestart: true })
     },
-    resolveOne(id, agent) { return resolveEntries([Number(id)], agent) },
-    resolveAll(agent) { return resolveEntries(state.entries.filter(entry => entry.status === 'conflict' && !entry.resolver).map(appId), agent) },
-    // A resolver finishes in its own chat. The shared update check is the
-    // authority on whether that app is now current.
+    fix(id) { return fix([Number(id)]) },
+    // A fix finishes on its own. The shared update check is the authority on
+    // whether that app is now current.
     reconcile(checks) {
       if (!idle()) return
       emit({ entries: state.entries.map(entry => {
-        const check = checks[appId(entry)]
+        const check = checks?.[appId(entry)]
         return entry.status === 'conflict' && check?.available === false && check.pendingUpdateState === 'none'
           ? { ...entry, status: 'updated', error: '' } : entry
       }) })

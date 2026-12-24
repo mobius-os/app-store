@@ -61,13 +61,15 @@ test('Library counts each installed app once across Needs you and Updates, even 
   const groups = libraryCollections(rows, states)
   assert.deepEqual(groups.map(group => group.id), ['attention', 'updates', 'installed'])
   const [attention, updates, installed] = groups.map(group => group.items.map(item => item.id))
-  assert.deepEqual(attention, ['fix', 'setup', 'setup-and-update'])
+  assert.deepEqual(attention, ['setup', 'setup-and-update'])
+  assert.ok(updates.includes('fix'), 'an update blocked by the owner\'s changes is still one tap')
   assert.deepEqual(updates.filter(id => attention.includes(id)), ['setup-and-update'])
   assert.equal(installed.length, 10)
   assert.equal(installed.includes('alias'), false)
-  assert.deepEqual(libraryTabCounts(groups, { selfTab: 'update', savedCount: 2 }), {
-    needs: 3, update: 8, installed: 10, saved: 2,
+  assert.deepEqual(libraryTabCounts(groups, { selfWaits: true, savedCount: 2 }), {
+    needs: 2, update: 9, installed: 10, saved: 2, invites: 0,
   })
+  assert.equal(libraryTabCounts(groups, { inviteCount: 2 }).invites, 2, 'Invites counts its own rows')
   assert.deepEqual(libraryCollections([], states), [])
 })
 test('category and detail navigation require host ownership and support reversible back levels', () => {

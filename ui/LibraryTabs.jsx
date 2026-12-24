@@ -1,35 +1,28 @@
 import { useEffect, useRef } from 'react'
 
-// Library is a Home view plus five lists under the page title: what needs
-// you, everything installed, waiting updates, saved apps and the apps you
-// publish. A Möbius that can share apps privately adds Invites after Needs
-// you. The strip
-// is an underlined tab row that stays pinned under the Store header while the
-// list scrolls.
+// Library's five pages under one strip: your apps, waiting updates, apps
+// shared privately, saved apps and the apps you publish. Needs you is not a
+// tab: it opens from the line above your apps and belongs to that page. The
+// strip stays pinned under the Store header while the page scrolls.
 
+// Shared exists only on a Möbius with the private-sharing routes.
+const SHARED_TAB = { id: 'invites', label: 'Shared', counted: true }
 export const LIBRARY_TABS = [
-  // Home arranges your apps: what needs you, recent apps and collections.
-  { id: 'home', label: 'Home' },
-  // Counts describe the visible rows in each app list, including empty lists.
-  { id: 'needs', label: 'Needs you', counted: true },
-  { id: 'installed', label: 'Installed', counted: true },
+  { id: 'home', label: 'Apps' },
   { id: 'update', label: 'Updates', counted: true },
-  { id: 'saved', label: 'Saved', counted: true },
+  { id: 'saved', label: 'Saved' },
   // Publishing lives here: your published apps, and Publish an app.
-  { id: 'yours', label: 'Your apps' },
+  { id: 'yours', label: 'Published' },
 ]
-// Apps people shared with you privately. Only on a Möbius with the
-// private-sharing routes; elsewhere the tab does not exist.
-const INVITES_TAB = { id: 'invites', label: 'Invites', counted: true }
-const TAB_IDS = new Set([...LIBRARY_TABS, INVITES_TAB].map((tab) => tab.id))
+const PLACES = new Set(['needs', ...[...LIBRARY_TABS, SHARED_TAB].map((tab) => tab.id)])
 
 export function libraryTabsFor({ invites = false } = {}) {
-  if (!invites) return LIBRARY_TABS
-  const after = LIBRARY_TABS.findIndex((tab) => tab.id === 'needs') + 1
-  return [...LIBRARY_TABS.slice(0, after), INVITES_TAB, ...LIBRARY_TABS.slice(after)]
+  return invites ? [...LIBRARY_TABS.slice(0, 2), SHARED_TAB, ...LIBRARY_TABS.slice(2)] : LIBRARY_TABS
 }
 const PANEL_ID = 'st-library-panel'
-const tabId = id => `st-libtab-${id}`
+// Needs you shows under Apps.
+const tabOf = place => (place === 'needs' ? 'home' : place)
+const tabId = id => `st-libtab-${tabOf(id)}`
 
 // The panel's element is always rendered and only its tab-panel attributes
 // follow `active`. Swapping between a bare fragment and a wrapper would change
@@ -44,16 +37,19 @@ export function LibraryPanel({ active, children }) {
 }
 
 // `category` is the Library place the Store remembers. 'all' (the default
-// when Library opens) lands on Home, which leads with anything that needs
-// you. Older saved places ('setup') map onto the tab that now holds them, and
-// Invites lands on Home where the tab is not shown.
+// when Library opens) lands on Apps. Older saved places map onto the page that
+// now holds them ('setup' on Needs you, 'installed' on Apps), and Shared falls
+// back to Apps where it is not shown.
 export function libraryTabFor(category, { invites = false } = {}) {
-  if (TAB_IDS.has(category) && (category !== 'invites' || invites)) return category
+  if (category === 'invites' && !invites) return 'home'
+  if (PLACES.has(category)) return category
   if (category === 'setup') return 'needs'
   return 'home'
 }
 
-export function LibraryTabs({ active, counts, onChange, tabs = LIBRARY_TABS }) {
+// `over`: what a cover behind the strip asks of its text (headerOverCover).
+export function LibraryTabs({ active: place, counts, onChange, tabs = LIBRARY_TABS, over }) {
+  const active = tabOf(place)
   const stripRef = useRef(null)
   const frameRef = useRef(null)
   const updateEdgesRef = useRef(null)
@@ -85,7 +81,7 @@ export function LibraryTabs({ active, counts, onChange, tabs = LIBRARY_TABS }) {
     if (tab.left < edge.left) strip.scrollLeft += tab.left - edge.left
     if (tab.right > edge.right) strip.scrollLeft += tab.right - edge.right
     updateEdgesRef.current?.()
-  }, [active, counts?.needs, counts?.update, counts?.installed, counts?.saved, counts?.invites, tabs])
+  }, [active, counts?.update, counts?.invites, tabs.length])
   const onKeyDown = (event) => {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
     event.preventDefault()
@@ -96,7 +92,7 @@ export function LibraryTabs({ active, counts, onChange, tabs = LIBRARY_TABS }) {
     event.currentTarget.querySelector(`[data-library-tab="${next}"]`)?.focus({ preventScroll: true })
   }
   return (
-    <div className="st-libtabs-frame" ref={frameRef}>
+    <div className="st-libtabs-frame" ref={frameRef} data-over={over}>
       <div className="st-libtabs" role="tablist" aria-label="Library" ref={stripRef} onKeyDown={onKeyDown}>
         {tabs.map(({ id, label, counted }) => {
           const selected = id === active
@@ -106,10 +102,7 @@ export function LibraryTabs({ active, counts, onChange, tabs = LIBRARY_TABS }) {
               id={tabId(id)} aria-selected={selected} aria-controls={PANEL_ID}
               tabIndex={selected ? 0 : -1} className="st-libtab" onClick={() => onChange(id)}>
               {label}
-              {/* Invites counts only what still waits for an answer. */}
-              {counted && count != null && (id !== 'invites' || count > 0) ? (
-                <span className="st-libtab-count" aria-label={id === 'invites' ? `${count} waiting` : `${count} ${count === 1 ? 'app' : 'apps'}`}>{count}</span>
-              ) : null}
+              {counted && count > 0 ? <span className="st-libtab-count" aria-label={`${count} ${count === 1 ? 'app' : 'apps'}`}>{count}</span> : null}
             </button>
           )
         })}

@@ -8,28 +8,30 @@ const spotlight = readFileSync(new URL('../ui/Spotlight.jsx', import.meta.url), 
 const theme = readFileSync(new URL('../theme.js', import.meta.url), 'utf8')
 const categoryBrowse = readFileSync(new URL('../ui/CategoryBrowse.jsx', import.meta.url), 'utf8')
 const catalogCard = readFileSync(new URL('../ui/CatalogCard.jsx', import.meta.url), 'utf8')
-const libraryActions = readFileSync(new URL('../ui/LibraryActions.jsx', import.meta.url), 'utf8')
+const libraryHome = readFileSync(new URL('../ui/LibraryHome.jsx', import.meta.url), 'utf8')
 const libraryTabs = readFileSync(new URL('../ui/LibraryTabs.jsx', import.meta.url), 'utf8')
 const detailView = readFileSync(new URL('../ui/DetailView.jsx', import.meta.url), 'utf8')
 
 const app = readFileSync(new URL('../index.jsx', import.meta.url), 'utf8')
 
-test('update review restores its opener independently of busy-state effects', () => {
-  assert.match(updateReview, /openerRef\.current = document\.activeElement/)
-  assert.match(updateReview, /document\.contains\(opener\)/)
-  assert.match(updateReview, /\}, \[\]\)\n\n  useEffect\(\(\) => \{/)
+test('the update page announces each step and keeps the keyboard on it', () => {
+  // A pressed button disappears with its step, so focus moves to the new title.
+  assert.match(updateReview, /!rootRef\.current\?\.contains\(document\.activeElement\)\) titleRef\.current\?\.focus/)
+  assert.match(updateReview, /<h2 ref=\{titleRef\} tabIndex=\{-1\}>/)
+  assert.match(updateReview, /<div key=\{`[^`]+:\$\{focus\}`\} className="st-flow-words" aria-live="polite">/)
+  assert.match(updateReview, /className=\{`st-flow-icons is-\$\{step\}`\} aria-hidden="true"/)
 })
 
 test('a retry needs a fresh check and confirmation; agent review stays available', () => {
   const controller = readFileSync(new URL('../update-batch.js', import.meta.url), 'utf8')
   // Try again re-checks the release (read-only) and never resubmits it.
   assert.match(controller, /async retry\(id\) \{[\s\S]*?await check\(\[entry\.item\]\)/)
-  assert.match(controller, /const approved = state\.entries\.filter\(entry => entry\.status === 'ready'\)/)
-  assert.match(updateReview, /onClick=\{onConfirm\} disabled=\{locked\}/)
-  assert.match(updateReview, /Review with agent/)
-  assert.match(app, /onAskAgent=\{handleAgentUpdateReview\}/)
-  assert.match(app, /buildUpdateReviewMessage\(context\)/)
-  assert.match(app, /buildUpdateFailureMessage\(\{ \.\.\.context, error: entry\.error \}\)/)
+  assert.match(controller, /const approved = state\.entries\.filter\(entry => entry\.status === 'ready' && entry\.decision !== 'skipped'\)/)
+  assert.match(updateReview, /<Main disabled=\{locked\} onClick=\{onConfirm\}>/)
+  assert.match(updateReview, /Have an agent check these first/)
+  assert.match(app, /onAskAgent=\{entries => \(entries\[0\]\.status === 'failed'/)
+  assert.match(app, /buildUpdateReviewMessage\(\{/)
+  assert.match(app, /buildUpdateFailureMessage\(\{ item, installedApp, preview, error \}\)/)
 })
 
 test('Discover, Apps, Games and Library form one keyboard-navigable tab set', () => {
@@ -146,22 +148,21 @@ test('catalog card actions are labelled and discovery statuses describe the Libr
   assert.match(catalogCard, /aria-label=\{libraryRoute \? libraryStatusAria/)
   assert.match(catalogCard, /aria-label=\{`\$\{actionLabel\} \$\{m\.name\}`\}/)
   assert.match(catalogCard, /title=\{actionLabel\}/)
-  assert.match(catalogCard, /\['unavailable', 'conflict', 'rejected', 'unverified'\]\.includes\(lifecycle\.key\)/)
+  assert.match(catalogCard, /\['unavailable', 'rejected', 'unverified'\]\.includes\(lifecycle\.key\)/)
   assert.doesNotMatch(catalogCard, />\s*\{actionLabel\}\s*<\/button>/)
 })
 
 test('Browse keeps update controls in Library instead of spending discovery space', () => {
-  // Update all lives only above the Library Updates tab: not in the header and
+  // Update all lives only on Library's Updates page: not in the header and
   // never inside Discover's content.
-  assert.equal(app.match(/<UpdateAllButton /g)?.length, 1)
-  assert.match(app, /showLibraryTabs && libraryTab === 'update' \? \(\s*<div className="st-libbar">[\s\S]*?updateAllCount > 0 \? <UpdateAllButton/)
+  assert.equal(app.match(/onUpdateAll=\{handleUpdateAll\}/g)?.length, 1)
+  assert.match(app, /updatesOpen \? \(updateFlow \?/)
   assert.doesNotMatch(app, /st-tab-updateall/)
   assert.match(app, /<div className="st-tablist" role="tablist" aria-label="Store sections"/)
 })
 
 test('Library exposes one Update all action and keyboard-reachable tabs', () => {
-  assert.match(libraryActions, /: 'Update all'/)
-  assert.match(libraryActions, /aria-label=\{`Update all/)
+  assert.equal(libraryHome.match(/aria-label=\{`Update all/g)?.length, 1)
   assert.match(libraryTabs, /role="tablist" aria-label="Library"/)
   assert.match(libraryTabs, /aria-selected=\{selected\}/)
   assert.match(libraryTabs, /tabIndex=\{selected \? 0 : -1\}/)
@@ -172,11 +173,15 @@ test('Updates rows and bulk review use the same group; Library navigation uses u
   assert.match(app, /listedUpdates = libraryGroups\.find\(group => group\.id === 'updates'\)/)
   assert.match(app, /updateItems = listedUpdates\.filter/)
   assert.match(app, /libraryCounts = libraryTabCounts\(libraryGroups,/)
-  // Both tab bars show the same quiet dot, raised only by Needs you.
-  assert.match(app, /showLibraryDot = libraryCountsReady && libraryCounts\.needs > 0/)
+  // Both tab bars show the same quiet dot, raised only by Needs you (never by
+  // updates or invites).
+  assert.match(app, /showLibraryDot = libraryCountsReady && libraryCounts\.needs > 0$/m)
   assert.equal(app.match(/id === 'library' && showLibraryDot/g)?.length, 2)
   assert.match(catalogList, /groups = libraryGroups \|\| libraryCollections/)
-  assert.match(catalogList, /tab === 'update' \? groupItems\('updates'\)/)
+  assert.match(app, /<LibraryUpdates items=\{updateRows\}/)
+  assert.match(app, /const updateRows = \[\.\.\.listedUpdates,/)
+  assert.match(app, /const items = updateItems\.filter\(item => !spotBusy\(item\.id\)\)/)
+  assert.match(app, /openUpdateBatch\(\)\?\.check\(items\)/)
 })
 
 test('Discover leads with the Spotlight carousel, then the Our picks / Top rated shelf, rankings, honest shelves and categories', () => {
