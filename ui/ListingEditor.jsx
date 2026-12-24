@@ -54,6 +54,9 @@ export function ListingChecklist({ checklist, agentBusy, agent = null, onAgent, 
   const required = checklist.filter((item) => !item.optional || !item.done)
   const done = required.filter((item) => item.done).length
   const onlyPayments = done < required.length && required.every((item) => item.done || item.id === 'payments')
+  // An agent can't do any of what's left.
+  const onlyOwner = done < required.length
+    && required.every((item) => item.done || item.id === 'payments' || OWNER_CHOICES.includes(item.id))
   const parts = agent?.parts || []
   const working = (id) => !!agent && (parts.includes('all') || parts.includes(id))
   // Möbius refuses new requests while the agent's question card is open.
@@ -71,10 +74,12 @@ export function ListingChecklist({ checklist, agentBusy, agent = null, onAgent, 
                 : 'An agent is working on this listing. Its parts appear here as it finishes them.')
               : onlyPayments
                 ? 'The listing itself is done. What’s left is about your payouts.'
-                : 'Fill these in below, or hand any part to an agent.'}
+                : onlyOwner
+                  ? 'What’s left is up to you.'
+                  : 'Fill these in below, or hand any part to an agent.'}
           </span>
         </div>
-        {agent || !onlyPayments ? (
+        {agent || !onlyOwner ? (
           <div className="st-checklist-actions">
             {agent ? (
               <button type="button" className={`st-btn ${agent.awaitingOwner ? 'st-btn-primary' : 'st-btn-secondary'} st-agent-status`}
@@ -83,7 +88,7 @@ export function ListingChecklist({ checklist, agentBusy, agent = null, onAgent, 
                 {agent.awaitingOwner ? 'Answer the agent' : 'View agent work'}
               </button>
             ) : null}
-            {!parts.includes('all') && !onlyPayments ? (
+            {!parts.includes('all') && !onlyOwner ? (
               <button type="button" className="st-btn st-btn-secondary" disabled={askDisabled}
                       onClick={() => onAgent('')}>
                 <Sparkles width="16" height="16" aria-hidden="true" />

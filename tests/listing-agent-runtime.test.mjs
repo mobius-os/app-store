@@ -161,7 +161,8 @@ test('one agent works the listing: rows lock, its parts fill the form, the owner
       await poll()
       assert.equal(previewReads, readsAtEnd + 1)
       assert.equal(buttons('View agent work').length, 0)
-      assert.equal(buttons('Do it all with an agent').length, 1)
+      assert.equal(buttons('Do it all with an agent').length, 0)
+      assert.match(doc.body.textContent, /What’s left is up to you/, 'only the license is missing')
       assert.equal(buttons('Ask an agent').length, 0)
       await typeTagline('Final tagline')
       assert.equal(save().disabled, false, 'saving is open again once the agent is done')
@@ -266,6 +267,26 @@ test('the Category and License rows lead to the owner’s pickers and never show
     })))
     const plain = [...dom.window.document.querySelectorAll('li')].find((row) => row.textContent.includes('License'))
     assert.equal(plain.querySelector('button'), null, 'no picker on this Möbius: nothing to hand off either')
+  })
+})
+
+test('an agent is offered the whole listing only while it could do some of it', async () => {
+  const { ListingChecklist } = await loadUi('ListingEditor.jsx')
+  await withDom(async (dom, root) => {
+    const text = async (...open) => {
+      await act(async () => root.render(React.createElement(ListingChecklist, {
+        checklist: ['description', 'category', 'license', 'payments']
+          .map((id) => ({ id, label: id, done: !open.includes(id), automatic: id === 'payments' })),
+        agentBusy: false, onAgent() {}, onViewAgent() {},
+      })))
+      return dom.window.document.body.textContent
+    }
+    for (const open of [['category'], ['license'], ['category', 'license'], ['category', 'payments']]) {
+      const left = await text(...open)
+      assert.doesNotMatch(left, /agent/, `only the owner can settle ${open}`)
+      assert.match(left, /What’s left is up to you/)
+    }
+    assert.match(await text('category', 'description'), /Do it all with an agent/)
   })
 })
 
