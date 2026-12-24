@@ -1998,6 +1998,19 @@ test('a limit-only increase shows both values, because the platform row text car
   ])
 })
 
+test('access rows are unchanged only when every installed and proposed row matches', async () => {
+  const { accessRowsUnchanged } = await bundle()
+  const row = (id, text = `Can use ${id}.`) => ({ id, title: `Use ${id}`, text, level: null, rank: 1, critical: false })
+  const preview = (installed, proposed) => ({ installed_access_rows: installed, access_rows: proposed })
+  assert.equal(accessRowsUnchanged(preview([row('a'), row('b')], [row('b'), row('a')])), true, 'row order does not matter')
+  assert.equal(accessRowsUnchanged(preview([], [])), true)
+  assert.equal(accessRowsUnchanged(preview([], [row('project_builders')])), false, 'a row outside the contract diff is still a change')
+  assert.equal(accessRowsUnchanged(preview([row('a')], [row('a', 'Can use a, more.')])), false, 'changed wording is a change')
+  assert.equal(accessRowsUnchanged(preview([row('a')], [{ ...row('a'), critical: true }])), false, 'a row that becomes sensitive is a change')
+  assert.equal(accessRowsUnchanged({ access_rows: [] }), false, 'missing rows prove nothing')
+  assert.equal(accessRowsUnchanged(undefined), false)
+})
+
 test('a preview without access rows cannot be approved', async () => {
   const { hasAccessRows } = await bundle()
   assert.equal(hasAccessRows({ access_rows: [], installed_access_rows: [] }), true, 'an empty list is a real "nothing requested"')
@@ -2044,9 +2057,11 @@ test('both update entry points use one reviewed server batch with bound digests'
   const controller = await readFile(join(root, '..', 'update-batch.js'), 'utf8')
   assert.match(indexSource, /loadUpdateCandidatePreview\(\s*installedApp\.id, updateItem\.manifest_url, token, \{ signal \}/)
   assert.match(indexSource, /openUpdateBatch\(\)\?\.check\(\[item\]\)/)
-  assert.match(indexSource, /openUpdateBatch\(\)\?\.check\(updateItems\)/)
+  assert.match(indexSource, /reviewUpdatesThenStore\(updateItems, selfInUpdateAll\)/)
+  assert.match(indexSource, /const batch = openUpdateBatch\(\)[\s\S]{0,200}return batch\.check\(items\)/)
   assert.match(indexSource, /submit: payload => submitUpdateBatch\(payload, token\)/)
-  assert.match(indexSource, /onConfirm=\{\(\) => updateBatchRef\.current\?\.confirm\(\)\}/)
+  assert.match(indexSource, /onConfirm=\{handleConfirmUpdates\}/)
+  assert.match(indexSource, /const handleConfirmUpdates = \(\) => \{[\s\S]{0,200}return updateBatchRef\.current\?\.confirm\(\)/)
   // The browser never applies a reviewed update itself.
   assert.doesNotMatch(indexSource, /updateAppId: entry|deferResolver|batch: true/)
   assert.doesNotMatch(controller, /installApp/)
@@ -2258,7 +2273,7 @@ test('automatic updates have no duplicate trust preference path', async () => {
   const detail = await readFile(join(root, '..', 'ui', 'DetailView.jsx'), 'utf8')
   assert.doesNotMatch(source, /trusted-updates\.json|trustedUpdate|toggleTrusted/)
   assert.doesNotMatch(detail, /Trust routine updates|Require review|Review every update/)
-  assert.match(source, /openUpdateBatch\(\)\?\.check\(updateItems\)/)
+  assert.match(source, /reviewUpdatesThenStore\(updateItems, selfInUpdateAll\)/)
 })
 
 test('filterCatalog matches categories, descriptions, and setup metadata', async () => {

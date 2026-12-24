@@ -3,7 +3,7 @@ import { RowMenu } from './CatalogCard.jsx'
 import { Check, X } from '@openai/apps-sdk-ui/components/Icon'
 import { STORE_SELF } from '../constants.js'
 import { createConflictResolverChat, fetchReleaseNotes, fetchUpdateCheck, installApp, loadUpdateCandidatePreview, openChat } from '../api.js'
-import { capabilityDiffNeedsReview, hasAccessRows, MISSING_ACCESS_ROWS, shortDate } from '../domain.js'
+import { accessRowsUnchanged, capabilityDiffNeedsReview, hasAccessRows, historyRestartOf, MISSING_ACCESS_ROWS, shortDate } from '../domain.js'
 import { useSheetFocus } from './sheetFocus.js'
 import { CapabilityContract } from './CapabilityContract.jsx'
 import { UpdateAgentChooser } from './UpdateReviewModal.jsx'
@@ -19,7 +19,9 @@ import { LibraryUpdateInfo } from './LibraryUpdateInfo.jsx'
 // conflict) and counts toward Update all. Nothing shows while the Store is
 // current or the check fails. The row's Update and its What's new open the
 // update sheet with the release details (version, date, changes, access); the
-// sheet's Update installs. Library Updates may ask for the notes up front.
+// sheet's Update installs. Update all treats the Store like any other app: a
+// verified release with the same access installs without the sheet. Library
+// Updates may ask for the notes up front.
 export function useSelfUpdate({ appId, token, libraryUpdates = null, readLibraryNotes = false }) {
   const [review, setReview] = useState(null)
   const [showReview, setShowReview] = useState(false)
@@ -54,6 +56,8 @@ export function useSelfUpdate({ appId, token, libraryUpdates = null, readLibrary
     }))
   const confirmSelf = check => { void libraryUpdates?.confirm({ [appId]: check }) }
 
+  // Settling waits only for the bounded check: the preview has no deadline.
+  // Until the preview answers, the Store never counts as same access.
   useEffect(() => {
     let cancelled = false
     setInitialCheckSettled(false)
@@ -112,8 +116,24 @@ export function useSelfUpdate({ appId, token, libraryUpdates = null, readLibrary
   const accessDiff = review?.preview?.capability_diff
   const accessRowsMissing = review?.preview ? !hasAccessRows(review.preview) : false
   const accessChanged = ['added', 'removed', 'changed'].some(key => accessDiff?.[key]?.length > 0)
-  const needsAccessReview = capabilityDiffNeedsReview(accessDiff) || accessChanged || accessRowsMissing
+  const needsAccessReview = capabilityDiffNeedsReview(accessDiff) || accessChanged || !accessRowsUnchanged(review?.preview)
   const kind = phase === 'done' ? 'done' : needsResolution ? 'conflict' : hasUpdate ? 'update' : null
+  // One fail-closed reading of the exact candidate the Store would install.
+  // It places the Store's Library row, counts it in the same-access shortcut
+  // and decides whether Update all installs it without the sheet, so those
+  // never disagree. Same access needs a pinned candidate whose contract and
+  // access rows both match what is installed, and an update check that names
+  // the same candidate and does not report a change.
+  const candidatePinned = !!(upstreamCommit && review.candidate.source_digest && review.preview?.capability_digest)
+  const checkedAccess = updateCheck?.accessChange
+  const checkedCandidate = updateCheck?.candidateSourceDigest
+  const keepsAccess = candidatePinned && !needsAccessReview && (!checkedAccess || checkedAccess === 'unchanged')
+    && (!checkedCandidate || checkedCandidate === review.candidate.source_digest)
+  const previewVerified = !accessRowsMissing && accessDiff?.unknown_previous === false
+  const accessChange = keepsAccess ? 'unchanged'
+    : checkedAccess === 'widens' || (previewVerified && accessDiff.widens === true) ? 'widens'
+      : checkedAccess === 'changed' || (previewVerified && needsAccessReview) ? 'changed'
+        : undefined
 
   // The owner chooses the agent first; the chooser calls back with it.
   const resolve = async (agent = null) => {
@@ -149,8 +169,20 @@ export function useSelfUpdate({ appId, token, libraryUpdates = null, readLibrary
     }
   }
 
-  // Every update is reviewed in the sheet first, wherever Update was pressed;
-  // the press inside the sheet installs the reviewed contract.
+  // A verified release whose access stays the same needs no review, as in
+  // Update all's batch for every other app. A restarted history is the
+  // owner's decision, there and here.
+  const installsWithoutReview = kind === 'update' && ['idle', 'error'].includes(phase) && accessChange === 'unchanged'
+    && !historyRestartOf(review.candidate.history_restart)
+  // What Update all would do with the Store now. A review that is confirmed
+  // keeps this, so the Store later does what the owner was shown: install
+  // this exact candidate, or open the sheet.
+  const updateAllAction = installsWithoutReview
+    ? { action: 'install', candidate: `${upstreamCommit}:${review.candidate.source_digest}:${review.preview.capability_digest}` }
+    : { action: 'review', candidate: null }
+
+  // The row's Update is reviewed in the sheet first; the press inside the
+  // sheet installs the reviewed contract.
   const update = async () => {
     if (!panelOpen || (needsAccessReview && !showReview)) {
       openPanel()
@@ -158,6 +190,19 @@ export function useSelfUpdate({ appId, token, libraryUpdates = null, readLibrary
     }
     // Without a verified preview there is no exact candidate to install.
     if (reviewUnavailable || accessRowsMissing) return
+    await install()
+  }
+
+  // Update all: install the same-access release the owner confirmed. A
+  // confirmed review, or a candidate that changed or lost its same access
+  // since, opens the sheet instead.
+  const updateWithAll = async confirmed => {
+    if (kind !== 'update') return
+    if (confirmed.action !== 'install' || confirmed.candidate !== updateAllAction.candidate) { openPanel(); return }
+    await install()
+  }
+
+  const install = async () => {
     setPhase('updating'); setMsg('')
     try {
       const result = await installApp({
@@ -200,7 +245,7 @@ export function useSelfUpdate({ appId, token, libraryUpdates = null, readLibrary
 
   return {
     kind, phase, msg, review, releaseName, installedVersion, conflictVersion, resolverChatId,
-    initialCheckSettled, accessChange: updateCheck?.accessChange,
+    initialCheckSettled, accessChange,
     needsAccessReview, accessChanged, accessRowsMissing, showReview, reviewLoading, reviewUnavailable, retryReview,
     previousAccessUnrecorded: accessDiff?.unknown_previous === true,
     // Counted with the other Library updates while it still needs a tap.
@@ -208,6 +253,7 @@ export function useSelfUpdate({ appId, token, libraryUpdates = null, readLibrary
     notes: notesKey && notes.key === notesKey ? notes : {
       status: notesKey ? (showNotes ? 'loading' : 'idle') : 'error', items: [], releasedAt: '',
     },
+    updateAllAction, updateWithAll,
     panelOpen, setPanelOpen, openPanel, update, resolve, choosingAgent, setChoosingAgent, token,
   }
 }

@@ -184,6 +184,7 @@ export {
   storeDestinationFromMessage,
   capabilityDiffNeedsReview,
   hasAccessRows,
+  accessRowsUnchanged,
   catalogUpdateItemForInstalled,
   canonicalIdentityKey,
   CARD_DESCRIPTION_LIMIT,
@@ -749,6 +750,12 @@ export default function App({ appId, token }) {
   const [batchLoadError, setBatchLoadError] = useState(null)
   const reloadUpdateBatchesRef = useRef(null)
   const batchControllersRef = useRef(new Map())
+  // The App Store's own part of Update all: { batch, confirmed, finished }.
+  // `batch` is the review that offers it, `confirmed` the action the owner
+  // confirmed there (null until then; see useSelfUpdate's updateAllAction) and
+  // `finished` whether the work confirmed with it ended, so the Store's turn
+  // has come. One at a time: a later review never replaces a confirmed one.
+  const [storeFollowUp, setStoreFollowUp] = useState(null)
   useEffect(() => () => {
     updateBatchRef.current?.dispose()
     for (const controller of batchControllersRef.current.values()) controller.dispose()
@@ -2128,6 +2135,13 @@ export default function App({ appId, token }) {
         if (batchControllersRef.current.get(id) === batch) batchControllersRef.current.delete(id)
         setUpdateBatches(previous => previous.filter(item => !(item.id === id && item.phase === 'unknown')))
       },
+      // The first confirmed work to settle decides for the Store: it follows
+      // finished work, and goes back to being offered when nothing ran. What
+      // the same review does later never takes a finished follow-up back.
+      onSettled: outcome => setStoreFollowUp(followUp => {
+        if (followUp?.batch !== batch || !followUp.confirmed || followUp.finished) return followUp
+        return outcome === 'finished' ? { ...followUp, finished: true } : { ...followUp, confirmed: null }
+      }),
       onSnapshot: snapshot => {
         for (const [id, controller] of batchControllersRef.current) {
           if (controller === batch && id !== snapshot.id) batchControllersRef.current.delete(id)
@@ -2143,6 +2157,9 @@ export default function App({ appId, token }) {
       },
       onChange: review => {
         if (review.phase === 'submitting' && review.batchId) {
+          // Known by its id before the server lists it, so a list read during
+          // the request follows this controller instead of starting another.
+          batchControllersRef.current.set(review.batchId, batch)
           // This Store is submitting these entries: their outcome is news.
           for (const entry of review.entries) {
             if (entry.status === 'ready') runningBatchEntriesRef.current.add(`${review.batchId}:${entry.prepared.installedApp.id}`)
@@ -2182,20 +2199,15 @@ export default function App({ appId, token }) {
     if (!batch) return
     updateBatchRef.current = null
     const { batchId, phase, entries } = batch.state
-    // A review closed before anything was sent also drops the Store's own
-    // update that Update all queued behind it.
-    if (!batchId) { batch.dispose(); selfAfterBatchRef.current = false }
-    else {
-      batchControllersRef.current.set(batchId, batch)
-      if (phase === 'submitting' || batch.uncertain) {
-        // Accepted or not, this id may be running: keep a placeholder until
-        // the server lists it.
-        setUpdateBatches(previous => previous.some(item => item.id === batchId) ? previous : [{
-          id: batchId, phase: 'unknown', entries: entries.filter(entry => entry.status === 'ready').map(entry => ({
-            app_id: entry.prepared.installedApp.id, status: 'queued',
-          })),
-        }, ...previous])
-      }
+    if (!batchId) batch.dispose()
+    else if (phase === 'submitting' || batch.uncertain) {
+      // Accepted or not, this id may be running: keep a placeholder until
+      // the server lists it.
+      setUpdateBatches(previous => previous.some(item => item.id === batchId) ? previous : [{
+        id: batchId, phase: 'unknown', entries: entries.filter(entry => entry.status === 'ready').map(entry => ({
+          app_id: entry.prepared.installedApp.id, status: 'queued',
+        })),
+      }, ...previous])
     }
     setCheckingAllUpdates(false)
     setCheckingUpdateItemId(null)
@@ -2936,33 +2948,61 @@ export default function App({ appId, token }) {
   // (they finish on the server either way).
   const selfLibraryTab = !selfUpdate.pending ? null : selfUpdate.kind === 'conflict' ? 'needs' : 'update'
   const selfListedInUpdates = selfLibraryTab === 'update'
-  const selfInUpdateAll = selfListedInUpdates && ['idle', 'error'].includes(selfUpdate.phase)
+  const selfUpdateReady = selfListedInUpdates && ['idle', 'error'].includes(selfUpdate.phase)
+  // A Store update an earlier review confirmed is already on its way.
+  const selfInUpdateAll = selfUpdateReady && !storeFollowUp?.confirmed
   const updateAllCount = updateItems.length + (selfInUpdateAll ? 1 : 0)
   const sameAccessUpdateItems = updateItems.filter(item => {
     const installedId = lifecycleById.get(item.id)?.installedApp?.id
     return installedId != null && updateChecks[installedId]?.accessChange === 'unchanged'
   })
   const bulkUpdateDisabled = busy || resolvingAll || !!checkingUpdateItemId || !!installedLoadError || !!updateTransaction
-  const selfAfterBatchRef = useRef(false)
+  // The Store's own same-access update belongs to this group too.
+  const selfSameAccess = selfInUpdateAll && selfUpdate.accessChange === 'unchanged'
+  const sameAccessCount = sameAccessUpdateItems.length + (selfSameAccess ? 1 : 0)
+  // Review the other apps and offer the Store with them. With no other app
+  // there is nothing to review or wait for, so the Store's turn is now. An
+  // approval still pending reopens instead (openUpdateBatch), and nothing is
+  // added to what it confirmed.
+  const reviewUpdatesThenStore = (items, includeStore) => {
+    const pending = pendingApprovalController()
+    if (!items.length && !pending) {
+      setStoreFollowUp({ batch: null, confirmed: selfUpdate.updateAllAction, finished: true })
+      return
+    }
+    const batch = openUpdateBatch()
+    if (!batch) return
+    if (includeStore && batch !== pending) setStoreFollowUp({ batch, confirmed: null, finished: false })
+    return batch.check(items)
+  }
   const handleUpdateSameAccess = () => {
-    if (!sameAccessUpdateItems.length || bulkUpdateDisabled || updateBatchRef.current) return
-    selfAfterBatchRef.current = false
-    return openUpdateBatch()?.check(sameAccessUpdateItems)
+    if (!sameAccessCount || bulkUpdateDisabled || updateBatchRef.current) return
+    return reviewUpdatesThenStore(sameAccessUpdateItems, selfSameAccess)
   }
   const handleUpdateAll = async () => {
     if (!updateAllCount || busy || updateBatchRef.current || installedLoadError) return
     if (tab !== 'library' || libraryTab !== 'update') { closeDetail(); selectTab('library'); setCategory('update') }
-    if (!updateItems.length) { selfUpdate.openPanel(); return }
-    selfAfterBatchRef.current = selfInUpdateAll
-    await openUpdateBatch()?.check(updateItems)
+    await reviewUpdatesThenStore(updateItems, selfInUpdateAll)
   }
-  useEffect(() => {
-    if (!selfAfterBatchRef.current || updateTransaction || runningBatches.length || checkingAllUpdates) return
-    selfAfterBatchRef.current = false
-    if (selfUpdate.kind === 'update') selfUpdate.openPanel()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [updateTransaction, runningBatches.length, checkingAllUpdates])
-
+  // What the open review offers to do with the Store. Its notice shows this
+  // and confirming confirms exactly this, even if the Store's own check
+  // changes before the other apps finish.
+  const storeOffer = updateTransaction && !updateBatchBusy(updateTransaction) && selfUpdateReady
+    && storeFollowUp?.batch === updateBatchRef.current && !storeFollowUp.confirmed
+    ? selfUpdate.updateAllAction : null
+  const storeConfirmedHere = updateTransaction && (storeFollowUp?.finished || storeFollowUp?.batch === updateBatchRef.current)
+    ? storeFollowUp?.confirmed : null
+  const handleConfirmUpdates = () => {
+    if (storeOffer) setStoreFollowUp({ ...storeFollowUp, confirmed: storeOffer })
+    return updateBatchRef.current?.confirm()
+  }
+  // A review with nothing else ready can still confirm the Store's own
+  // update. It never starts an empty server batch.
+  const handleConfirmStoreUpdate = () => {
+    if (!storeOffer) return
+    setStoreFollowUp({ ...storeFollowUp, confirmed: storeOffer, finished: true })
+    closeUpdateTransaction()
+  }
 
   const searchableCatalog = discoveryTab ? discoveryCatalog : displayCatalog
   const visibleCatalog = useMemo(() => {
@@ -3021,6 +3061,22 @@ export default function App({ appId, token }) {
   const libraryCountsReady = initialChecksSettled && initialProviderSettled && selfUpdate.initialCheckSettled && !installedLoadError
   const libraryTabList = libraryTabsFor({ invites: privateSharing.invitesAvailable })
   const libraryTab = query.trim() ? 'installed' : libraryTabFor(category, { invites: privateSharing.invitesAvailable })
+
+  // The one place Update all updates the Store. Installing it reloads the
+  // Store, which would lose an approval whose outcome is still unknown, an
+  // open dialog, and anything typed or open elsewhere in the Store. So it
+  // waits for the plain Updates list, with results that still say something
+  // (a failure, an unconfirmed review, a warning) closed.
+  const updatesListInView = tab === 'library' && libraryTab === 'update' && !detail
+    && !pendingUninstall && !inviteInstall && !shareSheetApp && !updateAgentRequest
+  useEffect(() => {
+    if (!storeFollowUp?.finished || !updatesListInView || pendingApprovalController()
+      || updateTransaction?.entries.some(entry => entry.status !== 'updated' || entry.warnings?.length)) return
+    setStoreFollowUp(null)
+    void selfUpdate.updateWithAll(storeFollowUp.confirmed)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storeFollowUp, updatesListInView, updateTransaction, updateBatches])
+
   // Installed apps someone shared privately, by catalog item.
   const sharedFor = item => (item ? privateSharing.sharedBy.get(String(lifecycleById.get(item.id)?.installedApp?.id)) || null : null)
   // The Library tab carries a quiet dot only while something needs the owner.
@@ -3796,7 +3852,7 @@ export default function App({ appId, token }) {
                   {showLibraryTabs && libraryTab === 'update' ? (
                     <div className="st-libbar">
                       <p>{selfListedInUpdates
-                        ? 'Review releases and access changes before updating. In a group, the App Store update is reviewed separately and goes last.'
+                        ? 'Review releases and access changes before updating. Update all includes the App Store, which updates last.'
                         : `${libraryCounts.update === 1 ? '1 update' : `${libraryCounts.update} updates`}`}</p>
                       {updateAllCount > 0 ? <UpdateAllButton count={updateAllCount}
                         state={checkingAllUpdates ? 'checking' : (transactionProgress || backgroundProgress) ? 'updating' : 'idle'}
@@ -3896,11 +3952,11 @@ export default function App({ appId, token }) {
                     selfUpdate={showLibraryTabs && libraryTab === selfLibraryTab ? selfUpdate : null}
                     libraryTab={tab === 'library' ? libraryTab : null}
                     libraryGroups={tab === 'library' ? libraryGroups : null}
-                    sameAccessAction={libraryTab === 'update' && sameAccessUpdateItems.length > 0 && sameAccessUpdateItems.length < updateAllCount ? (
+                    sameAccessAction={libraryTab === 'update' && sameAccessCount > 0 && sameAccessCount < updateAllCount ? (
                       <button type="button" className="st-see" data-focus-return="library-updates-same"
                         onClick={handleUpdateSameAccess} disabled={bulkUpdateDisabled || checkingAllUpdates}
-                        aria-label={`Review and update ${sameAccessUpdateItems.length === 1 ? 'the app that keeps' : `${sameAccessUpdateItems.length} apps that keep`} the same access`}>
-                        Update {sameAccessUpdateItems.length}
+                        aria-label={`Review and update ${sameAccessCount === 1 ? 'the app that keeps' : `${sameAccessCount} apps that keep`} the same access`}>
+                        Update {sameAccessCount}
                       </button>
                     ) : null}
                     appId={appId}
@@ -4061,14 +4117,13 @@ export default function App({ appId, token }) {
         })}
       </nav>}
 
-      <SelfUpdateSheet self={selfUpdate} appId={appId} />
       {uninstallDialog}
       {updateTransaction && (
         <UpdateReviewModal
           review={updateTransaction}
           agentReviewing={agentReviewingUpdate}
           onClose={closeUpdateTransaction}
-          onConfirm={() => updateBatchRef.current?.confirm()}
+          onConfirm={handleConfirmUpdates}
           onRetry={itemId => {
             const pending = pendingApprovalController()
             if (pending && pending !== updateBatchRef.current) {
@@ -4085,8 +4140,13 @@ export default function App({ appId, token }) {
           onOpenChat={openChat}
           onAskAgent={handleAgentUpdateReview}
           onOpenBatch={handleOpenRunningBatch}
+          storeFollows={(storeConfirmedHere || storeOffer)?.action || null}
+          storeWaits={!!storeFollowUp?.finished}
+          onConfirmStore={handleConfirmStoreUpdate}
         />
       )}
+      {/* After the review: the Store's own sheet can open over update results. */}
+      <SelfUpdateSheet self={selfUpdate} appId={appId} />
 
       {inviteInstall ? (
         <InviteInstallSheet entry={inviteInstall.entry} review={inviteInstall.review} busy={inviteInstall.busy}
