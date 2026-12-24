@@ -142,7 +142,12 @@ const GATEWAY_STATUSES = new Set([502, 504])
 // `batchesMissing(error)` says whether this Möbius has no batch routes: with
 // no error, whether that is already known; with a refused submit's error,
 // whether the refusal shows it. Only then does `applyOne` run.
-export function createUpdateBatch({ prepare, submit, read, watch, resolve, refresh, applyOne, batchesMissing, onChange, onSnapshot, onRefused, newId, reconnectMs = 1500 }, entries = []) {
+// `onSettled(outcome)` reports how confirmed work ended, once per
+// confirmation: 'finished' (the server batch or the per-app fallback reached
+// its results) or 'refused' (nothing ran). A confirmation outlives its first
+// request, so a refusal that the fallback takes over, or an answer that was
+// lost, settles nothing yet. `onRefused(id)` is about that one request only.
+export function createUpdateBatch({ prepare, submit, read, watch, resolve, refresh, applyOne, batchesMissing, onChange, onSnapshot, onRefused, onSettled, newId, reconnectMs = 1500 }, entries = []) {
   let state = { phase: 'review', entries, error: '', batchId: null, runningBatchId: null, local: false }
   let checkController = null
   let watchController = null
@@ -198,6 +203,7 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
       watchController?.abort()
       // Re-reading a finished batch changes nothing: refresh only once.
       if (!awaitingCompletion.delete(snapshot.id)) return
+      onSettled?.('finished')
       const refreshFailed = () => {
         if (!disposed) emit({ error: 'Update results are kept, but the app list could not be refreshed. Reopen Store to refresh it.' })
       }
@@ -320,6 +326,7 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
           runningBatchId: running ? String(error.detail.batch_id) : null,
           error: error.message || 'The updates could not be started.',
         })
+        onSettled?.('refused')
         return
       }
       if (disposed) return
@@ -352,6 +359,7 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
     }
     if (disposed) return
     emit({ phase: 'review', local: false, applied: true })
+    onSettled?.('finished')
     const refreshFailed = () => {
       if (!disposed) emit({ error: 'Update results are kept, but the app list could not be refreshed. Reopen Store to refresh it.' })
     }

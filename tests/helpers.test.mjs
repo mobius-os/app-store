@@ -1998,6 +1998,19 @@ test('a limit-only increase shows both values, because the platform row text car
   ])
 })
 
+test('access rows are unchanged only when every installed and proposed row matches', async () => {
+  const { accessRowsUnchanged } = await bundle()
+  const row = (id, text = `Can use ${id}.`) => ({ id, title: `Use ${id}`, text, level: null, rank: 1, critical: false })
+  const preview = (installed, proposed) => ({ installed_access_rows: installed, access_rows: proposed })
+  assert.equal(accessRowsUnchanged(preview([row('a'), row('b')], [row('b'), row('a')])), true, 'row order does not matter')
+  assert.equal(accessRowsUnchanged(preview([], [])), true)
+  assert.equal(accessRowsUnchanged(preview([], [row('project_builders')])), false, 'a row outside the contract diff is still a change')
+  assert.equal(accessRowsUnchanged(preview([row('a')], [row('a', 'Can use a, more.')])), false, 'changed wording is a change')
+  assert.equal(accessRowsUnchanged(preview([row('a')], [{ ...row('a'), critical: true }])), false, 'a row that becomes sensitive is a change')
+  assert.equal(accessRowsUnchanged({ access_rows: [] }), false, 'missing rows prove nothing')
+  assert.equal(accessRowsUnchanged(undefined), false)
+})
+
 test('a preview without access rows cannot be approved', async () => {
   const { hasAccessRows } = await bundle()
   assert.equal(hasAccessRows({ access_rows: [], installed_access_rows: [] }), true, 'an empty list is a real "nothing requested"')
@@ -2044,9 +2057,11 @@ test('both update entry points use one reviewed server batch with bound digests'
   const controller = await readFile(join(root, '..', 'update-batch.js'), 'utf8')
   assert.match(indexSource, /loadUpdateCandidatePreview\(\s*installedApp\.id, updateItem\.manifest_url, token, \{ signal \}/)
   assert.match(indexSource, /openUpdateBatch\(\)\?\.check\(\[item\]\)/)
-  assert.match(indexSource, /openUpdateBatch\(\)\?\.check\(updateItems\)/)
+  assert.match(indexSource, /reviewUpdatesThenStore\(updateItems, selfInUpdateAll\)/)
+  assert.match(indexSource, /const batch = openUpdateBatch\(\)[\s\S]{0,200}return batch\.check\(items\)/)
   assert.match(indexSource, /submit: payload => submitUpdateBatch\(payload, token\)/)
-  assert.match(indexSource, /onConfirm=\{\(\) => updateBatchRef\.current\?\.confirm\(\)\}/)
+  assert.match(indexSource, /onConfirm=\{handleConfirmUpdates\}/)
+  assert.match(indexSource, /const handleConfirmUpdates = \(\) => \{[\s\S]{0,200}return updateBatchRef\.current\?\.confirm\(\)/)
   // The browser never applies a reviewed update itself.
   assert.doesNotMatch(indexSource, /updateAppId: entry|deferResolver|batch: true/)
   assert.doesNotMatch(controller, /installApp/)
@@ -2258,7 +2273,7 @@ test('automatic updates have no duplicate trust preference path', async () => {
   const detail = await readFile(join(root, '..', 'ui', 'DetailView.jsx'), 'utf8')
   assert.doesNotMatch(source, /trusted-updates\.json|trustedUpdate|toggleTrusted/)
   assert.doesNotMatch(detail, /Trust routine updates|Require review|Review every update/)
-  assert.match(source, /openUpdateBatch\(\)\?\.check\(updateItems\)/)
+  assert.match(source, /reviewUpdatesThenStore\(updateItems, selfInUpdateAll\)/)
 })
 
 test('filterCatalog matches categories, descriptions, and setup metadata', async () => {
@@ -2347,12 +2362,12 @@ test('catalog cards prefer concise discovery copy and use stable browse collecti
   assert.match(truncated, /…$/)
   assert.equal(catalogAudience({ categories: ['system', 'agents'] }), 'developer')
   assert.equal(catalogAudience({ categories: ['writing'] }), 'general')
-  // The curated catalog places official apps; a creator's own choice places a
-  // community app, then the Store's assignment, then older free-form hints.
+  // The curated catalog places official apps, the category the Store's server
+  // sends places a community app, then older free-form hints.
   assert.equal(catalogCategory({ category: 'music', collection: 'play' }), 'music')
   assert.equal(catalogCategory({ category: 'not-a-category', collection: 'play' }), 'action')
-  assert.equal(catalogCategory({ community: {}, manifest: { store: { category: 'worlds' } }, assigned_category: 'action' }), 'worlds')
-  assert.equal(catalogCategory({ community: {}, manifest: { store: { category: 'bogus' } }, assigned_category: 'action' }), 'action')
+  assert.equal(catalogCategory({ community: {}, manifest: { store: { category: 'worlds' } }, categories: ['agents'] }), 'worlds')
+  assert.equal(catalogCategory({ community: {}, manifest: { store: { category: 'bogus' } }, categories: ['agents'] }), 'agent')
   assert.equal(catalogCategory({ community: { source_url: 'https://example.test/app' }, categories: ['Community'] }), '')
   assert.equal(catalogCategory({ id: 'skills', collection: 'developer' }), 'productivity')
   assert.equal(catalogCategory({ id: 'tasks', collection: 'developer' }), 'productivity')
@@ -2361,23 +2376,6 @@ test('catalog cards prefer concise discovery copy and use stable browse collecti
   assert.equal(catalogCategory({ community: {}, categories: ['agents'] }), 'agent')
   assert.equal(catalogKind({ category: 'puzzle' }), 'games')
   assert.equal(catalogKind({ categories: ['Community'] }), 'apps')
-})
-
-test('community listings take the catalog assignment for their repository unless already placed', async () => {
-  const { catalogCategory, withAssignedCategories } = await bundle()
-  const listing = (repository, store = {}) => ({
-    id: `community:${repository}`, repository, community: { id: repository }, manifest: { store },
-  })
-  const [assigned, chosen, unknown, curated] = withAssignedCategories([
-    listing('SelverPepic/Stone-Sleeper'),
-    listing('mfehric/blockstrike', { category: 'puzzle' }),
-    listing('someone/new-app'),
-    { id: 'notes', category: 'productivity', repo: 'mobius-os/app-notes' },
-  ], { 'selverpepic/stone-sleeper': 'explore', 'mfehric/blockstrike': 'action', 'mobius-os/app-notes': 'create' })
-  assert.equal(catalogCategory(assigned), 'explore')
-  assert.equal(catalogCategory(chosen), 'puzzle')
-  assert.equal(catalogCategory(unknown), '')
-  assert.equal(catalogCategory(curated), 'productivity')
 })
 
 test('ranked shelves follow the registry order and stay hidden without a real ranking', async () => {

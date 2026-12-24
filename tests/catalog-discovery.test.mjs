@@ -1,9 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { COMMUNITY_CATEGORIES } from '../constants.js'
-import {
-  catalogCategory, communityCatalogItems, dedupeCatalogDiscovery, filterCatalog, withAssignedCategories,
-} from '../domain.js'
+import { communityCatalogItems, dedupeCatalogDiscovery, filterCatalog } from '../domain.js'
 
 function bridge(id, repo, overrides = {}) {
   const [item] = communityCatalogItems([{
@@ -40,16 +37,6 @@ test('a same-name or unverified listing cannot join the known migration', () => 
   assert.deepEqual(dedupeCatalogDiscovery([archived, sameTitleAndId, fakeSource, differentPackage]),
     [archived, sameTitleAndId, fakeSource, differentPackage])
   assert.deepEqual(dedupeCatalogDiscovery([archived, maintained, sameTitleAndId]), [maintained, sameTitleAndId])
-})
-
-test('the category backfill is a repository default, not the creator choice', () => {
-  const [assigned, creatorChoice] = withAssignedCategories(
-    [maintained, { ...maintained, manifest: { ...maintained.manifest, store: { category: 'utilities' } } }],
-    COMMUNITY_CATEGORIES,
-  )
-  assert.equal(catalogCategory(assigned), 'agent')
-  assert.equal(catalogCategory(creatorChoice), 'utilities')
-  assert.equal(maintained.assigned_category, undefined)
 })
 
 test('installed community apps find their own listing by id or repository, never a fork or a curated app', async () => {

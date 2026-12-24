@@ -3,6 +3,7 @@ import { ChevronLeft, FileUpload, Search } from '@openai/apps-sdk-ui/components/
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { focusReturnOf, focusTransition } from '../focus-return.js'
 import {
+  heldBackReview,
   LISTING_AGENT_POLL_MS,
   LISTING_FIELD_LABELS,
   listingAgentRunAfterStatus,
@@ -25,7 +26,7 @@ import {
   listingLicensing,
   mobiusAccountStatus,
 } from '../domain.js'
-import { ListingChecklist, ListingEditor } from './ListingEditor.jsx'
+import { ListingChecklist, ListingEditor, OWNER_CHOICES } from './ListingEditor.jsx'
 import { PublishCheck } from './PublishCheck.jsx'
 import { LocalAppPage, LocalAppsList, PublishedAppPage, YourAppsList } from './PublishedApps.jsx'
 import { shareStatusLine } from '../private-sharing.js'
@@ -108,6 +109,9 @@ const UNCHECKED_REASON = {
 // the single action that row offers. Every action opens the listing review.
 function publicationRow(state, hosted) {
   const live = state?.status === 'live'
+  const review = heldBackReview(state)
+  if (review?.rejected) return { label: 'Not approved', tone: 'problem', action: 'Fix' }
+  if (review) return { label: 'In review', tone: 'pending', action: live ? 'Prepare update' : 'View' }
   if (hosted?.has_unpublished_changes) return { label: 'Draft changes', tone: 'pending', action: live ? 'Prepare update' : 'Prepare listing' }
   if (!state) return { label: hosted ? 'Hosted' : 'Not in the Store', tone: '', action: 'Prepare listing' }
   if (live) return { label: 'Live', tone: 'live', action: 'Prepare update' }
@@ -553,12 +557,12 @@ export function PublisherTab({
     if (agentRun?.chatId) onOpenChat?.(agentRun.chatId)
   }
 
-  // The License row leads to the editor's license picker, which writes the
-  // license's canonical text; the owner chooses, never an agent.
-  function chooseLicense() {
-    const picker = listingWorkRef.current?.querySelector('.st-edit-license')
+  // The Category and License rows lead to the editor's own pickers; the owner
+  // chooses, never an agent.
+  function chooseInEditor(id) {
+    const picker = listingWorkRef.current?.querySelector(`.st-edit-${id}`)
     picker?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
-    const option = picker?.querySelector('input:checked') || picker?.querySelector('input')
+    const option = picker?.querySelector('input:checked') || picker?.querySelector('input, [role="radio"]')
     option?.focus({ preventScroll: true })
   }
 
@@ -723,7 +727,7 @@ export function PublisherTab({
 
   function askAgentForListing(focus) {
     const missing = (preview?.checklist || [])
-      .filter((item) => !item.done && item.message && item.id !== 'license' && item.id !== 'payments')
+      .filter((item) => !item.done && item.message && !OWNER_CHOICES.includes(item.id) && item.id !== 'payments')
       .map((item) => `${item.label}: ${item.message}`)
       .join(' ')
     askAgent(focus ? '' : missing, focus)
@@ -799,9 +803,9 @@ export function PublisherTab({
       {publication ? (
         <div className="st-publish-result" role="status">
           <strong>{publication.name || 'Your app'} is {publication.status === 'live' ? 'live' : 'submitted'}</strong>
-          <span>{publication.status === 'live' ? 'The exact release is now available in Browse.' : 'Checks are running.'}</span>
+          <span>{publication.status === 'live' ? 'The exact release is now available in Browse.' : 'It goes live once it’s approved. You’ll get a notification with the result.'}</span>
           {publication.revision_moved ? (
-            <span className="st-publish-result-warning">The app changed after you reviewed it, so a newer version than the one you reviewed was published. Check the public listing.</span>
+            <span className="st-publish-result-warning">The app changed after you reviewed it, so a newer version than the one you reviewed was {publication.status === 'live' ? 'published. Check the public listing.' : 'submitted.'}</span>
           ) : null}
           {(publication.repository_url || publication.github?.url) ? (
             <a href={publication.repository_url || publication.github.url} target="_blank" rel="noopener noreferrer">Open source</a>
@@ -880,7 +884,9 @@ export function PublisherTab({
               <ListingChecklist checklist={preview.checklist || []} agentBusy={askingAgent}
                                 agent={agentActive ? agentRun : null}
                                 onAgent={askAgentForListing} onViewAgent={viewAgent}
-                                onChooseLicense={typeof draft?.license === 'string' ? chooseLicense : null}
+                                onChoose={Object.fromEntries(OWNER_CHOICES
+                                  .filter((id) => typeof draft?.[id] === 'string')
+                                  .map((id) => [id, () => chooseInEditor(id)]))}
                                 payments={{
                                   checking: saving || !!paymentsCheck?.checking,
                                   failed: !!paymentsCheck?.failed,
@@ -978,7 +984,7 @@ export function PublisherTab({
                       </button>
                     </div>
                     {!listingCategory ? (
-                      <p className="st-edit-hint is-needed">Without a category, your listing may only appear under More apps.</p>
+                      <p className="st-edit-hint is-needed">Choose a category so people can find your app.</p>
                     ) : null}
                   </div>
                 ) : null}

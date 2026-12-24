@@ -462,8 +462,9 @@ const listingRow = n => ({
 })
 
 // Mounts the real Store against a registry whose unsearched browse has
-// `more` pages beyond the first; returns the Search requests it sent.
-async function openStore({ more }) {
+// `more` pages beyond the first and which finds `matches` for any search;
+// returns the Search requests it sent.
+async function openStore({ more, matches = [] }) {
   const App = await storeApp()
   const dom = new JSDOM('<div id="root"></div>', { url: 'https://store.test/' })
   const keys = ['window', 'document', 'HTMLElement', 'IS_REACT_ACT_ENVIRONMENT', 'fetch', 'ResizeObserver']
@@ -486,7 +487,7 @@ async function openStore({ more }) {
     }
     if (path.startsWith('/api/community/apps?')) {
       const params = new URL(path, 'https://store.test').searchParams
-      if (params.get('q')) return respond({ items: [] })
+      if (params.get('q')) return respond({ items: matches })
       const offset = Number(params.get('offset'))
       const limit = Number(params.get('limit'))
       const items = Array.from({ length: limit }, (_, n) => listingRow(offset + n))
@@ -502,6 +503,7 @@ async function openStore({ more }) {
   return {
     searchCalls,
     pause,
+    text: () => dom.window.document.body.textContent,
     async type(text) {
       const input = dom.window.document.querySelector('#st-catalog-search')
       await act(async () => {
@@ -516,6 +518,18 @@ async function openStore({ more }) {
     },
   }
 }
+
+test('a search shows what the registry found, also when the listing itself does not say the word', async () => {
+  const found = { ...listingRow(1000), manifest: { id: 'l1000', name: 'Row Counter', store: { tagline: 'Never lose your place.' } } }
+  const store = await openStore({ more: false, matches: [found] })
+  try {
+    await store.pause(20)
+    await store.type('knitting')
+    await store.pause(400)
+    assert.match(store.text(), /Row Counter/)
+    assert.doesNotMatch(store.text(), /Nothing matches/)
+  } finally { await store.close() }
+})
 
 test('opening the Store sends Search nothing; the first search indexes the whole catalogue it loaded', async () => {
   const store = await openStore({ more: false })

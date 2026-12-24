@@ -88,6 +88,8 @@ const FIELDS = 'textarea, select, input:not([type=checkbox], [type=radio], [type
 const NAVIGATION = new Set(['Tab', 'Enter', ' ', 'Home', 'End', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'])
 
 export function installFocusRings(doc = document) {
+  // Möbius applies this rule to every app itself; two copies would disagree.
+  if (doc.querySelector('script[data-mobius-focus-rings]')) return () => {}
   const view = doc.defaultView
   // 'pointer', 'keyboard', or null when the last input was outside this page.
   let input = null

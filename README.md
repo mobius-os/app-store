@@ -20,15 +20,23 @@ and registers any cron schedule as one transaction.
 
 **Update** and **Update all** check each candidate (read-only) and show what
 changed in the review dialog, even when every candidate keeps the same access.
-Nothing is applied until the owner confirms there. The Store's own update
-opens its update sheet the same way, after the other apps when it is part
-of **Update all**. Confirming sends one exact set of app ids, Git commits,
-source digests and access digests to the platform's update-batch owner
-(`POST /api/apps/update-batches`, Möbius with mobius-os/mobius#1843). The
-dialog follows per-app progress over the batch's event stream; closing it or
-the Store never cancels the work, and Library shows **View update progress**
-until it finishes. A lost answer resends the same batch id, so it attaches
-to the batch rather than approving a second one.
+Nothing is applied until the owner confirms there. In **Update all** the
+Store's own update goes last and does what the confirmed review showed: a
+verified release with the same access and an unbroken history installs once
+the other apps finish; any other release opens its update sheet. When the
+Store is the only update there is no dialog: **Update all** does the same at
+once. The install reloads the Store, so it runs only on Library's **Updates**
+list with no app page or dialog open; anywhere else it waits for the owner to
+come back. It also waits for an open review or results that need attention
+(a failure or a warning) to close, and for an approval whose outcome is still
+unknown. The Store runs its own update, so closing the Store before that turn
+leaves the update listed in Library. Confirming sends one exact set of app
+ids, Git commits, source digests and access digests to the platform's
+update-batch owner (`POST /api/apps/update-batches`, Möbius with
+mobius-os/mobius#1843). The dialog follows per-app progress over the batch's
+event stream; closing it or the Store never cancels the work, and Library
+shows **View update progress** until it finishes. A lost answer resends the
+same batch id, so it attaches to the batch rather than approving a second one.
 
 On a Möbius without the batch routes (its batch list answers with a generic
 404/405, or the 422 an older app route gives), the Store falls back to the
@@ -99,6 +107,9 @@ so a snapshot is never treated as install authority.
 Browse cards use the catalog's concise discovery summary when available and
 fall back to the manifest description. Summaries are capped at 52 characters
 on a word boundary; the complete manifest description remains in app details.
+The categories, and the category of every community app, come from the Store's
+server with each page of apps. `STORE_CATEGORIES` in `constants.js` is only the
+copy shown before the first page arrives; `catalog.json` places official apps.
 Catalog entries can declare a curated `collection`: **Everyday**, **Create**,
 **Explore & learn**, **Play**, or **Build & run Möbius**. Entries without one
 fall back to their audience and categories, so new apps still land somewhere

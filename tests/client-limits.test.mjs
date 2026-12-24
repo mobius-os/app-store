@@ -70,11 +70,10 @@ test('catalog text within the platform listing contract reaches the UI whole', a
 
 test('the checked-in catalog is never shortened by the Store sanitizer', async () => {
   const registry = JSON.parse(await readFile(join(root, 'catalog.json'), 'utf8'))
-  const { apps: items, communityCategories } = await withFetch(
+  const { apps: items } = await withFetch(
     async () => jsonResponse(registry),
     () => fetchCatalog('https://raw.example/catalog.json', 'owner-token'),
   )
-  assert.deepEqual(communityCategories, registry.community_categories)
   const byId = new Map(items.map(item => [item.id, item]))
   for (const entry of registry.apps) {
     const item = byId.get(entry.id)

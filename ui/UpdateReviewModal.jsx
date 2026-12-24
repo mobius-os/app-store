@@ -274,7 +274,11 @@ function ReviewEntry({ entry, locked, onRetry, onAskAgent, onResolveOne, onOpenC
 
 // The review, its confirmation and the server batch's live progress share one
 // dialog. Closing it never cancels server work; reopening shows the progress.
-export function UpdateReviewModal({ review, agentReviewing = false, onClose, onConfirm, onRetry, onResolveAll, onResolveOne, onOpenChat, onAskAgent, onOpenBatch, onAcceptHistory }) {
+// `storeFollows` says the App Store's own update follows this review:
+// 'install' (verified, same access) or 'review' (opens its own sheet).
+// `storeWaits`: the Store's turn has come, and it waits for this window to
+// close so reloading it does not erase what the window shows.
+export function UpdateReviewModal({ review, agentReviewing = false, onClose, onConfirm, onRetry, onResolveAll, onResolveOne, onOpenChat, onAskAgent, onOpenBatch, onAcceptHistory, storeFollows = null, storeWaits = false, onConfirmStore }) {
   const dialogRef = useRef(null)
   const closeRef = useRef(null)
   const openerRef = useRef(null)
@@ -293,6 +297,8 @@ export function UpdateReviewModal({ review, agentReviewing = false, onClose, onC
   const locked = applying || checking || phase === 'resolving' || agentReviewing
   const hasResults = Boolean(review.batchId) || review.applied === true || updatedCount > 0
   const cleanReview = phase === 'review' && !error && !hasResults && ready.length === entries.length && ready.length > 0
+  // Nothing else to confirm: the Store's own update is confirmed on its own.
+  const storeOnly = Boolean(storeFollows) && !storeWaits && phase === 'review' && !ready.length
   const title = checking ? 'Checking for updates'
     : phase === 'resolving' ? 'Starting resolver chat'
       : applying ? 'Updating apps'
@@ -305,9 +311,10 @@ export function UpdateReviewModal({ review, agentReviewing = false, onClose, onC
         : phase === 'resolving' ? 'Opening a resolver chat for the selected apps…'
           : hasResults ? `${updatedCount} updated · ${attentionCount} need attention${ready.length ? ` · ${ready.length} ready to confirm` : ''}.`
             : ready.length ? `Review what changed, then confirm ${ready.length === 1 ? 'this update' : `${ready.length} updates`}. Local edits stay protected; overlapping edits wait for you to resolve them.`
-              : unresolved.length && unresolved.length === entries.length ? 'Local changes must be reconciled before updating. Nothing will change.'
-                : historyChoices.length && historyChoices.length === entries.length ? `${historyChoices.length === 1 ? 'This update needs' : 'These updates need'} your decision. Your current ${historyChoices.length === 1 ? 'app stays' : 'apps stay'} unchanged.`
-                : 'No updates are ready to confirm. Your current apps stay unchanged.'
+              : storeOnly ? 'Only the App Store’s own update is ready. Your other apps stay unchanged.'
+                : unresolved.length && unresolved.length === entries.length ? 'Local changes must be reconciled before updating. Nothing will change.'
+                  : historyChoices.length && historyChoices.length === entries.length ? `${historyChoices.length === 1 ? 'This update needs' : 'These updates need'} your decision. Your current ${historyChoices.length === 1 ? 'app stays' : 'apps stay'} unchanged.`
+                    : 'No updates are ready to confirm. Your current apps stay unchanged.'
 
   const requestClose = useCallback(() => { if (!localApply) onClose() }, [localApply, onClose])
 
@@ -365,6 +372,21 @@ export function UpdateReviewModal({ review, agentReviewing = false, onClose, onC
               ) : null}
             </div>
           ) : null}
+          {storeFollows ? (
+            <p className="st-update-review-notice">
+              {storeWaits
+                ? storeFollows === 'install'
+                  ? 'The App Store updates after you close this window.'
+                  : 'The App Store’s update opens for you to review after you close this window.'
+                : storeOnly
+                  ? storeFollows === 'install'
+                    ? 'The App Store’s update is verified and keeps the same access.'
+                    : 'The App Store’s update needs your review before it installs.'
+                  : storeFollows === 'install'
+                    ? 'The App Store updates too, last, once these apps finish. That reloads the Store, so it waits while you use other parts of it.'
+                    : 'The App Store’s update opens for you to review once these apps finish, when you are on Updates.'}
+            </p>
+          ) : null}
           {entries.map(entry => (
             <ReviewEntry key={entry.item.id} entry={entry} locked={locked}
               onRetry={onRetry} onAskAgent={onAskAgent} onResolveOne={onResolveOne} onOpenChat={onOpenChat} onAcceptHistory={onAcceptHistory} />
@@ -386,6 +408,10 @@ export function UpdateReviewModal({ review, agentReviewing = false, onClose, onC
           {ready.length || phase === 'submitting' ? (
             <button type="button" className="st-btn st-btn-primary" onClick={onConfirm} disabled={locked}>
               {phase === 'submitting' ? 'Starting…' : entries.length === 1 ? 'Confirm update' : `Confirm & update · ${ready.length}`}
+            </button>
+          ) : storeOnly ? (
+            <button type="button" className="st-btn st-btn-primary" onClick={onConfirmStore} disabled={locked}>
+              {storeFollows === 'install' ? 'Update App Store' : 'Review App Store update'}
             </button>
           ) : null}
         </div>

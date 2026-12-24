@@ -43,13 +43,13 @@ test('a follow-up carries the whole brief, so a chat picked up weeks later still
   assert.doesNotMatch(next, /Please get Scorekeeper ready/)
 })
 
-test('every brief leaves the license to the owner, including "do it all"', () => {
+test('every brief leaves the license and the category to the owner, including "do it all"', () => {
   for (const brief of [
     buildListingAgentMessage({ app, problem: 'License: Choose a free license.' }),
     buildListingAgentMessage({ app, problem: '', focus: 'description' }),
     buildListingAgentMessage({ app, problem: '', followUp: true }),
   ]) {
-    assert.match(brief, /Leave the license to the owner; they choose it in the Store's listing editor\./)
+    assert.match(brief, /Leave the license and the category to the owner; they choose both in the Store's listing editor\./)
     assert.doesNotMatch(brief, /LICENSE file|question card/)
   }
   const license = buildListingAgentMessage({ app, problem: '', focus: 'license' })

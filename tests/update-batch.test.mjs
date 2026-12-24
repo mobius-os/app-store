@@ -321,6 +321,56 @@ test('without server batches each reviewed update is applied in turn through the
   assert.equal(refreshed.length, 1)
 })
 
+test('each confirmation settles once, by how its work ended rather than how one request was answered', async () => {
+  const settling = options => {
+    const settled = []
+    return { settled, ...harness({ onSettled: outcome => settled.push(outcome), ...options }) }
+  }
+  const server = settling()
+  await server.batch.check(items(1))
+  assert.deepEqual(server.settled, [], 'a review that is not confirmed settles nothing')
+  await server.batch.confirm()
+  assert.deepEqual(server.settled, ['finished'])
+  server.batch.offer(snapshot('key-1', ['updated']))
+  await server.batch.refreshSnapshot()
+  assert.deepEqual(server.settled, ['finished'], 're-reading a finished batch reports nothing new')
+
+  const refused = settling({ submit: async () => { throw httpError(503, 'Restarting.') } })
+  await refused.batch.check(items(1)); await refused.batch.confirm()
+  assert.deepEqual(refused.settled, ['refused'])
+
+  const requests = []
+  const fallback = settling({
+    onRefused: id => requests.push(id), batchesMissing: error => batchRoutesMissing(error),
+    submit: async () => { throw httpError(404, 'Not Found') },
+    applyOne: async () => ({ status: 'updated' }),
+  })
+  await fallback.batch.check(items(2)); await fallback.batch.confirm()
+  assert.deepEqual(requests, ['key-1'], 'the request itself was refused')
+  assert.deepEqual(fallback.settled, ['finished'], 'the per-app fallback finished the confirmed work')
+})
+
+test('an approval whose answer was lost settles only once its outcome is known', async () => {
+  for (const [answer, outcome] of [
+    [async payload => snapshot(payload.id, ['updated']), 'finished'],
+    [async () => { throw httpError(503, 'Restarting.') }, 'refused'],
+  ]) {
+    const settled = []
+    let requests = 0
+    const { batch } = harness({
+      onSettled: value => settled.push(value),
+      submit: async payload => { if (++requests === 1) throw new TypeError('Failed to fetch'); return answer(payload) },
+      read: async () => { throw httpError(404, 'App update batch not found.') },
+    })
+    await batch.check(items(1)); await batch.confirm()
+    await batch.refreshSnapshot()
+    assert.equal(batch.uncertain, true)
+    assert.deepEqual(settled, [], 'an unknown outcome is neither finished nor refused')
+    await batch.confirm()
+    assert.deepEqual(settled, [outcome])
+  }
+})
+
 test('failed checks keep one entry each, even with string catalog ids', async () => {
   const ids = ['voice', 'maps', 'notes', 'tasks']
   const { batch } = harness({ prepare: async item => {
