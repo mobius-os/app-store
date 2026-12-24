@@ -3301,7 +3301,7 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
 .st-cover-tools { display: flex; gap: 8px; margin-left: auto; }
 /* Icon buttons show a 36px circle; the 4px margin keeps a 44px tap area. */
 .st-cover-bar .st-icon-btn { position: relative; width: 36px; height: 36px; margin: 4px; }
-.st-cover-bar .st-icon-btn::before { content: ""; position: absolute; inset: -4px; }
+.st-cover-bar .st-icon-btn::before { content: ""; position: absolute; top: 50%; left: 50%; width: 44px; height: 44px; transform: translate(-50%, -50%); }
 /* Back, save and share are one set of round buttons with the search box's faint
    tint, in the colour that reads on the art behind them; the outline keeps the
    circle visible on black art. Where no colour reads, they carry the page's. */
