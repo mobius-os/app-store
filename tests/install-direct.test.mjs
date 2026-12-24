@@ -310,8 +310,10 @@ test("What's new starts folded, keeps the notes and history link, and resets for
     await act(async () => disclosure.querySelector('summary').click())
     assert.equal(disclosure.open, false)
     await act(async () => disclosure.querySelector('summary').click())
+    doc.querySelector('.st-scroll.is-detail').scrollTop = 900
     await show({ ...item, id: 'another-app', manifest_url: undefined,
       community: { repository_update: { commit_sha: '1234567890abcdef' } } })
+    assert.equal(doc.querySelector('.st-scroll.is-detail').scrollTop, 0, 'a new app opens at its own cover')
     disclosure = doc.querySelector('.st-whats-new')
     assert.equal(disclosure.open, false, 'a new app does not inherit the previous app’s expanded section')
     assert.match(disclosure.querySelector('.st-wn-note').textContent, /1234567/)

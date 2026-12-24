@@ -2593,8 +2593,24 @@ export default function App({ appId, token }) {
     }
   }, [detail, activeCollection])
 
-  // Back from a Library route returns an app page to where it was scrolled.
   const detailOpen = Boolean(detail)
+  // On an app page the cover runs up behind the header (the title bar on a
+  // phone), so the page needs to know how tall it is. See "Header over the
+  // cover" in theme.js.
+  const headerRef = useRef(null)
+  const [headerOver, setHeaderOver] = useState(null)
+  useLayoutEffect(() => {
+    const header = headerRef.current
+    if (!detailOpen || !header) return undefined
+    const measure = () => header.parentElement.style.setProperty('--st-head', `${header.offsetHeight}px`)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(header)
+    return () => observer.disconnect()
+  }, [detailOpen, phone, barsHidden])
+  const overCover = detail ? headerOver || 'page' : undefined
+
+  // Back from a Library route returns an app page to where it was scrolled.
   useLayoutEffect(() => {
     if (!detailOpen || detailReturnScrollRef.current == null) return
     const scroller = document.querySelector('.st-scroll.is-detail')
@@ -3516,7 +3532,7 @@ export default function App({ appId, token }) {
           installError={cardErrors[detail.id]}
           canRetryInstall={!!cardErrorRetries[detail.id]}
           onBack={backDetail}
-          showBack={!(phone && barsHidden)}
+          onHeaderOver={setHeaderOver}
           onInstall={handleInstall}
           actionsLoading={Boolean(detailActionLoading)}
           libraryRoute={libraryRouteFor(detail.id)}
@@ -3653,7 +3669,7 @@ export default function App({ appId, token }) {
                   onChange={(event) => enterSearch(event.target.value)}
                   onFocus={() => setSearchFocused(true)}
                   onClick={() => setSearchFocused(true)}
-                  placeholder="Search Store"
+                  placeholder="Search"
                   autoComplete="off"
                   spellCheck={false}
                 />
@@ -3700,10 +3716,10 @@ export default function App({ appId, token }) {
     <div className="st-root" {...ownerInteraction}>
       <style>{CSS}</style>
       <h1 className="st-sr-only">App Store</h1>
-      {/* The shell owns the menu; Store supplies the title and, on detail, Back.
+      {/* The shell owns the menu; Store supplies the title.
           When the shell declines immersive mode it already supplies the bar. */}
       {phone && barsHidden ? (
-        <div className={`st-phonebar${menuVisible ? ' has-shell-menu' : ''}`}>
+        <div className={`st-phonebar${menuVisible ? ' has-shell-menu' : ''}`} ref={headerRef} data-over={overCover}>
           <div className="st-storebar">
             <div className="st-storebar-start">
               {!menuVisible ? (
@@ -3716,15 +3732,11 @@ export default function App({ appId, token }) {
               <img src={`/api/apps/${appId}/icon?size=64`} alt="" width={26} height={26} />
               <span>App Store</span>
             </div>
-            <div className="st-storebar-end">
-              {detail ? <button type="button" className="st-backlink" onClick={backDetail}>
-                <ChevronLeft width={18} height={18} aria-hidden="true" /> Back
-              </button> : null}
-            </div>
           </div>
         </div>
       ) : null}
-      {phone || creatorOpen ? null : <div className="st-header" data-compact-menu={menuVisible || undefined}>
+      {phone || creatorOpen ? null : <div className="st-header" data-compact-menu={menuVisible || undefined} ref={headerRef}
+        data-over={overCover}>
         <div className="st-title-row">
           <div className="st-store-brand">
             <img

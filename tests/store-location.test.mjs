@@ -1341,7 +1341,7 @@ test('a category page stays current past the browse window, and a creator opened
     await click(doc.querySelector('[aria-label="4 stars"]'))
     await click(button('Post review'))
     await until(() => text().includes('1 rating'))
-    await click(button('Back'))
+    await click(doc.querySelector('.st-backlink[aria-label="Back"]'))
     await click(open('Late Lab'))
     assert.ok(text().includes('1 rating'), 'the posted rating is still there')
 
