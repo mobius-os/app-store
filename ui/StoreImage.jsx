@@ -84,7 +84,8 @@ export function storeAssetUrls(item, logicalPath) {
       urls.push(`${item.local_asset_base}${source.slice('static/'.length)}`)
     }
   }
-  if (item?.raw_base) urls.push(`${item.raw_base}${source}`)
+  const base = item?.picture_base || item?.raw_base
+  if (base) urls.push(`${base}${source}`)
   const github = githubRawAssetUrl(item, source)
   if (github) urls.push(github)
   return urls

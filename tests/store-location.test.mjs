@@ -1487,7 +1487,11 @@ test('host Back cancels a Library highlight that still awaits ownership', async 
 
 test('without its server the Store shows the saved apps, and a first visit says so and tries again', async () => {
   let down = true
-  const respond = path => (down && (path === 'official-apps' || path.startsWith('/api/community/')) ? json({}, 503) : undefined)
+  const source = { id: 'news', url: 'https://raw.githubusercontent.com/mobius-os/app-news/main/mobius.json' }
+  const respond = path => {
+    if (path === '/api/apps/') return json([{ id: 5, name: 'News', version: '1.0.0', manifest_url: source.url, source_manifest: source }])
+    return down && (path === 'official-apps' || path.startsWith('/api/community/')) ? json({}, 503) : undefined
+  }
   const saved = await mountStore(fakeNav({ tab: 'browse', category: 'all' }), respond)
   try {
     await until(() => saved.dom.window.document.querySelector('[aria-label="Notes — open details"]'), 'a saved app')
@@ -1496,9 +1500,27 @@ test('without its server the Store shows the saved apps, and a first visit says 
   const first = await mountStore(fakeNav({ tab: 'browse', category: 'all' }), respond, undefined, { 'store:official-apps:v1': '[]' })
   try {
     const page = first.dom.window.document
-    await until(() => /The Store can’t be reached/.test(page.body.textContent), 'the first visit to say why it is empty')
+    // Also with an app installed: it is not passed off as one of the Store's picks.
+    await until(() => page.querySelector('.st-empty-title')?.textContent === 'The Store can’t be reached', 'the first visit to say why it is empty')
+    await first.intent('app:voice')
+    await until(() => /The Store can’t be reached. Check your connection and try again/.test(page.querySelector('.st-root').textContent), 'a link to say the same')
+    await act(async () => page.querySelector('#st-tab-library').click())
     down = false
     await act(async () => first.dom.window.dispatchEvent(new first.dom.window.Event('online')))
+    await act(async () => page.querySelector('#st-tab-browse').click())
     await until(() => page.querySelector('[aria-label="Notes — open details"]'), 'our apps once the server answers')
   } finally { await first.close() }
+})
+
+test('a link to the registry id of one of our own apps opens it', async () => {
+  const row = OFFICIAL_ROWS.find(item => item.manifest.id === 'notes')
+  // The catalog this Store holds does not have it yet.
+  const view = await mountStore(fakeNav({ tab: 'browse', category: 'all' }), path => {
+    if (path === 'official-apps') return json({ items: OFFICIAL_ROWS.filter(item => item !== row) })
+    if (path === `/api/community/apps/${row.id}`) return json(row)
+  }, undefined, { 'store:official-apps:v1': '[]' })
+  try {
+    await view.intent(`app:community:${row.id}`)
+    await until(() => view.dom.window.document.querySelector('.st-dh-name')?.textContent === 'Notes', 'its page')
+  } finally { await view.close() }
 })

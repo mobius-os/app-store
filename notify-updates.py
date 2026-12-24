@@ -46,15 +46,21 @@ OFFICIAL_REPOSITORY = re.compile(r"^mobius-os/[A-Za-z0-9_.-]+$", re.I)
 PREVIOUS_REPOSITORIES = {"social": ["hamzamerzic/app-social"]}
 
 
+def listed_rows(payload) -> list[dict]:
+  """The rows of a registry answer, whatever shape it came in."""
+  found = payload.get("items") if isinstance(payload, dict) else payload
+  return [row for row in found if isinstance(row, dict)] if isinstance(found, list) else []
+
+
 def official_items():
   """Every official app's listing, or none when the registry can't be read:
   an install that tracks a branch is then checked against its own source."""
   try:
-    payload = request("GET", "/api/community/apps?q=mobius-os&limit=100&offset=0") or {}
+    rows = listed_rows(request("GET", "/api/community/apps?q=mobius-os&limit=100&offset=0"))
   except (OSError, ValueError):
     return []
   items = []
-  for row in filter(lambda row: isinstance(row, dict), payload.get("items") or []):
+  for row in rows:
     repository = str(row.get("repository") or "")
     manifest = row.get("manifest") if isinstance(row.get("manifest"), dict) else {}
     if OFFICIAL_REPOSITORY.match(repository) and manifest.get("id"):
@@ -252,9 +258,7 @@ def community_candidate_url(app, listings, rows) -> str:
   if not repository or not manifest_id:
     return ""
   query = urllib.parse.urlencode({"q": manifest_id, "limit": "50", "offset": "0"})
-  payload = request("GET", f"/api/community/apps?{query}") or {}
-  found = payload if isinstance(payload, list) else payload.get("items") if isinstance(payload, dict) else []
-  for item in filter(None, map(community_item, found if isinstance(found, list) else [])):
+  for item in filter(None, map(community_item, listed_rows(request("GET", f"/api/community/apps?{query}")))):
     item_repository = item["repository"].lower() if REPOSITORY_NAME.match(item["repository"]) else (
       repository_identity(canonical_identity_key(item["manifest_url"], item["manifest"].get("id") or item["id"]))
     )

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { loadOfficialApps, savedOfficialApps } from '../api.js'
 import {
   appLifecycleFor, catalogCategory, communityCatalogItems, communityFeedbackOf, findInstalled, mergeOfficialCommunityFeedback,
-  newestPublications, resolveCatalogItemIntent,
+  newestPublications, resolveCatalogItemIntent, resolveSavedApps,
 } from '../domain.js'
 import { OFFICIAL_ROWS, officialItems, officialRow } from './official-apps.mjs'
 
@@ -14,6 +14,7 @@ test('one of our own apps keeps the short id and the main-branch source installs
   assert.equal(notes.id, 'notes')
   assert.equal(notes.manifest_url, 'https://raw.githubusercontent.com/mobius-os/app-notes/main/mobius.json')
   assert.equal(notes.raw_base, 'https://raw.githubusercontent.com/mobius-os/app-notes/main/')
+  assert.equal(notes.picture_base, `https://raw.githubusercontent.com/mobius-os/app-notes/${'a'.repeat(40)}/`, 'pictures match the listed version')
   assert.equal(notes.community, undefined, 'it installs like it always did, not as a community app')
   assert.deepEqual(notes.categories, ['Writing'])
   assert.equal(workout.id, 'gym', 'saved apps and links still name Workout by its old id')
@@ -25,6 +26,13 @@ test('one of our own apps keeps the short id and the main-branch source installs
 
 test('a link finds Workout by either of its ids', () => {
   for (const id of ['gym', 'workout']) assert.equal(resolveCatalogItemIntent(officialItems(), id).item.name, 'Workout')
+})
+
+test('while our apps can’t be read, a missing one is unreachable, not gone', () => {
+  assert.equal(resolveSavedApps(['notes'], [], {}, { unreachable: true }).status, 'failed')
+  assert.equal(resolveSavedApps(['notes'], [], {}).status, 'ready')
+  assert.match(resolveCatalogItemIntent([], 'voice', [], { unreachable: true }).toast.message, /can’t be reached/)
+  assert.match(resolveCatalogItemIntent([], 'voice').toast.message, /not available/)
 })
 
 test('only a repository of ours makes an official app, whatever a listing says about itself', () => {
@@ -75,6 +83,10 @@ test('the Store asks for all our apps at once and keeps the answer for the next 
 
     globalThis.fetch = async () => new Response(JSON.stringify({ items: [] }), { status: 200, headers: { 'content-type': 'application/json' } })
     await assert.rejects(loadOfficialApps('token'), /no official apps/)
+    let failures = 2
+    globalThis.fetch = async () => failures-- > 0 ? new Response('{}', { status: 503 })
+      : new Response(JSON.stringify({ items: OFFICIAL_ROWS }), { status: 200, headers: { 'content-type': 'application/json' } })
+    assert.equal((await loadOfficialApps('token', { retryDelayMs: 1 })).length, OFFICIAL_ROWS.length, 'a short outage is tried again')
     assert.equal(savedOfficialApps().length, OFFICIAL_ROWS.length, 'an empty answer never replaces the saved apps')
     kept.set('store:official-apps:v1', '{broken')
     assert.deepEqual(savedOfficialApps(), [])

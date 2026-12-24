@@ -89,10 +89,22 @@ export function savedOfficialApps() {
 }
 
 export async function loadOfficialApps(token, opts = {}) {
-  const { items } = await withReadDeadline(opts, ({ signal }) => loadCommunityWindow(
-    params => loadCommunityApps(token, { ...params, query: 'mobius-os', signal }),
-    { limit: 100, target: Infinity },
-  ))
+  const retries = opts.retries ?? 2
+  const delayMs = opts.retryDelayMs ?? 350
+  const { items } = await withReadDeadline(opts, async ({ signal, wait }) => {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await loadCommunityWindow(
+          params => loadCommunityApps(token, { ...params, query: 'mobius-os', signal }),
+          { limit: 100, target: Infinity },
+        )
+      } catch (error) {
+        const retryable = retryableFetchStatus(error?.status) || retryableFetchError(error)
+        if (signal.aborted || !retryable || attempt === retries
+          || !await wait(retryDelay(null, attempt, delayMs))) throw error
+      }
+    }
+  })
   const official = items.filter(isOfficialItem)
   if (!official.length) throw new Error('The Store returned no official apps.')
   try { window.localStorage.setItem(OFFICIAL_APPS_KEY, JSON.stringify(official)) } catch {}

@@ -79,7 +79,6 @@ import {
   sortCatalogForDisplay,
   storeListingLink,
   updateCandidateUrlsByInstalledId,
-  installedCatalogItemId,
   installedCommunityListingLookups,
   resolveInstalledCommunityListings,
   mergeInstalledCommunityListings,
@@ -945,8 +944,8 @@ export default function App({ appId, token }) {
     catalogRef.current = official
     setCatalog(official)
     // An app page opened from the saved copy takes the listing in place.
-    const listed = new Map(official.map(item => [item.id, item.manifest]))
-    setDetail(current => listed.has(current?.id) ? { ...current, manifest: listed.get(current.id) } : current)
+    const listed = new Map(official.map(({ id, manifest, picture_base }) => [id, { manifest, picture_base }]))
+    setDetail(current => listed.has(current?.id) ? { ...current, ...listed.get(current.id) } : current)
   }, [token])
 
   // Initial fetch: Möbius's own apps + installed apps.
@@ -1154,15 +1153,18 @@ export default function App({ appId, token }) {
   }, [openCategory, communityHasMore, communityReads, token])
   const wholeCategory = openCategory && communityHasMore && categoryListings.id === openCategory ? categoryListings.items : null
 
-  // Only a first visit has no saved apps to show meanwhile.
-  const storeUnreachable = !query.trim() && !!communityError && catalogLoadError
+  // Our own apps could not be read and this device has no saved copy of them,
+  // so one that is missing is unknown, not gone.
+  const officialUnread = catalogLoadError && !catalog.length
+  // Nothing from the Store at all: say so, rather than fill Discover with the
+  // apps installed here.
+  const storeUnreachable = discoveryTab && !query.trim() && officialUnread && !!communityError && !communityCatalog.length
 
   const refreshCommunityRef = useRef(refreshCommunity)
   useLayoutEffect(() => { refreshCommunityRef.current = refreshCommunity }, [refreshCommunity])
   useEffect(() => {
-    if (!DISCOVERY_TABS.has(tab)) return undefined
     return watchCatalogFreshness(() => {
-      refreshCommunityRef.current({ background: true })
+      if (discoveryTab) refreshCommunityRef.current({ background: true })
       if (!catalogRef.current.length) refreshOfficialApps()
     })
   }, [discoveryTab, refreshOfficialApps])
@@ -2568,9 +2570,9 @@ export default function App({ appId, token }) {
   // Discover, Apps, Games or Search.
   const discoveryCatalog = useMemo(() => {
     const listedAppIds = new Set(listedCatalog.map(item => findInstalled(installed, item)?.id))
-    const privateItemIds = new Set([...privateSharing.sharedBy.keys()].map(installedCatalogItemId))
+    const privateAppIds = new Set([...privateSharing.sharedBy.keys()].map(String))
     return dedupeCatalogDiscovery(displayCatalog.filter(item => (
-      !privateItemIds.has(item.id)
+      !privateAppIds.has(String(item.installed_app_id))
       && (item.collection !== 'other-installed' || !listedAppIds.has(findInstalled(installed, item)?.id))
     )))
   }, [displayCatalog, installed, listedCatalog, privateSharing.sharedBy])
@@ -2962,8 +2964,8 @@ export default function App({ appId, token }) {
   const [savedLookups, setSavedLookups] = useState({})
   const savedReadsRef = useRef(new Set())
   const savedApps = useMemo(
-    () => resolveSavedApps(savedIds, displayCatalog, savedLookups, { catalogHydrated }),
-    [savedIds, displayCatalog, savedLookups, catalogHydrated],
+    () => resolveSavedApps(savedIds, displayCatalog, savedLookups, { catalogHydrated, unreachable: officialUnread }),
+    [savedIds, displayCatalog, savedLookups, catalogHydrated, officialUnread],
   )
   useEffect(() => {
     if (!savedOpen) return
@@ -2977,7 +2979,7 @@ export default function App({ appId, token }) {
       if (savedReadsRef.current.has(id)) continue
       savedReadsRef.current.add(id)
       loadCommunityApp(token, id.slice('community:'.length))
-        .then((row) => communityCatalogItems([row]).find((item) => item.id === id) || 'gone',
+        .then((row) => communityCatalogItems([row])[0] || 'gone',
           (error) => error?.status === 404 ? 'gone' : 'failed')
         .then((result) => {
           savedReadsRef.current.delete(id)
@@ -3196,8 +3198,8 @@ export default function App({ appId, token }) {
   }, [intentDestination, tab, category, shelfCategories, query, activeCollection, detail?.id, libraryHighlight?.itemId])
 
   const destinationResolution = useMemo(() =>
-    resolveCatalogItemIntent(displayCatalog, intentDestination?.itemId, installed),
-  [displayCatalog, intentDestination?.itemId, installed])
+    resolveCatalogItemIntent(displayCatalog, intentDestination?.itemId, installed, { unreachable: officialUnread }),
+  [displayCatalog, intentDestination?.itemId, installed, officialUnread])
 
   useEffect(() => {
     // An intent is a one-shot command. Metadata refreshes may make a waiting
@@ -3258,7 +3260,8 @@ export default function App({ appId, token }) {
         if (lookup) {
           try {
             const row = await loadCommunityApp(token, destination.itemId.slice('community:'.length), { signal })
-            item = communityCatalogItems([row]).find(candidate => candidate.id === destination.itemId)
+            // One of our own apps answers under its short id.
+            item = communityCatalogItems([row])[0]
             if (!item?.manifest && !destination.collectionId) return
           } catch (error) {
             if (signal.aborted || (error.status !== 404 && !destination.collectionId)) return
@@ -3887,7 +3890,7 @@ export default function App({ appId, token }) {
                       </button>
                     ) : null}
                     appId={appId}
-                    items={tab === 'library' ? libraryCatalog : visibleCatalog}
+                    items={tab === 'library' ? libraryCatalog : storeUnreachable ? [] : visibleCatalog}
                     installed={installed}
                     updateChecks={updateChecks}
                     onPick={item => { if (!item.manifest) return; if (query.trim()) rememberSearch(query); openDetailFromPage(item) }}

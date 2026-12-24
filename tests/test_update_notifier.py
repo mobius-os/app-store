@@ -64,6 +64,13 @@ class UpdateNotifierTests(unittest.TestCase):
       7: "https://raw.githubusercontent.com/mobius-os/app-notes/main/mobius.json",
     })
 
+  def test_an_answer_of_another_shape_never_stops_the_daily_run(self):
+    app = {"id": 7, "manifest_url": None, "package_id": "urn:uuid:notes", "source_manifest": {"id": "notes"}}
+    row = {"id": "app_notes", "repository": "mobius-os/app-notes", "manifest": {"id": "notes", "package_id": "urn:uuid:notes"}}
+    self.assertEqual(list(official_candidate_urls([app], [row])), [7])
+    for answer in ("busy", {"items": "busy"}, {"items": [None, 3]}, None):
+      self.assertEqual(official_candidate_urls([app], answer), {})
+
   def test_scheduled_check_uses_live_candidate_after_official_id_rename(self):
     workout_url = "https://raw.githubusercontent.com/mobius-os/app-workout/main/mobius.json"
     expected_query = urllib.parse.urlencode({"manifest_url": workout_url})

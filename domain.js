@@ -51,7 +51,7 @@ export function installedCatalogItemId(appId) {
   return `other-installed-${appId}`
 }
 
-export function resolveCatalogItemIntent(catalog, itemId, installed = []) {
+export function resolveCatalogItemIntent(catalog, itemId, installed = [], { unreachable = false } = {}) {
   // Installed aliases survive becoming represented by a registry listing.
   const app = installed.find(row => installedCatalogItemId(row.id) === itemId)
   const item = Array.isArray(catalog)
@@ -63,7 +63,9 @@ export function resolveCatalogItemIntent(catalog, itemId, installed = []) {
   if (!item) {
     return {
       action: 'unavailable',
-      toast: { kind: 'error', message: 'That app is not available in this catalog.' },
+      toast: { kind: 'error', message: unreachable
+        ? 'The Store can’t be reached. Check your connection and try again.'
+        : 'That app is not available in this catalog.' },
     }
   }
   if (!item.manifest) {
@@ -321,13 +323,22 @@ export function otherInstalledCatalogItems(
   }
 
   const items = []
+  // Until our own listings can be read, an installed app of ours keeps the id
+  // its listing will have, so Saved, collections and links still find it.
+  const unread = !catalog?.length
+  const used = new Set()
   for (const app of sourceBackedInstalledApps(installed, { excludeAppIds })) {
     if (representedAppIds.has(app.id)) continue
     const manifestId = app.source_manifest.id
     const manifestUrl = app.source_manifest.url
     if (!manifestId || !manifestUrl) continue
+    const listedId = unread && trustedCatalogRepoBase(canonicalIdentityKey(manifestUrl, manifestId))
+      ? officialItemId(manifestId) : ''
+    const id = listedId && !used.has(listedId) ? listedId : installedCatalogItemId(app.id)
+    used.add(id)
     items.push({
-      id: installedCatalogItemId(app.id),
+      id,
+      installed_app_id: app.id,
       source_manifest: app.source_manifest,
       collection: 'other-installed',
       manifest_url: manifestUrl,
@@ -509,7 +520,7 @@ export function findInstalled(installed, item) {
     // This row was generated from a specific installed source, not a catalog
     // listing. Hydrating its display manifest cannot change which app it is.
     const source = item.source_manifest
-    return installed.find(app => installedCatalogItemId(app.id) === item.id
+    return installed.find(app => app.id === item.installed_app_id
       && app.source_manifest?.id === source.id && app.source_manifest?.url === source.url) || null
   }
   const itemPackageId = packageIdentity(item)
@@ -1372,14 +1383,21 @@ const OFFICIAL_REPOSITORY = /^mobius-os\/[A-Za-z0-9_.-]+$/i
 const OFFICIAL_ITEM_IDS = { workout: 'gym' }
 const PREVIOUS_REPOSITORIES = { social: ['hamzamerzic/app-social'] }
 
+function officialItemId(manifestId) {
+  return OFFICIAL_ITEM_IDS[manifestId] || manifestId
+}
+
 function officialItem({ community, ...item }) {
   const manifestId = String(item.manifest?.id || '')
   const rawBase = `https://raw.githubusercontent.com/${item.repository}/main/`
   return {
     ...item,
-    id: OFFICIAL_ITEM_IDS[manifestId] || manifestId,
+    id: officialItemId(manifestId),
     manifest_url: `${rawBase}mobius.json`,
     raw_base: rawBase,
+    // Pictures come from the version the listing describes: main may have
+    // renamed one since.
+    picture_base: item.raw_base,
     collection: 'official',
     categories: Array.isArray(item.manifest?.categories) ? item.manifest.categories : [],
     previous_repositories: PREVIOUS_REPOSITORIES[manifestId] || [],
@@ -2099,8 +2117,9 @@ export function libraryCollections(items, lifecycleById) {
 // community app outside that window, from its by-id read in `lookups` (an
 // item, 'gone' or 'failed'). `toRead` lists the community ids still to read.
 // A listing that is gone is neither shown nor counted, but its id stays
-// saved, so a failed read never loses it.
-export function resolveSavedApps(savedIds, catalog, lookups = {}, { catalogHydrated = true } = {}) {
+// saved, so a failed read never loses it. `unreachable` says our own apps
+// could not be read, so one that is missing is not gone.
+export function resolveSavedApps(savedIds, catalog, lookups = {}, { catalogHydrated = true, unreachable = false } = {}) {
   const byId = new Map(catalog.map(item => [item.id, item]))
   const items = []
   const toRead = []
@@ -2113,7 +2132,7 @@ export function resolveSavedApps(savedIds, catalog, lookups = {}, { catalogHydra
     else if (listed) continue
     else if (id.startsWith('community:') && !lookups[id]) toRead.push(id)
     else if (!id.startsWith('community:') && !catalogHydrated) waiting = true
-    else if (lookups[id] === 'failed') failed = true
+    else if (lookups[id] === 'failed' || (unreachable && !id.startsWith('community:'))) failed = true
   }
   return { items, toRead, status: toRead.length || waiting ? 'loading' : failed ? 'failed' : 'ready' }
 }

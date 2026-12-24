@@ -789,7 +789,8 @@ test('a failed registry read keeps the saved copy the card painted with, and sti
     return json({ update_available: false, pending_update_state: 'none' })
   }, { officialStatus: 503 })
   try {
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
+    // The check follows the last quick retry of the registry read.
+    for (let i = 0; i < 100 && !checks.length; i += 1) await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
     await view.library()
     assert.equal(checks.length, 1)
     assert.equal(view.voiceAction(), 'Voice — ready')

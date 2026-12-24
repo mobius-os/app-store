@@ -167,7 +167,7 @@ export function hasFeatureArt(item) { return !!artFor(item) }
 export function FeatureCard({ item, kicker, token, onPick, actionProps, libraryRoute, onOpenLibraryRoute }) {
   const art = artFor(item)
   const [artSettled, setArtSettled] = useState('')
-  const artKey = `${item.raw_base || ''}:${art}`
+  const artKey = `${item.picture_base || item.raw_base || ''}:${art}`
   const artLoaded = useCallback(() => setArtSettled(artKey), [artKey])
   const name = storeDisplayName(item.manifest?.name || item.name)
   // The card follows the same tap, button and seal rules as browse rows: a

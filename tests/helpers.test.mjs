@@ -789,6 +789,7 @@ test('published apps outside the catalog stay usable and updatable without false
 
   assert.deepEqual(otherInstalledCatalogItems([linked, curated], catalog), [{
     id: 'other-installed-34',
+    installed_app_id: 34,
     source_manifest: {
       id: 'linked-app',
       url: 'https://example.test/apps/linked/mobius.json',
@@ -1129,8 +1130,10 @@ test('otherInstalledCatalogItems can fall back to a stable installed identity ou
   }]
 
   assert.deepEqual(otherInstalledCatalogItems(installed, communityCatalog), [])
-  const [fallback] = otherInstalledCatalogItems(installed, [])
-  assert.equal(fallback.id, 'other-installed-119')
+  const [fallback, copy] = otherInstalledCatalogItems([...installed, { ...installed[0], id: 120 }], [])
+  assert.equal(fallback.id, 'social', 'one of ours keeps its listing id while no listing can be read')
+  assert.equal(copy.id, 'other-installed-120', 'and only one app can have it')
+  assert.equal(otherInstalledCatalogItems(installed, [{ id: 'notes' }])[0].id, 'other-installed-119', 'an app we do not list has none')
   assert.equal(findInstalled(installed, { ...fallback, manifest: { id: 'moved', package_id: 'changed' } }), installed[0])
 })
 
