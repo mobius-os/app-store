@@ -64,7 +64,8 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
   }, [uninstalledApp?.expires_at])
   const recovery = recoveryNote(uninstalledApp, clock)
   const m = capabilityReview?.preview?.manifest || item.manifest
-  const reviewedItem = m === item.manifest ? item : { ...item, manifest: m }
+  // The checked manifest is main's, and so are the pictures it names.
+  const reviewedItem = m === item.manifest ? item : { ...item, manifest: m, picture_base: undefined }
   const downloadSize = formatDownloadSize(capabilityReview?.preview?.download_bytes)
   const detailCategory = storeCategory(catalogCategory(item))
   const detailFeedback = communityFeedbackOf(item)

@@ -1158,7 +1158,7 @@ export default function App({ appId, token }) {
   const officialUnread = catalogLoadError && !catalog.length
   // Nothing from the Store at all: say so, rather than fill Discover with the
   // apps installed here.
-  const storeUnreachable = discoveryTab && !query.trim() && officialUnread && !!communityError && !communityCatalog.length
+  const storeUnreachable = discoveryTab && !query.trim() && officialUnread && !communityCatalog.length
 
   const refreshCommunityRef = useRef(refreshCommunity)
   useLayoutEffect(() => { refreshCommunityRef.current = refreshCommunity }, [refreshCommunity])

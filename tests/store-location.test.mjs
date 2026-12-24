@@ -1497,7 +1497,9 @@ test('without its server the Store shows the saved apps, and a first visit says 
     await until(() => saved.dom.window.document.querySelector('[aria-label="Notes — open details"]'), 'a saved app')
   } finally { await saved.close() }
 
-  const first = await mountStore(fakeNav({ tab: 'browse', category: 'all' }), respond, undefined, { 'store:official-apps:v1': '[]' })
+  // Browsing hangs here instead of failing: the Store says so without waiting for it.
+  const hanging = path => (down && path.startsWith('/api/community/apps?') ? new Promise(() => {}) : respond(path))
+  const first = await mountStore(fakeNav({ tab: 'browse', category: 'all' }), hanging, undefined, { 'store:official-apps:v1': '[]' })
   try {
     const page = first.dom.window.document
     // Also with an app installed: it is not passed off as one of the Store's picks.
