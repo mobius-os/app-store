@@ -2607,8 +2607,8 @@ button.st-dh-dev:hover { text-decoration: underline; }
 .st-libtabs-frame[data-overflow-before]::before, .st-libtabs-frame[data-overflow-after]::after {
   content: ""; pointer-events: none; position: absolute; z-index: 2; inset-block: 0; width: 18px;
 }
-.st-libtabs-frame[data-overflow-before]::before { left: 0; background: linear-gradient(to right, var(--bg), transparent); }
-.st-libtabs-frame[data-overflow-after]::after { right: 0; background: linear-gradient(to left, var(--bg), transparent); }
+.st-libtabs-frame[data-overflow-before]::before { left: -4px; background: linear-gradient(to right, var(--bg), transparent); }
+.st-libtabs-frame[data-overflow-after]::after { right: -4px; background: linear-gradient(to left, var(--bg), transparent); }
 /* Bubbles: they pick which of your apps the page shows. The row stays one line and
    scrolls sideways; its padding keeps focus rings and touch areas unclipped. */
 .st-libtabs {
