@@ -19,7 +19,7 @@
     "reads": true,
     "writes": "none",
     "execution": "partial",
-    "reads_detail": "The bundled catalog and validated manifest snapshots remain browsable offline. Shared listings, installs, updates, publishing, and source checks require a connection and stay disabled when installed state cannot be verified."
+    "reads_detail": "Möbius's own apps stay browsable offline once this device has loaded them. Shared listings, installs, updates, publishing, and source checks require a connection and stay disabled when installed state cannot be verified."
   },
   "permissions": {
     "cross_app_access": "none",
@@ -46,7 +46,6 @@
     "theme.js",
     "domain.js",
     "api.js",
-    "manifest-snapshots.js",
     "ui/nearView.js",
     "ui/phoneChrome.js",
     "ui/IconBox.jsx",
@@ -96,30 +95,5 @@
     "ui/usePrivateSharing.js",
     "ui/PrivateInvites.jsx",
     "ui/PrivateShareSheet.jsx"
-  ],
-  "static_assets": {
-    "previews/artifacts-screen.webp": "listing-assets/artifacts-screen.webp",
-    "previews/beat-machine-hero.webp": "listing-assets/beat-machine-hero.webp",
-    "previews/beat-machine-screen.webp": "listing-assets/beat-machine-screen.webp",
-    "previews/connect-hero.webp": "listing-assets/connect-hero.webp",
-    "previews/connect-screen.webp": "listing-assets/connect-screen.webp",
-    "previews/connections-screen.webp": "listing-assets/connections-screen.webp",
-    "previews/cuberun-screen.webp": "listing-assets/cuberun-screen.webp",
-    "previews/habits-screen.webp": "listing-assets/habits-screen.webp",
-    "previews/integrations-suggestions-screen.webp": "listing-assets/integrations-suggestions-screen.webp",
-    "previews/maps-hero.webp": "listing-assets/maps-hero.webp",
-    "previews/maps-screen.webp": "listing-assets/maps-screen.webp",
-    "previews/news-screen.webp": "listing-assets/news-screen.webp",
-    "previews/notes-screen.webp": "listing-assets/notes-screen.webp",
-    "previews/openrouter-home-screen.webp": "listing-assets/openrouter-home-screen.webp",
-    "previews/openrouter-models-screen.webp": "listing-assets/openrouter-models-screen.webp",
-    "previews/openrouter-picker-screen.webp": "listing-assets/openrouter-picker-screen.webp",
-    "previews/openrouter-rankings-screen.webp": "listing-assets/openrouter-rankings-screen.webp",
-    "previews/skills-screen.webp": "listing-assets/skills-screen.webp",
-    "previews/tandem-screen.webp": "listing-assets/tandem-screen.webp",
-    "previews/tasks-screen.webp": "listing-assets/tasks-screen.webp",
-    "previews/voice-hero.webp": "listing-assets/voice-hero.webp",
-    "previews/voice-screen.webp": "listing-assets/voice-screen.webp",
-    "previews/workflows-screen.webp": "listing-assets/workflows-screen.webp"
-  }
+  ]
 }

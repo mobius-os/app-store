@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { MANIFEST_SNAPSHOTS } from '../manifest-snapshots.js'
+import { isOfficialRead, OFFICIAL_ROWS, officialRow, SAVED_OFFICIAL_APPS } from './official-apps.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const buildDir = join(here, '.build-managed-event-runtime')
@@ -42,9 +42,10 @@ function installed(version = '1.0.0') {
   }]
 }
 
-async function mount(fetchApps, { catalog = [], hidden = false, catalogGate = null, manifestStatus = 200,
+async function mount(fetchApps, { official = OFFICIAL_ROWS, hidden = false, officialGate = null, officialStatus = 200,
   selfCheck = () => json({}, 404), community = null, communityFetch = null, location = null } = {}) {
   const dom = new JSDOM('<div id="root"></div>', { url: 'https://store.test/' })
+  for (const [key, value] of Object.entries(SAVED_OFFICIAL_APPS)) dom.window.localStorage.setItem(key, value)
   const keys = ['window', 'document', 'HTMLElement', 'ResizeObserver', 'fetch', 'IS_REACT_ACT_ENVIRONMENT']
   const old = Object.fromEntries(keys.map(key => [key, globalThis[key]]))
   const parent = {}
@@ -52,7 +53,6 @@ async function mount(fetchApps, { catalog = [], hidden = false, catalogGate = nu
   Object.defineProperty(dom.window.document, 'visibilityState', { value: 'hidden', configurable: true })
   const signals = []
   const uninstalledReads = []
-  const manifests = []
   const batchSnapshots = new Map()
   const batchPayloads = []
   // The Store's own storage record and sidebar badge (library-updates.js).
@@ -83,6 +83,10 @@ async function mount(fetchApps, { catalog = [], hidden = false, catalogGate = nu
       if (path === '/api/models') return json({ providers: { codex: [{ id: 'test-agent', label: 'Test agent', effort_levels: ['high'] }] } })
       if (path === '/api/owner/model-prefs') return json({ selected_agent: { provider: 'codex', model: 'test-agent', effort: 'high' } })
       if (path === '/api/auth/providers/status') return json({ codex: { configured: true } })
+      if (isOfficialRead(path)) {
+        await officialGate
+        return json({ items: official }, officialStatus)
+      }
       if (communityFetch && path.startsWith('/api/community/apps')) {
         const answer = communityFetch(path)
         if (answer) return answer
@@ -125,17 +129,6 @@ async function mount(fetchApps, { catalog = [], hidden = false, catalogGate = nu
       if (path.startsWith('/api/apps/999/update-check')) return selfCheck()
       if (path === '/api/apps/' || path === '/api/apps/install' || path === '/api/apps/conflict-resolver-batch' || (/^\/api\/apps\/\d+\/update-candidate-preview/.test(path) && !path.startsWith('/api/apps/999/'))
         || (/^\/api\/apps\/\d+\/update-check/.test(path) && !path.startsWith('/api/apps/999/'))) return fetchApps(path, options)
-      if (path.startsWith('/api/proxy?')) {
-        const remote = decodeURIComponent(path.split('url=')[1] || '')
-        if (remote.endsWith('/catalog.json')) {
-          await catalogGate
-          return json({ schema: 1, apps: catalog })
-        }
-        manifests.push(remote)
-        if (manifestStatus !== 200) return json({}, manifestStatus)
-        if (remote.includes('app-voice')) return json(MANIFEST_SNAPSHOTS.voice)
-        if (remote.includes('app-maps')) return json(MANIFEST_SNAPSHOTS.maps)
-      }
       return json({}, 404)
     },
   })
@@ -144,7 +137,7 @@ async function mount(fetchApps, { catalog = [], hidden = false, catalogGate = nu
   await act(async () => root.render(React.createElement(App, { appId: 999, token: 'tok' })))
   Object.defineProperty(dom.window.document, 'visibilityState', { value: hidden ? 'hidden' : 'visible', configurable: true })
   return {
-    dom, signals, manifests, uninstalledReads, batchPayloads, sidebar,
+    dom, signals, uninstalledReads, batchPayloads, sidebar,
     async resize(next) {
       width = next
       await act(async () => phoneLayoutListener?.())
@@ -330,12 +323,17 @@ test('managed-app events coalesce IDs and only probe affected installed apps; hi
   } finally { await view.close() }
 })
 
-test('an event during startup still checks all apps using the live catalog URLs', async () => {
+test('an event during startup still checks all apps using the live listings', async () => {
   let releaseMount
   let reads = 0
   const checks = []
-  const liveUrl = 'https://raw.githubusercontent.com/mobius-os/app-voice/release/mobius.json'
-  const rows = [...installed(), { ...installed()[0], id: 12, slug: 'other', source_manifest: { id: 'other' } }]
+  const liveUrl = 'https://raw.githubusercontent.com/mobius-os/app-linked/main/mobius.json'
+  // Voice is pinned to one release of a listing this device has not kept yet.
+  const pinned = liveUrl.replace('/main/', `/${'b'.repeat(40)}/`)
+  const rows = [
+    { ...installed()[0], manifest_url: pinned, source_manifest: { id: 'linked', url: pinned } },
+    { ...installed()[0], id: 12, slug: 'other', source_manifest: { id: 'other' } },
+  ]
   const view = await mount(async path => {
     if (path === '/api/apps/') {
       if (++reads === 1) return new Promise(resolve => { releaseMount = () => resolve(json([])) })
@@ -343,7 +341,7 @@ test('an event during startup still checks all apps using the live catalog URLs'
     }
     checks.push(path)
     return json({ update_available: false, pending_update_state: 'none' })
-  }, { catalog: [{ id: 'voice', manifest_url: liveUrl, raw_base: 'https://raw.githubusercontent.com/mobius-os/app-voice/release/' }] })
+  }, { official: [...OFFICIAL_ROWS, officialRow({ id: 'linked', name: 'Voice' })] })
   try {
     await view.message()
     await act(async () => releaseMount())
@@ -520,7 +518,7 @@ async function confirmVoiceUpdate(view) {
 }
 
 for (const event of ['completion', 'focus', 'failed older read']) {
-  test(`load follows the latest read after ${event}, before painting cards, hydrating manifests, or signaling ready`, async () => {
+  test(`load follows the latest read after ${event}, before painting cards or signaling ready`, async () => {
     const releases = []
     let reads = 0
     const view = await mount(async path => {
@@ -543,29 +541,30 @@ for (const event of ['completion', 'focus', 'failed older read']) {
       await act(async () => releases[1]())
       await view.library()
       assert.equal(view.voiceAction(), 'Voice — ready')
-      assert.ok(view.manifests.some(url => url.includes('app-voice')), 'installed apps get a live manifest')
       assert.deepEqual(view.signals.filter(signal => signal.name === 'app_ready'), [{ name: 'app_ready', data: { installed_count: 1 } }])
     } finally { await act(async () => releases.forEach(release => release())); await view.close() }
   })
 }
 
-test('ready is signalled once installed apps are painted, without waiting for the remote catalog', async () => {
-  let releaseCatalog
-  const catalogGate = new Promise(resolve => { releaseCatalog = resolve })
+test('ready is signalled once installed apps are painted, without waiting for the registry', async () => {
+  let releaseOfficial
+  const checks = []
+  const officialGate = new Promise(resolve => { releaseOfficial = resolve })
   const view = await mount(async path => {
     if (path === '/api/apps/') return json(installed())
+    checks.push(path)
     return json({ update_available: false, pending_update_state: 'none' })
-  }, { catalogGate })
+  }, { officialGate })
   try {
     await view.library()
-    assert.equal(view.voiceAction(), 'Voice — ready', 'the baked catalog painted with installed state')
-    assert.equal(view.manifests.some(url => url.includes('app-voice') && url.endsWith('mobius.json')), false, 'the remote registry is still loading')
+    assert.equal(view.voiceAction(), 'Voice — ready', 'the saved copy painted with installed state')
+    assert.deepEqual(checks, [], 'update checks wait for the registry')
     assert.deepEqual(view.signals.filter(signal => signal.name === 'app_ready'), [{ name: 'app_ready', data: { installed_count: 1 } }])
-    await act(async () => releaseCatalog())
+    await act(async () => releaseOfficial())
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
-    assert.ok(view.manifests.some(url => url.includes('app-voice') && url.endsWith('mobius.json')), 'hydration continued after ready')
+    assert.equal(checks.length, 1, 'startup continued after ready')
     assert.equal(view.signals.filter(signal => signal.name === 'app_ready').length, 1, 'ready is signalled once')
-  } finally { releaseCatalog(); await view.close() }
+  } finally { releaseOfficial(); await view.close() }
 })
 
 test('Library waits for installed, managed and self checks; both responsive badges share one count', async () => {
@@ -782,17 +781,18 @@ test('while the registry is down, a pinned install is never read as current, and
   } finally { await view.close() }
 })
 
-test('a failed live manifest read keeps the baked manifest the card painted with', async () => {
+test('a failed registry read keeps the saved copy the card painted with, and still checks for updates', async () => {
+  const checks = []
   const view = await mount(async path => {
     if (path === '/api/apps/') return json(installed())
+    checks.push(path)
     return json({ update_available: false, pending_update_state: 'none' })
-  }, { manifestStatus: 404 })
+  }, { officialStatus: 503 })
   try {
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
     await view.library()
-    assert.ok(view.manifests.some(url => url.includes('app-voice') && url.endsWith('mobius.json')), 'the live read was attempted')
+    assert.equal(checks.length, 1)
     assert.equal(view.voiceAction(), 'Voice — ready')
-    assert.doesNotMatch(view.dom.window.document.body.textContent, /Manifest fetch failed/)
   } finally { await view.close() }
 })
 

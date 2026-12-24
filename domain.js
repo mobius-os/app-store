@@ -1,10 +1,9 @@
 import {
   FALLBACK_LICENSE_OPTIONS, LICENSE_SUMMARIES, PERM_EXPLAIN, STORE_CATEGORIES, TRUSTED_HOSTS,
 } from './constants.js'
-import { MANIFEST_SNAPSHOTS } from './manifest-snapshots.js'
 import { libraryHighlightId } from './store-library-route.js'
 
-// `app:<id>` names a listing: a bundled slug (`app:voice`) or a community
+// `app:<id>` names a listing: one of our own apps (`app:voice`) or a community
 // listing (`app:community:app_<hex>`). Shared Store links carry this intent.
 export function catalogItemIdFromIntent(intent) {
   if (typeof intent !== 'string') return null
@@ -58,6 +57,8 @@ export function resolveCatalogItemIntent(catalog, itemId, installed = []) {
   const item = Array.isArray(catalog)
     ? (app && catalog.find(candidate => findInstalled(installed, candidate)?.id === app.id))
       || catalog.find(candidate => candidate.id === itemId)
+      // An agent's link names one of our apps by the id in its manifest.
+      || catalog.find(candidate => isOfficialItem(candidate) && candidate.manifest?.id === itemId)
     : null
   if (!item) {
     return {
@@ -77,26 +78,6 @@ export function resolveCatalogItemIntent(catalog, itemId, installed = []) {
     }
   }
   return { action: 'open', item }
-}
-
-// Merge live discovery metadata over the checked-in offline floor. Known apps
-// retain their generated manifest snapshots because the schema-1 registry does
-// not carry release data; genuinely new apps are appended in registry order.
-export function mergeCatalogEntries(baked = [], remote = []) {
-  if (!Array.isArray(remote) || remote.length === 0) return baked
-  const merged = new Map((baked || []).map((entry) => [entry.id, entry]))
-  for (const entry of remote) {
-    const current = merged.get(entry.id)
-    // A published source migration must not be undone by an older catalogue
-    // copy. Only explicitly retired repositories receive this treatment;
-    // new remote sources continue to override the baked floor normally.
-    if (current?.previous_repositories?.includes(entry.repo)) {
-      merged.set(entry.id, {...entry, ...current})
-    } else {
-      merged.set(entry.id, { ...(current || {}), ...entry })
-    }
-  }
-  return [...merged.values()]
 }
 
 export function manifestCapabilityRows(manifest = {}) {
@@ -750,22 +731,6 @@ export function withCommunityUpdateSource(item, listing) {
   return { ...item, manifest_url: listing.manifest_url, raw_base: listing.raw_base }
 }
 
-
-// A baked manifest is only a first-paint placeholder. Installed apps and
-// entries without one need their live manifest before the catalog settles and
-// the startup update check runs; every other listing paints from its snapshot
-// and refreshes in the background. Source provenance remains the only update
-// authority.
-export function needsLiveManifestFirst(item, installed = []) {
-  return !item?.manifest || Boolean(findInstalled(installed, item))
-}
-
-// True while a listing still shows its bundled snapshot rather than a manifest
-// read live, so its version can be labelled as cached.
-export function showsSnapshotManifest(item) {
-  return Boolean(item?.manifest) && item.manifest === MANIFEST_SNAPSHOTS[item.id]
-}
-
 export function busyLabelForAction(actionKind) {
   if (actionKind === 'checking_update') return 'Loading changes…'
   if (actionKind === 'batch_update') return 'Updating all…'
@@ -1061,7 +1026,7 @@ export function itemCategories(item) {
 }
 
 export function isSystemCatalogItem(item) {
-  return itemCategories(item).some((category) => category.toLowerCase() === 'system')
+  return catalogCategory(item) === 'developer'
 }
 
 // Typography for Store surfaces; never change titles in published source.
@@ -1084,13 +1049,6 @@ export function catalogCardDescription(item, limit = CARD_DESCRIPTION_LIMIT) {
   return `${text}…`
 }
 
-export function catalogAudience(item) {
-  if (item?.audience === 'developer' || item?.audience === 'general') {
-    return item.audience
-  }
-  return isSystemCatalogItem(item) ? 'developer' : 'general'
-}
-
 // The category record for one stable id, or null for anything unknown.
 export function storeCategory(id) {
   const wanted = String(id || '').trim().toLowerCase()
@@ -1101,23 +1059,15 @@ function knownCategoryId(value) {
   return storeCategory(value)?.id || ''
 }
 
-// These app identities have a durable owner-facing job, understanding and
-// organizing agent work, even when an older catalog copy files them elsewhere.
-const AGENT_PRODUCTIVITY_IDS = new Set(['memory', 'skills', 'tasks'])
-
-// Entries from an older catalog copy or a manifest with only free-form
-// categories still land somewhere sensible. No signal means no category:
-// such apps appear under More apps rather than in a wrong home.
+// An installed app whose manifest has only free-form categories still lands
+// somewhere sensible. No signal means no category: such apps appear under More
+// apps rather than in a wrong home.
 function inferredCategory(item) {
-  if (AGENT_PRODUCTIVITY_IDS.has(String(item?.id || '').toLowerCase())) return 'productivity'
-  const collection = String(item?.collection || '').trim().toLowerCase()
   const categories = itemCategories(item).map((category) => category.toLowerCase())
   const has = (...names) => names.some((name) => categories.includes(name))
   if (has('music')) return 'music'
-  if (collection === 'play' || has('games', 'game')) return 'action'
-  if (collection === 'developer') return 'developer'
+  if (has('games', 'game')) return 'action'
   if (has('system', 'agents')) return item?.community ? 'agent' : 'developer'
-  if (['productivity', 'everyday', 'create', 'explore'].includes(collection)) return collection
   if (has('reference', 'learning', 'education')) return 'explore'
   if (has('finance', 'business', 'money')) return 'money'
   if (has('news', 'information', 'social')) return 'news'
@@ -1127,12 +1077,10 @@ function inferredCategory(item) {
   return ''
 }
 
-// Where an app lives in the Apps and Games tabs. The curated catalog decides
-// for official apps; the Store's server gives every community app its category.
+// Where an app lives in the Apps and Games tabs. The Store's server gives every
+// listed app its category; an installed app's own manifest may name one.
 export function catalogCategory(item) {
-  return knownCategoryId(item?.category)
-    || knownCategoryId(item?.manifest?.store?.category)
-    || inferredCategory(item)
+  return knownCategoryId(item?.manifest?.store?.category) || inferredCategory(item)
 }
 
 export function catalogKind(item) {
@@ -1303,7 +1251,6 @@ export function catalogSearchText(item) {
   const m = item?.manifest || {}
   return [
     item?.id,
-    item?.repo,
     item?.summary,
     item?.description,
     m.id,
@@ -1311,8 +1258,6 @@ export function catalogSearchText(item) {
     m.description,
     m.author,
     ...(Array.isArray(item?.categories) ? item.categories : []),
-    ...(Array.isArray(item?.keywords) ? item.keywords : []),
-    ...(Array.isArray(item?.capabilities) ? item.capabilities : []),
     item?.setup?.label,
     item?.setup?.description,
   ]
@@ -1419,9 +1364,38 @@ export function communityPublicationStatus(publication) {
   return String(publication?.status || 'pending').trim().toLowerCase() || 'pending'
 }
 
+// Möbius's own apps are listed in the same registry as everyone else's. In the
+// Store they keep the short ids that links, saved apps and collections already
+// hold, and they install and update from their main branch, like the installs
+// people already have. `repository` is safe to go by: the registry verified it.
+const OFFICIAL_REPOSITORY = /^mobius-os\/[A-Za-z0-9_.-]+$/i
+const OFFICIAL_ITEM_IDS = { workout: 'gym' }
+const PREVIOUS_REPOSITORIES = { social: ['hamzamerzic/app-social'] }
+
+function officialItem({ community, ...item }) {
+  const manifestId = String(item.manifest?.id || '')
+  const rawBase = `https://raw.githubusercontent.com/${item.repository}/main/`
+  return {
+    ...item,
+    id: OFFICIAL_ITEM_IDS[manifestId] || manifestId,
+    manifest_url: `${rawBase}mobius.json`,
+    raw_base: rawBase,
+    collection: 'official',
+    categories: Array.isArray(item.manifest?.categories) ? item.manifest.categories : [],
+    previous_repositories: PREVIOUS_REPOSITORIES[manifestId] || [],
+    // Their registry dates are when a job copied them in, not a publication or
+    // a release, so they stay out of New arrivals and Recently updated.
+    community_feedback: { ...community, published_at: '', released_at: '' },
+  }
+}
+
+export function isOfficialItem(item) {
+  return item?.collection === 'official'
+}
+
 // The Host registry is intentionally release-independent. Convert its public
-// listing shape into the same narrow catalog item contract used by curated
-// GitHub apps so discovery, installation, and update review stay one path.
+// listing shape into one narrow catalog item contract so discovery,
+// installation, and update review stay one path.
 export function communityCatalogItems(payload) {
   const rows = Array.isArray(payload)
     ? payload
@@ -1436,18 +1410,19 @@ export function communityCatalogItems(payload) {
     if (!id || !manifestUrl || !rawBase) return []
     const latest = row.latest_revision || row.revision || {}
     const store = manifest?.store && typeof manifest.store === 'object' ? manifest.store : {}
-    return [{
+    const item = {
       id: `community:${id}`,
       manifest_url: manifestUrl,
       raw_base: rawBase,
       name: row.name || manifest?.name || id,
       description: store.description || row.description || manifest?.description || '',
       summary: store.tagline || row.summary || row.description || manifest?.description || '',
-      collection: row.collection || 'community',
+      collection: 'community',
       categories: Array.isArray(row.categories)
         ? row.categories
         : Array.isArray(manifest?.categories) ? manifest.categories : ['Community'],
       manifest,
+      setup: store.setup || null,
       // Identity fields findInstalled uses to relate this row to an installed
       // or locally authored app.
       repository: typeof row.repository === 'string' ? row.repository : '',
@@ -1497,7 +1472,8 @@ export function communityCatalogItems(payload) {
           revision_id: String(latest.cache.revision_id || ''),
         } : null,
       },
-    }]
+    }
+    return [OFFICIAL_REPOSITORY.test(item.repository) && manifest?.id ? officialItem(item) : item]
   })
 }
 
@@ -1542,7 +1518,7 @@ export function mergeOfficialCommunityFeedback(curated = [], community = []) {
     // stay official, with ratings/reviews riding along as feedback.
     merged[index] = {
       ...merged[index],
-      community_feedback: item.community,
+      community_feedback: communityFeedbackOf(item),
     }
   }
   return [...merged, ...remainingCommunity]
@@ -1599,10 +1575,6 @@ export function catalogRepoIdentity(item) {
   if (typeof item?.repository === 'string'
     && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(item.repository)) {
     return item.repository.toLowerCase()
-  }
-  if (typeof item?.repo === 'string'
-    && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(item.repo)) {
-    return item.repo.toLowerCase()
   }
   const manifestId = item?.source_manifest?.id || item?.manifest?.id || item?.id
   return githubRepoIdentity(canonicalIdentityKey(item?.manifest_url, manifestId))
@@ -1833,14 +1805,6 @@ export function buildListingAgentMessage({ app, problem, focus = '', followUp = 
 
 export function utf8Length(value) {
   return new TextEncoder().encode(String(value || '')).length
-}
-
-// Invalid external copy is omitted, never rewritten to fit the listing contract.
-// Display-only shortening belongs to cards, not catalog data or detail views.
-export function textWithinByteLimit(value, maxBytes) {
-  if (typeof value !== 'string') return undefined
-  const trimmed = value.trim()
-  return trimmed && utf8Length(trimmed) <= maxBytes ? trimmed : undefined
 }
 
 // The license choice a Store preview offers: the platform's options in its
@@ -2078,7 +2042,7 @@ export function creatorStorefront(items, name) {
   const logins = [...new Set(work.map(item => item.publisher?.login || catalogRepoIdentity(item).split('/')[0]).filter(Boolean))]
   const categories = [...new Set(work.map(item => storeCategory(catalogCategory(item))?.title).filter(Boolean))]
   const hero = item => {
-    const listing = item.community ? item.manifest?.store : item.listing || item.manifest?.store
+    const listing = item.manifest?.store
     return typeof listing?.hero === 'string' ? listing.hero : listing?.hero?.path
   }
   return {
@@ -2171,8 +2135,8 @@ export function libraryTabCounts(groups, { selfTab, savedCount = 0 } = {}) {
 // The bundled edition is used only when no hosted Spotlight entries resolve.
 export function bundledSpotlights(items) {
   return ['voice', 'maps', 'beat-machine', 'connect'].flatMap(id => {
-    const item = items.find(item => !item.community && String(item.manifest?.id || item.id).toLowerCase() === id)
-    const hero = (item?.listing || item?.manifest?.store)?.hero
+    const item = items.find(item => isOfficialItem(item) && String(item.manifest?.id || item.id).toLowerCase() === id)
+    const hero = item?.manifest?.store?.hero
     return (typeof hero === 'string' ? hero : hero?.path) ? [item] : []
   })
 }

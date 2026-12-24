@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Check, ChevronDown, ChevronLeft, ChevronRight, SavedFilledXs, SavedXs, Share, X } from '@openai/apps-sdk-ui/components/Icon'
-import { appLifecycleFor, busyLabelForAction, catalogCardDescription, catalogCategory, catalogKind, catalogPublisher, checkedInstallDigest, communityFeedbackOf, formatDownloadSize, storeCategory, hasAccessRows, isTrustedHost, MISSING_ACCESS_ROWS, recoveryNote, scheduleSummary, showsSnapshotManifest, sourceAvailabilityStatus, shortDate, storeDisplayName } from '../domain.js'
+import { appLifecycleFor, busyLabelForAction, catalogCardDescription, catalogCategory, catalogKind, catalogPublisher, checkedInstallDigest, communityFeedbackOf, formatDownloadSize, storeCategory, hasAccessRows, isTrustedHost, MISSING_ACCESS_ROWS, recoveryNote, scheduleSummary, sourceAvailabilityStatus, shortDate, storeDisplayName } from '../domain.js'
 import { IconBox, installedIconUrl } from './IconBox.jsx'
 import { CommunityFeedback, StarIcon } from './CommunityFeedback.jsx'
-import { CatalogStoreImage, StoreImage, catalogArtFocus, catalogAssetUrl, catalogListingScreenshots, headerInkOver, readableCopy, storeAssetUrls } from './StoreImage.jsx'
+import { StoreImage, artFocus, headerInkOver, readableCopy, storeAssetUrls } from './StoreImage.jsx'
 import { SectionHead } from './StoreSections.jsx'
 import { progressStageFor } from './CatalogCard.jsx'
 import { LibraryStatus, libraryStatusAria } from './LibraryStatus.jsx'
@@ -164,11 +164,7 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
     ? `${backgroundText}${runsAgents ? ' and can run AI agents' : ''}`
     : permissionCount ? `${permissionCount} ${permissionCount === 1 ? 'permission requested' : 'permissions requested'}`
       : 'No special permissions'
-  // Until a live manifest arrives (the access preview reads one), the bundled
-  // snapshot's version must not look authoritative.
-  const catalogVersion = m === item.manifest && showsSnapshotManifest(item)
-    ? `v${m.version} (cached)`
-    : `v${m.version}`
+  const catalogVersion = `v${m.version}`
   const releaseSummary = storeInstalled && installedVer && installedVer !== m.version
     ? `Installed v${installedVer} · listed ${catalogVersion}`
     : `Version ${catalogVersion}`
@@ -187,22 +183,12 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
   // owner who reviewed and later uninstalled can still edit their review.
   const verifiedCommunityInstall = mobiusAccount === 'signed_in'
     && communityFeedback?.review_eligibility === 'eligible'
-  const previewUrl = item.preview && storeAppId
-    ? catalogAssetUrl(storeAppId, item.preview)
-    : ''
-  const catalogListing = !item.community && item.listing && typeof item.listing === 'object'
-    ? item.listing
-    : null
-  const manifestListing = m.store && typeof m.store === 'object' ? m.store : null
-  const listing = catalogListing || manifestListing
-  const listingScreenshots = catalogListing
-    ? catalogListingScreenshots(catalogListing)
-    : Array.isArray(listing?.screenshots) ? listing.screenshots : []
-  const listingTagline = catalogListing?.tagline || manifestListing?.tagline || item.summary || m.description
-  const listingDescription = catalogListing?.description || manifestListing?.description || m.description
-  const ScreenshotAsset = catalogListing ? CatalogStoreImage : StoreImage
+  const listing = m.store && typeof m.store === 'object' ? m.store : null
+  const listingScreenshots = Array.isArray(listing?.screenshots) ? listing.screenshots : []
+  const listingTagline = listing?.tagline || item.summary || m.description
+  const listingDescription = listing?.description || m.description
   const renderScreenshot = (shot, { retry, onLoad, onFailure }, className, inViewer = false) => (
-    <ScreenshotAsset key={retry} storeAppId={storeAppId} item={reviewedItem} token={token} path={shot.path}
+    <StoreImage key={retry} item={reviewedItem} token={token} path={shot.path}
       alt={inViewer ? shot.alt : ''} className={className} loading={inViewer ? 'eager' : 'lazy'}
       retry={retry} onLoad={onLoad} onFailure={onFailure} />
   )
@@ -230,12 +216,12 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
   const developer = catalogPublisher(item)
   const releasedAt = detailFeedback?.released_at || detailFeedback?.published_at || item.published_at || ''
   const publishedAt = detailFeedback?.published_at || item.published_at || ''
-  const sourceUrl = item.community?.repository_url || m.homepage || ''
+  const sourceUrl = communityFeedback?.repository_url || m.homepage || ''
   const [viewer, setViewer] = useState(-1)
   const closeViewer = useCallback(() => setViewer(-1), [])
   const shots = listingScreenshots.map((shot, index) => {
     const path = typeof shot === 'string' ? shot : shot.src
-    const source = catalogListing ? catalogAssetUrl(storeAppId, path) : storeAssetUrls(reviewedItem, path).join('|')
+    const source = storeAssetUrls(reviewedItem, path).join('|')
     return { path, alt: shot.alt || `${m.name} screenshot ${index + 1}`, key: `${item.id}:${index}:${source}` }
   })
   const ratingCount = detailFeedback?.rating_count || 0
@@ -266,8 +252,8 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
             ) : null}
           </span>
         </div>
-        <AppCover key={`${item.id}:${listingHero}`} art={listingHero} Asset={ScreenshotAsset} item={reviewedItem}
-          iconItem={coverItem} hue={detailCategory?.color} storeAppId={storeAppId} token={token} onInk={setCoverInk} />
+        <AppCover key={`${item.id}:${listingHero}`} art={listingHero} item={reviewedItem}
+          iconItem={coverItem} hue={detailCategory?.color} token={token} onInk={setCoverInk} />
         <header className="st-dh">
           <div className="st-dh-text">
             <h1 id="st-detail-name" className="st-dh-name" tabIndex={-1}>{storeDisplayName(m.name)}</h1>
@@ -394,10 +380,6 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
               ))}
             </div>
           </section>
-        ) : previewUrl ? (
-          <figure className="st-detail-preview">
-            <img src={previewUrl} alt={`${m.name} app preview`} />
-          </figure>
         ) : null}
 
         {showsChanges ? (
@@ -535,7 +517,7 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
 
 // The top of an app page: the listing's own artwork fading into the page, or,
 // without any, the app's icon on a soft wash of its category colour.
-function AppCover({ art, Asset, item, iconItem, hue, storeAppId, token, onInk }) {
+function AppCover({ art, item, iconItem, hue, token, onInk }) {
   const [state, setState] = useState(art ? 'loading' : 'icon')
   const onFailure = useCallback(() => setState('icon'), [])
   // 'page': nothing but the page's own colours is behind the header.
@@ -571,8 +553,8 @@ function AppCover({ art, Asset, item, iconItem, hue, storeAppId, token, onInk })
     )
   }
   return (
-    <div className="st-cover is-art" ref={coverRef} data-state={state} data-ink-known={inkKnown || undefined} style={{ '--focus': Asset === CatalogStoreImage ? catalogArtFocus(art) : undefined }} aria-hidden="true">
-      <Asset storeAppId={storeAppId} item={item} token={token} path={art} className="st-cover-art" loading="eager"
+    <div className="st-cover is-art" ref={coverRef} data-state={state} data-ink-known={inkKnown || undefined} style={{ '--focus': artFocus(art) }} aria-hidden="true">
+      <StoreImage item={item} token={token} path={art} className="st-cover-art" loading="eager"
         onLoad={(event) => { setSrc(event.currentTarget.currentSrc || event.currentTarget.src); setState('ready') }} onFailure={onFailure} />
     </div>
   )

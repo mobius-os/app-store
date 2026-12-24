@@ -1,20 +1,3 @@
-import { MANIFEST_SNAPSHOTS } from './manifest-snapshots.js'
-import CATALOG_REGISTRY from './catalog.json' with { type: 'json' }
-
-// The checked-in registry is the sole authority for catalog membership and
-// discovery copy. Generated manifest snapshots add only the version-coupled
-// first-paint floor; install and update still resolve each live manifest URL.
-export const CATALOG = CATALOG_REGISTRY.apps.map((entry) => ({
-
-  ...entry,
-  manifest: MANIFEST_SNAPSHOTS[entry.id] || null,
-}))
-// The Store fetches the same registry URL at mount so newly published entries
-// can appear without a Store release. This checked-in import is its offline
-// floor; the remote copy may be newer but never defines a second schema.
-export const CATALOG_URL =
-  'https://raw.githubusercontent.com/mobius-os/app-store/main/catalog.json'
-
 // Human-facing release label for diagnostics. The Store's self-update banner
 // uses verified source provenance, not this value, to decide availability.
 export const STORE_VERSION = '1.28.0'

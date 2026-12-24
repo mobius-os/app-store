@@ -494,7 +494,6 @@ async function openStore({ more, matches = [] }) {
       return respond(more ? { items, next_offset: offset + limit } : { items })
     }
     if (path === '/api/apps/') return respond([])
-    if (path.startsWith('/api/proxy?') && decodeURIComponent(path).endsWith('/catalog.json')) return respond({ schema: 1, apps: [] })
     return respond({}, 404)
   }
   const root = await createRoot(dom.window.document.getElementById('root'))

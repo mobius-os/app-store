@@ -4,12 +4,10 @@ import { catalogCategory, storeCategory, storeDisplayName } from '../domain.js'
 import { IconBox } from './IconBox.jsx'
 import { InstalledSeal } from './InstalledSeal.jsx'
 import { LibraryStatus, libraryStatusAria } from './LibraryStatus.jsx'
-import { CatalogStoreImage, StoreImage } from './StoreImage.jsx'
+import { StoreImage } from './StoreImage.jsx'
 
 export function listingFor(item) {
-  return item.community
-    ? item.manifest?.store
-    : item.listing || item.manifest?.store
+  return item?.manifest?.store
 }
 
 export function listingHero(item) {
@@ -27,7 +25,7 @@ export function listingHero(item) {
 // Swipe, the arrows, or a segment jump straight to an entry.
 const SWIPE_MIN_PX = 40
 
-export function Spotlight({ appId, token, spotlights, onPick, title = 'Spotlight', paused = false, initialItemId = null,
+export function Spotlight({ token, spotlights, onPick, title = 'Spotlight', paused = false, initialItemId = null,
   libraryRouteFor = () => null, onOpenLibraryRoute, lifecycleById = new Map(), updateStages = {} }) {
   const [{ index: spotlightIndex, previousId }, setSlide] = useState(() => ({ index: Math.max(0, spotlights.findIndex(item => item.id === initialItemId)), previousId: null }))
   const [hoverPaused, setHoverPaused] = useState(false)
@@ -111,8 +109,8 @@ export function Spotlight({ appId, token, spotlights, onPick, title = 'Spotlight
           go(activeIndex + (end < start ? 1 : -1))
         }}
       >
-        {previous ? <SpotlightArt key={previous.id} item={previous} appId={appId} token={token} outgoing /> : null}
-        <SpotlightArt key={active.id} item={active} appId={appId} token={token} transition={!!previous} />
+        {previous ? <SpotlightArt key={previous.id} item={previous} token={token} outgoing /> : null}
+        <SpotlightArt key={active.id} item={active} token={token} transition={!!previous} />
         <article className="st-spotlight-slide" aria-labelledby={`st-spotlight-${active.id}`} aria-roledescription="slide">
           <div className="st-spotlight-slide-shade" />
           {libraryRoute ? (
@@ -189,14 +187,13 @@ export function Spotlight({ appId, token, spotlights, onPick, title = 'Spotlight
 
 // Keep the last artwork fully opaque beneath the next until it has loaded;
 // fading the top layer alone blends the two without a dip to the page color.
-function SpotlightArt({ item, appId, token, outgoing = false, transition = false }) {
+function SpotlightArt({ item, token, outgoing = false, transition = false }) {
   const [settled, setSettled] = useState(false)
   const finish = useRef(() => setSettled(true)).current
   const path = item.editorial_artwork_url || listingHero(item)
-  const Image = item.community || item.editorial_artwork_url ? StoreImage : CatalogStoreImage
   return (
     <div className={`st-spotlight-art${outgoing ? ' is-outgoing' : ''}${transition && !settled ? ' is-pending' : ''}`} aria-hidden="true">
-      <Image item={item} storeAppId={appId} path={path} token={token} alt="" className="st-spotlight-slide-image"
+      <StoreImage item={item} path={path} token={token} alt="" className="st-spotlight-slide-image"
         loading="eager" onLoad={finish} onFailure={finish} />
     </div>
   )
