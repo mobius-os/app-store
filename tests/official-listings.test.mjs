@@ -24,6 +24,24 @@ test('one of our own apps keeps the short id and the main-branch source installs
   assert.equal(findInstalled([installed], notes), installed)
 })
 
+test('what the registry does not send yet about our own apps is filled in, and never over its own answer', () => {
+  const [memory, pages, kanban] = officialItems(['memory', 'pages', 'kanban'].map(id => officialRow({ id })))
+  assert.equal(memory.setup.section, 'background-agents')
+  assert.equal(memory.manifest.offline_capable, true)
+  assert.equal(memory.manifest.store.tagline, 'memory tagline.')
+  const artifacts = 'https://raw.githubusercontent.com/mobius-os/app-artifacts/main/mobius.json'
+  const old = { id: 6, manifest_url: artifacts, source_manifest: { id: 'artifacts', url: artifacts } }
+  assert.equal(findInstalled([old], pages), old)
+  const moved = { id: 7, manifest_url: 'https://raw.githubusercontent.com/example/kanban/main/mobius.json', package_id: kanban.manifest.package_id }
+  assert.equal(findInstalled([moved], kanban), moved)
+
+  const [complete] = officialItems([officialRow({ id: 'memory', offline_capable: false })])
+  assert.equal(complete.setup, null, 'a registry that sends everything is believed when it names no setup')
+  assert.equal(complete.manifest.offline_capable, false)
+  const [community] = communityCatalogItems([officialRow({ id: 'memory', repository: 'example/app-memory' })])
+  assert.equal(community.setup, null)
+})
+
 test('a link finds Workout by either of its ids', () => {
   for (const id of ['gym', 'workout']) assert.equal(resolveCatalogItemIntent(officialItems(), id).item.name, 'Workout')
 })
@@ -78,7 +96,10 @@ test('the Store asks for all our apps at once and keeps the answer for the next 
     assert.deepEqual(savedOfficialApps(), [], 'a first visit has nothing saved')
     const loaded = await loadOfficialApps('token')
     assert.deepEqual(asked, ['/api/community/apps?q=mobius-os&limit=100&offset=0'])
-    assert.equal(loaded.length, OFFICIAL_ROWS.length, 'a search hit from someone else is not ours')
+    const unlisted = loaded.filter(item => !item.community_feedback)
+    assert.deepEqual(unlisted.map(item => [item.id, item.manifest_url]), [['atlas', 'https://raw.githubusercontent.com/mobius-os/app-atlas/main/mobius.json']],
+      'the registry lists Social here, but not Atlas yet')
+    assert.equal(loaded.length - unlisted.length, OFFICIAL_ROWS.length, 'a search hit from someone else is not ours')
     assert.deepEqual(savedOfficialApps(), JSON.parse(JSON.stringify(loaded)))
 
     globalThis.fetch = async () => new Response(JSON.stringify({ items: [] }), { status: 200, headers: { 'content-type': 'application/json' } })
@@ -86,8 +107,8 @@ test('the Store asks for all our apps at once and keeps the answer for the next 
     let failures = 2
     globalThis.fetch = async () => failures-- > 0 ? new Response('{}', { status: 503 })
       : new Response(JSON.stringify({ items: OFFICIAL_ROWS }), { status: 200, headers: { 'content-type': 'application/json' } })
-    assert.equal((await loadOfficialApps('token', { retryDelayMs: 1 })).length, OFFICIAL_ROWS.length, 'a short outage is tried again')
-    assert.equal(savedOfficialApps().length, OFFICIAL_ROWS.length, 'an empty answer never replaces the saved apps')
+    assert.equal((await loadOfficialApps('token', { retryDelayMs: 1 })).length, loaded.length, 'a short outage is tried again')
+    assert.equal(savedOfficialApps().length, loaded.length, 'an empty answer never replaces the saved apps')
     kept.set('store:official-apps:v1', '{broken')
     assert.deepEqual(savedOfficialApps(), [])
   } finally {

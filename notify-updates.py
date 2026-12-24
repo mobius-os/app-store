@@ -26,6 +26,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
 
 API = os.environ.get("API_BASE_URL", "http://localhost:8000").rstrip("/")
@@ -44,6 +45,8 @@ STORE_SELF_MANIFEST_URL = "https://raw.githubusercontent.com/mobius-os/app-store
 # from their main branch.
 OFFICIAL_REPOSITORY = re.compile(r"^mobius-os/[A-Za-z0-9_.-]+$", re.I)
 PREVIOUS_REPOSITORIES = {"social": ["hamzamerzic/app-social"]}
+# What the registry leaves out for now (domain.js listedManifest says when to delete it).
+OFFICIAL_FACTS = json.loads(Path(__file__).with_name("official-facts.json").read_text())
 
 
 def listed_rows(payload) -> list[dict]:
@@ -59,6 +62,8 @@ def official_items():
     rows = listed_rows(request("GET", "/api/community/apps?q=mobius-os&limit=100&offset=0"))
   except (OSError, ValueError):
     return []
+  listed = {row.get("repository") for row in rows}
+  rows += [row for row in OFFICIAL_FACTS["not_listed"] if row["repository"] not in listed]
   items = []
   for row in rows:
     repository = str(row.get("repository") or "")
@@ -66,7 +71,7 @@ def official_items():
     if OFFICIAL_REPOSITORY.match(repository) and manifest.get("id"):
       items.append({
         "manifest_url": f"https://raw.githubusercontent.com/{repository}/main/mobius.json",
-        "manifest": manifest,
+        "manifest": {**OFFICIAL_FACTS["left_out"].get(repository, {}), **manifest},
         "previous_repositories": PREVIOUS_REPOSITORIES.get(manifest["id"], []),
       })
   return items

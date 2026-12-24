@@ -2,6 +2,7 @@ import {
   FALLBACK_LICENSE_OPTIONS, LICENSE_SUMMARIES, PERM_EXPLAIN, STORE_CATEGORIES, TRUSTED_HOSTS,
 } from './constants.js'
 import { libraryHighlightId } from './store-library-route.js'
+import OFFICIAL_FACTS from './official-facts.json' with { type: 'json' }
 
 // `app:<id>` names a listing: one of our own apps (`app:voice`) or a community
 // listing (`app:community:app_<hex>`). Shared Store links carry this intent.
@@ -1411,6 +1412,25 @@ export function isOfficialItem(item) {
   return item?.collection === 'official'
 }
 
+// Until mobius-os/mobius.you#435 is live and the registry lists Social and Atlas,
+// official-facts.json fills in what it leaves out about our own apps, copied from
+// each app's mobius.json. Its own answer wins, and a row with an offline flag comes
+// from a registry that sends everything. Delete the file and its uses then
+// (notify-updates.py reads it too).
+function listedManifest(row) {
+  const manifest = row.manifest || null
+  const facts = OFFICIAL_FACTS.left_out[row.repository]
+  if (!manifest || !facts || 'offline_capable' in manifest) return manifest
+  return { ...facts, ...manifest, store: { ...facts.store, ...manifest.store } }
+}
+
+export function withUnlistedOfficialApps(official) {
+  const listed = new Set(official.map(item => item.repository))
+  const missing = OFFICIAL_FACTS.not_listed.filter(row => !listed.has(row.repository))
+  // No registry entry, so nothing to rate or review yet.
+  return [...official, ...communityCatalogItems(missing).map(({ community_feedback, ...item }) => item)]
+}
+
 // The Host registry is intentionally release-independent. Convert its public
 // listing shape into one narrow catalog item contract so discovery,
 // installation, and update review stay one path.
@@ -1424,7 +1444,7 @@ export function communityCatalogItems(payload) {
     const id = String(row.id || row.app_id || '')
     const manifestUrl = row.latest_revision?.manifest_url
     const rawBase = row.latest_revision?.raw_base
-    const manifest = row.manifest || null
+    const manifest = listedManifest(row)
     if (!id || !manifestUrl || !rawBase) return []
     const latest = row.latest_revision || row.revision || {}
     const store = manifest?.store && typeof manifest.store === 'object' ? manifest.store : {}

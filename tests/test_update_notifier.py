@@ -44,6 +44,15 @@ class UpdateNotifierTests(unittest.TestCase):
 
     self.assertEqual(urls, {7: workout_url, 8: social_url})
 
+  def test_an_app_installed_before_a_rename_is_found_while_the_registry_leaves_that_out(self):
+    old = "https://raw.githubusercontent.com/mobius-os/app-artifacts/main/mobius.json"
+    app = {"id": 6, "manifest_url": old, "source_manifest": {"id": "artifacts", "url": old}}
+    row = {"id": "app_pages", "repository": "mobius-os/app-pages", "manifest": {"id": "pages"}}
+
+    self.assertEqual(official_candidate_urls([app], [row]), {
+      6: "https://raw.githubusercontent.com/mobius-os/app-pages/main/mobius.json",
+    })
+
   def test_an_unrelated_install_sharing_an_official_manifest_id_keeps_its_own_source(self):
     direct = "https://raw.githubusercontent.com/someone/lifting/main/mobius.json"
     app = {
