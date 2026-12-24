@@ -38,14 +38,25 @@ function ImagePicker({ label, onPick, disabled, children, className = '' }) {
   )
 }
 
+export const OWNER_CHOICES = ['category', 'license']
+
 // `agent` is the one agent working on this listing, if any: rows it was asked
 // for show its progress instead of a second request, and asking for another
-// part adds that part to the same agent's chat. The license is the owner's
-// own choice: its row leads to the editor's picker (`onChooseLicense`, given
-// only while that picker is shown) and is never handed to an agent.
-export function ListingChecklist({ checklist, agentBusy, agent = null, onAgent, onViewAgent, onChooseLicense }) {
-  const required = checklist.filter((item) => !item.optional)
+// part adds that part to the same agent's chat. The category and the license
+// are the owner's own choices: their rows lead to the editor's pickers
+// (`onChoose[id]`, given only while that picker is shown) and are never handed
+// to an agent. The payments item is about the owner's payouts, which nothing in
+// the listing settles: its row asks again (`payments`: `{ checking, failed,
+// onCheck }`).
+export function ListingChecklist({ checklist, agentBusy, agent = null, onAgent, onViewAgent, onChoose = {}, payments = null }) {
+  // An optional part left out is done. One that isn't done has a problem (a
+  // banner that can't be used), and holds back publishing like any other.
+  const required = checklist.filter((item) => !item.optional || !item.done)
   const done = required.filter((item) => item.done).length
+  const onlyPayments = done < required.length && required.every((item) => item.done || item.id === 'payments')
+  // An agent can't do any of what's left.
+  const onlyOwner = done < required.length
+    && required.every((item) => item.done || item.id === 'payments' || OWNER_CHOICES.includes(item.id))
   const parts = agent?.parts || []
   const working = (id) => !!agent && (parts.includes('all') || parts.includes(id))
   // Möbius refuses new requests while the agent's question card is open.
@@ -61,25 +72,31 @@ export function ListingChecklist({ checklist, agentBusy, agent = null, onAgent, 
               ? (agent.awaitingOwner
                 ? 'The agent has a question for you in its chat.'
                 : 'An agent is working on this listing. Its parts appear here as it finishes them.')
-              : 'Fill these in below, or hand any part to an agent.'}
+              : onlyPayments
+                ? 'The listing itself is done. What’s left is about your payouts.'
+                : onlyOwner
+                  ? 'What’s left is up to you.'
+                  : 'Fill these in below, or hand any part to an agent.'}
           </span>
         </div>
-        <div className="st-checklist-actions">
-          {agent ? (
-            <button type="button" className={`st-btn ${agent.awaitingOwner ? 'st-btn-primary' : 'st-btn-secondary'} st-agent-status`}
-                    onClick={onViewAgent}>
-              {agent.awaitingOwner ? null : <span className="st-agent-pulse" aria-hidden="true" />}
-              {agent.awaitingOwner ? 'Answer the agent' : 'View agent work'}
-            </button>
-          ) : null}
-          {!parts.includes('all') ? (
-            <button type="button" className="st-btn st-btn-secondary" disabled={askDisabled}
-                    onClick={() => onAgent('')}>
-              <Sparkles width="16" height="16" aria-hidden="true" />
-              {agentBusy ? 'Opening agent…' : agent ? 'Do the rest too' : 'Do it all with an agent'}
-            </button>
-          ) : null}
-        </div>
+        {agent || !onlyOwner ? (
+          <div className="st-checklist-actions">
+            {agent ? (
+              <button type="button" className={`st-btn ${agent.awaitingOwner ? 'st-btn-primary' : 'st-btn-secondary'} st-agent-status`}
+                      onClick={onViewAgent}>
+                {agent.awaitingOwner ? null : <span className="st-agent-pulse" aria-hidden="true" />}
+                {agent.awaitingOwner ? 'Answer the agent' : 'View agent work'}
+              </button>
+            ) : null}
+            {!parts.includes('all') && !onlyOwner ? (
+              <button type="button" className="st-btn st-btn-secondary" disabled={askDisabled}
+                      onClick={() => onAgent('')}>
+                <Sparkles width="16" height="16" aria-hidden="true" />
+                {agentBusy ? 'Opening agent…' : agent ? 'Do the rest too' : 'Do it all with an agent'}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
       <ul>
         {checklist.map((item) => {
@@ -94,10 +111,18 @@ export function ListingChecklist({ checklist, agentBusy, agent = null, onAgent, 
                   {item.label}{item.optional ? <small> · optional</small> : null}
                 </span>
                 {!item.done && item.message ? <span className="st-check-note">{item.message}</span> : null}
+                {!item.done && item.id === 'payments' && payments?.failed ? (
+                  <span className="st-check-note" role="alert">This could not be checked just now. Try again in a moment.</span>
+                ) : null}
               </div>
-              {item.done || automatic ? <span /> : item.id === 'license' ? (
-                onChooseLicense ? (
-                  <button type="button" className="st-check-agent" onClick={onChooseLicense}>
+              {!item.done && item.id === 'payments' && payments ? (
+                <button type="button" className="st-check-agent" aria-disabled={payments.checking} aria-busy={payments.checking}
+                        aria-label={`${item.label}: check again`} onClick={payments.checking ? undefined : payments.onCheck}>
+                  {payments.checking ? 'Checking…' : 'Check again'}
+                </button>
+              ) : item.done || automatic ? <span /> : OWNER_CHOICES.includes(item.id) ? (
+                onChoose[item.id] ? (
+                  <button type="button" className="st-check-agent" onClick={onChoose[item.id]}>
                     Choose below
                   </button>
                 ) : <span />
@@ -122,16 +147,26 @@ export function ListingChecklist({ checklist, agentBusy, agent = null, onAgent, 
 }
 
 // `saveBlocked` explains why saving waits (an agent is still changing this
-// listing's source); the owner can keep editing meanwhile.
+// listing's source); the owner can keep editing meanwhile. `onImagePending`
+// hears whether a chosen image is still on its way into `draft`.
 export function ListingEditor({
   draft, setDraft, app, detailsNeedAgent, saving, saveError, dirty, saveBlocked = '',
-  onPrepareImage, onSave,
+  onPrepareImage, onImagePending, onSave,
   licensing,
 }) {
   const [imageError, setImageError] = useState('')
   const [preparing, setPreparing] = useState('')
+  // A prepared screenshot that isn't in the draft yet, under the key it will
+  // have there. It waits for a free slot: a newer listing can fill the last one
+  // while the image is prepared.
+  const [readyShot, setReadyShot] = useState(null)
   const pickSession = useRef(0)
   useEffect(() => () => { pickSession.current += 1 }, [])
+  const imagePending = !!preparing || !!readyShot
+  useEffect(() => {
+    onImagePending?.(imagePending)
+    return () => onImagePending?.(false)
+  }, [imagePending, onImagePending])
   const ids = useId()
   const busy = saving || !!preparing
 
@@ -139,6 +174,9 @@ export function ListingEditor({
     const session = pickSession.current
     setImageError('')
     setPreparing(slot)
+    // Said at once: an answer landing before the next render must not close
+    // the form this image is on its way into.
+    onImagePending?.(true)
     try {
       const image = await onPrepareImage(file)
       if (session === pickSession.current) apply(image)
@@ -155,6 +193,19 @@ export function ListingEditor({
     screenshots: current.screenshots.map((shot) => (shot.key === key ? { ...shot, ...patch } : shot)),
   }))
   const shots = draft.screenshots
+  const shotAdded = !!readyShot && shots.some((shot) => shot.key === readyShot.key)
+  const shotHeld = !!readyShot && !shotAdded && shots.length >= MAX_SCREENSHOTS
+  useEffect(() => {
+    if (!readyShot) return
+    // It stops waiting only once the draft shows it.
+    if (shotAdded) { setReadyShot(null); return }
+    // Whether there is room is asked of the very draft it is added to, which
+    // can be newer than the one on screen.
+    setDraft((current) => (
+      current.screenshots.length >= MAX_SCREENSHOTS || current.screenshots.some((shot) => shot.key === readyShot.key)
+        ? current
+        : { ...current, screenshots: [...current.screenshots, readyShot] }))
+  }, [readyShot, shotAdded, shots])
   const overLimit = utf8Length(draft.tagline.trim()) > TAGLINE_MAX
     || utf8Length(draft.description.trim()) > DESCRIPTION_MAX
     || shots.some((shot) => utf8Length(shot.alt.trim()) > ALT_MAX || utf8Length(shot.label.trim()) > CAPTION_MAX)
@@ -229,14 +280,20 @@ export function ListingEditor({
           ))}
           {shots.length < MAX_SCREENSHOTS ? (
             <ImagePicker label="Add a screenshot" className="st-edit-add" disabled={busy}
-                         onPick={(file) => pick('shot', file, (image) => update({
-                           screenshots: [...shots, { key: `new-${Date.now()}`, ...image, alt: '', label: '' }],
-                         }))}>
+                         onPick={(file) => pick('shot', file, (image) => (
+                           setReadyShot({ key: `new-${Date.now()}`, ...image, alt: '', label: '' })))}>
               <Plus width="20" height="20" aria-hidden="true" />
               <span>{preparing === 'shot' ? 'Preparing…' : 'Add screenshot'}</span>
             </ImagePicker>
           ) : null}
         </div>
+        {shotHeld ? (
+          <div className="st-edit-held" role="status">
+            <img src={readyShot.url} alt="" />
+            <span>There are already {MAX_SCREENSHOTS} screenshots. Remove one to add this one.</span>
+            <button type="button" className="st-link-btn" onClick={() => setReadyShot(null)}>Don’t add it</button>
+          </div>
+        ) : null}
       </fieldset>
 
       <fieldset className="st-edit-field">
@@ -263,10 +320,11 @@ export function ListingEditor({
       <div className="st-edit-actions">
         <span>{detailsNeedAgent
           ? 'An agent needs to set up this app’s details before the listing can be saved.'
+          : shotHeld ? 'Choose what to do with your new screenshot before saving.'
           : saveBlocked && dirty ? saveBlocked
             : dirty ? 'Saving updates the app’s source; nothing is published.' : 'All changes saved.'}</span>
         <button type="submit" className="st-btn st-btn-primary"
-                disabled={!dirty || busy || overLimit || detailsNeedAgent || !!saveBlocked}>
+                disabled={!dirty || busy || !!readyShot || overLimit || detailsNeedAgent || !!saveBlocked}>
           {saving ? 'Saving…' : 'Save listing'}
         </button>
       </div>
@@ -353,11 +411,9 @@ function CategoryPicker({ value, onChange }) {
           </button>
         ))}
       </div>
-      <p className="st-edit-hint">{current
+      <p className={`st-edit-hint${current ? '' : ' is-needed'}`}>{current
         ? `Shows under ${current.kind === 'games' ? 'Games' : 'Apps'} › ${current.title}.`
-        : 'Pick a category so people can find it. Without one, it may only appear under More apps.'}</p>
-      {current ? <button type="button" className="st-link-btn"
-                         onClick={() => { setBrowsingKind(shownKind); onChange('') }}>Clear category</button> : null}
+        : 'Pick a category to publish this app.'}</p>
     </fieldset>
   )
 }

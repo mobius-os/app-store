@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown, X } from '@openai/apps-sdk-ui/components/Icon'
 import { loadUpdateAgentChoices, visibleUpdateAgentChoices } from '../api.js'
 import { capabilityDiffNeedsReview } from '../domain.js'
-import { batchProgress, failedEntryActions, updateBatchBusy } from '../update-batch.js'
+import { batchProgress, failedEntryActions, historyRestartReviewed, updateBatchBusy } from '../update-batch.js'
 import { parseUnifiedDiff } from './diff/parseUnifiedDiff.js'
 import FileDiffList from './diff/FileDiffList.jsx'
 import { CapabilityContract } from './CapabilityContract.jsx'
@@ -112,19 +112,49 @@ const STATUS = {
   applying: ['Updating…', 'ready'],
   updated: ['Updated', 'success'],
   conflict: ['Local edits need review', 'attention'],
+  history_restart: ['New history', 'attention'],
   failed: ['Could not update', 'error'],
 }
 
-function ReviewEntry({ entry, locked, onRetry, onAskAgent, onResolveOne, onOpenChat }) {
+// One explanation wherever a restarted history appears: offered by the
+// preview, or refused when the update ran. The publisher's reason is
+// untrusted and rendered only as text.
+function HistoryRestartNotice({ entry, restart, accessChanged, locked, onAccept }) {
+  const reviewed = historyRestartReviewed(entry)
+  const canAccept = onAccept && (reviewed || entry.item?.manifest_url)
+  return (
+    <div className="st-update-review-notice st-update-history" role="group" aria-label={`${appName(entry)}: new history`}>
+      {/* Undeclared, it may be a mistake or someone else's push: say only what is known. */}
+      <p className="st-update-history-lead">{restart?.declared
+        ? 'The publisher restarted this app’s history.'
+        : 'This version doesn’t continue the history of the one you have.'}</p>
+      {restart?.reason
+        ? <p>They say: <q className="st-update-history-reason">{restart.reason}</q></p>
+        : restart?.declared ? <p>They say this was intentional.</p> : null}
+      <p>Möbius can’t check this version against yours automatically. Accepting keeps your own changes where it can and asks you about any that clash.</p>
+      {accessChanged ? <p>Review the access changes below before accepting.</p> : null}
+      {canAccept ? (
+        <button type="button" className="st-btn st-btn-primary" aria-label={`Accept new history for ${appName(entry)}`}
+          onClick={() => onAccept(entry.prepared?.installedApp?.id ?? entry.item?.id)} disabled={locked}>Accept new history</button>
+      ) : <p>Find this app in Library to check its release again.</p>}
+      {canAccept && !reviewed ? <p>Accepting checks the release again first. Nothing changes until you accept.</p> : null}
+    </div>
+  )
+}
+
+function ReviewEntry({ entry, locked, onRetry, onAskAgent, onResolveOne, onOpenChat, onAcceptHistory }) {
   const preview = entry.prepared?.preview || {}
+  // A restarted history is reviewed like a ready release: its changes and
+  // access stay visible beside the explicit acceptance.
+  const reviewable = entry.status === 'ready' || entry.status === 'history_restart'
   const files = useMemo(
-    () => parseUnifiedDiff(entry.status === 'ready' && typeof preview.upstream_diff === 'string' ? preview.upstream_diff : ''),
-    [entry.status, preview.upstream_diff],
+    () => parseUnifiedDiff(reviewable && typeof preview.upstream_diff === 'string' ? preview.upstream_diff : ''),
+    [reviewable, preview.upstream_diff],
   )
   const added = files.filter(file => file.status === 'A' || file.status === 'C').length
   const removed = files.filter(file => file.status === 'D').length
   const changed = files.length - added - removed
-  const capabilitiesChanged = entry.status === 'ready' && capabilityDiffNeedsReview(
+  const capabilitiesChanged = reviewable && capabilityDiffNeedsReview(
     entry.prepared?.capabilityReview?.preview?.capability_diff,
   )
   const version = preview.upstream_version || entry.version || entry.item?.manifest?.version || 'latest'
@@ -176,6 +206,21 @@ function ReviewEntry({ entry, locked, onRetry, onAskAgent, onResolveOne, onOpenC
             <button type="button" className="st-btn st-btn-secondary" onClick={() => onResolveOne(appId)} disabled={locked}>Fix in chat</button>
           ) : null}
         </div>
+      ) : entry.status === 'history_restart' || actions.acceptHistory ? (
+        <>
+          <HistoryRestartNotice entry={entry} restart={entry.historyRestart || preview.history_restart}
+            accessChanged={capabilitiesChanged} locked={locked} onAccept={onAcceptHistory} />
+          {entry.status === 'history_restart' ? (
+            <dl className="st-update-facts">
+              <div className="st-update-fact"><dt>What changed</dt><dd>{changeSummary}</dd></div>
+              <div className="st-update-fact"><dt>Access</dt>
+                {capabilitiesChanged
+                  ? <dd>Review changes below</dd>
+                  : <dd className="st-update-access-ok"><Check width={16} height={16} aria-hidden="true" /> No new access</dd>}
+              </div>
+            </dl>
+          ) : null}
+        </>
       ) : entry.status === 'failed' ? (
         <div className="st-update-review-notice is-error" role="alert">
           <div className="st-update-review-error-text">{entry.error || 'This update could not be completed.'}</div>
@@ -229,15 +274,20 @@ function ReviewEntry({ entry, locked, onRetry, onAskAgent, onResolveOne, onOpenC
 
 // The review, its confirmation and the server batch's live progress share one
 // dialog. Closing it never cancels server work; reopening shows the progress.
-export function UpdateReviewModal({ review, agentReviewing = false, onClose, onConfirm, onRetry, onResolveAll, onResolveOne, onOpenChat, onAskAgent, onOpenBatch }) {
+// `storeFollows` says the App Store's own update follows this review:
+// 'install' (verified, same access) or 'review' (opens its own sheet).
+// `storeWaits`: the Store's turn has come, and it waits for this window to
+// close so reloading it does not erase what the window shows.
+export function UpdateReviewModal({ review, agentReviewing = false, onClose, onConfirm, onRetry, onResolveAll, onResolveOne, onOpenChat, onAskAgent, onOpenBatch, onAcceptHistory, storeFollows = null, storeWaits = false, onConfirmStore }) {
   const dialogRef = useRef(null)
   const closeRef = useRef(null)
   const openerRef = useRef(null)
   const { entries = [], phase = 'review', error = '' } = review
   const ready = entries.filter(entry => entry.status === 'ready')
   const updatedCount = entries.filter(entry => entry.status === 'updated').length
-  const attentionCount = entries.filter(entry => entry.status === 'conflict' || entry.status === 'failed').length
+  const attentionCount = entries.filter(entry => entry.status === 'conflict' || entry.status === 'failed' || entry.status === 'history_restart').length
   const unresolved = entries.filter(entry => entry.status === 'conflict' && !entry.resolver)
+  const historyChoices = entries.filter(entry => entry.status === 'history_restart' || failedEntryActions(entry).acceptHistory)
   const progress = batchProgress(entries)
   const applying = updateBatchBusy(review)
   // The per-app fallback (a Möbius without server batches) runs in this
@@ -247,6 +297,8 @@ export function UpdateReviewModal({ review, agentReviewing = false, onClose, onC
   const locked = applying || checking || phase === 'resolving' || agentReviewing
   const hasResults = Boolean(review.batchId) || review.applied === true || updatedCount > 0
   const cleanReview = phase === 'review' && !error && !hasResults && ready.length === entries.length && ready.length > 0
+  // Nothing else to confirm: the Store's own update is confirmed on its own.
+  const storeOnly = Boolean(storeFollows) && !storeWaits && phase === 'review' && !ready.length
   const title = checking ? 'Checking for updates'
     : phase === 'resolving' ? 'Starting resolver chat'
       : applying ? 'Updating apps'
@@ -259,8 +311,10 @@ export function UpdateReviewModal({ review, agentReviewing = false, onClose, onC
         : phase === 'resolving' ? 'Opening a resolver chat for the selected apps…'
           : hasResults ? `${updatedCount} updated · ${attentionCount} need attention${ready.length ? ` · ${ready.length} ready to confirm` : ''}.`
             : ready.length ? `Review what changed, then confirm ${ready.length === 1 ? 'this update' : `${ready.length} updates`}. Local edits stay protected; overlapping edits wait for you to resolve them.`
-              : unresolved.length && unresolved.length === entries.length ? 'Local changes must be reconciled before updating. Nothing will change.'
-                : 'No updates are ready to confirm. Your current apps stay unchanged.'
+              : storeOnly ? 'Only the App Store’s own update is ready. Your other apps stay unchanged.'
+                : unresolved.length && unresolved.length === entries.length ? 'Local changes must be reconciled before updating. Nothing will change.'
+                  : historyChoices.length && historyChoices.length === entries.length ? `${historyChoices.length === 1 ? 'This update needs' : 'These updates need'} your decision. Your current ${historyChoices.length === 1 ? 'app stays' : 'apps stay'} unchanged.`
+                    : 'No updates are ready to confirm. Your current apps stay unchanged.'
 
   const requestClose = useCallback(() => { if (!localApply) onClose() }, [localApply, onClose])
 
@@ -318,9 +372,24 @@ export function UpdateReviewModal({ review, agentReviewing = false, onClose, onC
               ) : null}
             </div>
           ) : null}
+          {storeFollows ? (
+            <p className="st-update-review-notice">
+              {storeWaits
+                ? storeFollows === 'install'
+                  ? 'The App Store updates after you close this window.'
+                  : 'The App Store’s update opens for you to review after you close this window.'
+                : storeOnly
+                  ? storeFollows === 'install'
+                    ? 'The App Store’s update is verified and keeps the same access.'
+                    : 'The App Store’s update needs your review before it installs.'
+                  : storeFollows === 'install'
+                    ? 'The App Store updates too, last, once these apps finish. That reloads the Store, so it waits while you use other parts of it.'
+                    : 'The App Store’s update opens for you to review once these apps finish, when you are on Updates.'}
+            </p>
+          ) : null}
           {entries.map(entry => (
             <ReviewEntry key={entry.item.id} entry={entry} locked={locked}
-              onRetry={onRetry} onAskAgent={onAskAgent} onResolveOne={onResolveOne} onOpenChat={onOpenChat} />
+              onRetry={onRetry} onAskAgent={onAskAgent} onResolveOne={onResolveOne} onOpenChat={onOpenChat} onAcceptHistory={onAcceptHistory} />
           ))}
           {ready.length && onAskAgent ? (
             <button type="button" className="st-btn st-btn-ghost st-update-review-agent" onClick={() => onAskAgent(ready)} disabled={locked}>
@@ -339,6 +408,10 @@ export function UpdateReviewModal({ review, agentReviewing = false, onClose, onC
           {ready.length || phase === 'submitting' ? (
             <button type="button" className="st-btn st-btn-primary" onClick={onConfirm} disabled={locked}>
               {phase === 'submitting' ? 'Starting…' : entries.length === 1 ? 'Confirm update' : `Confirm & update · ${ready.length}`}
+            </button>
+          ) : storeOnly ? (
+            <button type="button" className="st-btn st-btn-primary" onClick={onConfirmStore} disabled={locked}>
+              {storeFollows === 'install' ? 'Update App Store' : 'Review App Store update'}
             </button>
           ) : null}
         </div>

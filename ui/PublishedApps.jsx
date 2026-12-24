@@ -2,7 +2,7 @@
    one simple list, then one page per app with its numbers and reviews. */
 import { ChevronLeft, ChevronRight } from '@openai/apps-sdk-ui/components/Icon'
 import React, { useEffect, useRef, useState } from 'react'
-import { formatCount, publishedStatusLine } from '../domain.js'
+import { formatCount, heldBackReview, publishedStatusLine } from '../domain.js'
 import { StarIcon } from './CommunityFeedback.jsx'
 
 function AppIcon({ app, size = 48 }) {
@@ -140,6 +140,7 @@ export function PublishedAppPage({
   const live = state?.status === 'live'
   // With nothing new to publish, the listing itself can still be edited.
   const upToDate = state?.freshness === 'current'
+  const review = heldBackReview(state)
   const listingUnavailable = state?.listing === 'unavailable'
   const communityId = state?.community_app_id || ''
   const publishedDate = state?.published_at ? new Date(state.published_at) : null
@@ -159,10 +160,12 @@ export function PublishedAppPage({
       setReviews(items)
       setHasMoreReviews(payload?.next_offset != null)
     }).catch((error) => {
-      if (!cancelled) setReviewsError(error?.message || 'Reviews could not be loaded.')
+      if (cancelled) return
+      if (error?.status === 404) setReviews([])  // the Store doesn't list the app
+      else setReviewsError(error?.message || 'Reviews could not be loaded.')
     })
     return () => { cancelled = true }
-  }, [communityId, onLoadReviews])
+  }, [communityId, state?.status, onLoadReviews])
 
   const written = (reviews || []).filter((review) => review.review_text)
 
@@ -186,6 +189,9 @@ export function PublishedAppPage({
         </button>
       </header>
 
+      {review ? (
+        <p className={`st-notice st-mine-review-state${review.rejected ? ' is-warning' : ''}`}>{review.detail}</p>
+      ) : null}
       <dl className="st-mine-release">
         <div><dt>Published version</dt><dd>{state?.published_version || (state?.listing === 'loading' ? 'Loading…' : 'Not available')}</dd></div>
         <div><dt>Last published</dt><dd>{dateKnown ? <time dateTime={publishedDate.toISOString()} title={publishedDate.toLocaleString('en')}>{publishedDate.toLocaleDateString('en', { year: 'numeric', month: 'short', day: 'numeric' })}</time> : 'Not available'}</dd></div>

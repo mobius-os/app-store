@@ -1,9 +1,10 @@
 import { mapWithConcurrency, createUpdateBatch, updateBatchBusy, newestBatchSnapshot, normalizeBatchSnapshot, batchProgress as batchProgressOf } from './update-batch.js'
 import { openDetailEntry, closeDetailEntry, backDetailEntry } from './store-navigation.js'
-import { focusReturnOf, focusTransition, viewHeading } from './focus-return.js'
+import { focusReturnOf, focusTransition, installFocusRings, viewHeading } from './focus-return.js'
 import { restoredStoreLocation, storeLocation } from './store-location.js'
 import { highlightLibraryRow, libraryRoutesFor } from './store-library-route.js'
 import { watchCatalogFreshness, loadCommunityWindow } from './catalog-freshness.js'
+import { useSemanticSearch, mergeSearchResults, searchHitLookup } from './semantic-search.js'
 import { useStoredList } from './stored-list.js'
 // App Store — thin app shell. The module tree is declared in mobius.json's
 // source_files; the multi-file installer fetches each path and Rolldown bundles
@@ -19,7 +20,7 @@ import { useStoredList } from './stored-list.js'
 // Only App lives here: it owns top-level catalog/install/navigation state and
 // mounts marketplace browsing, publishing, app details, update review, and toast.
 import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react'
-import { CATALOG, CATALOG_URL, COMMUNITY_CATEGORIES } from './constants.js'
+import { CATALOG, CATALOG_URL } from './constants.js'
 import { CSS } from './theme.js'
 import {
   buildUpdateFailureMessage,
@@ -61,7 +62,6 @@ import {
   libraryTabCounts,
   catalogCategory,
   catalogPublisher,
-  withAssignedCategories,
   mergeCommunityCatalog,
   mergeOfficialCommunityFeedback,
   otherInstalledCatalogItems,
@@ -122,6 +122,7 @@ import {
   loadInstalledApps,
   loadProviderStatus,
   loadUpdateCandidatePreview,
+  findPublishedSource,
   publishLocalAppToGithub,
   publishEditorialSpotlight,
   registerCommunityRevision,
@@ -152,7 +153,7 @@ import { usePrivateSharing } from './ui/usePrivateSharing.js'
 import { InviteInstallSheet, PrivateInvitesPanel } from './ui/PrivateInvites.jsx'
 import { PrivateShareSheet } from './ui/PrivateShareSheet.jsx'
 import { CatalogList } from './ui/CatalogList.jsx'
-import { CatalogCard, appPrimaryAction } from './ui/CatalogCard.jsx'
+import { appPrimaryAction } from './ui/CatalogCard.jsx'
 import { IconBox, installedIconUrl } from './ui/IconBox.jsx'
 import { LibraryAppPage, LibraryCollectionPage, LibraryHome, LibraryInstalledGrid, LibraryJustUpdated, suggestedCollections, useLibraryCollections } from './ui/LibraryHome.jsx'
 import { YourAppsList } from './ui/PublishedApps.jsx'
@@ -160,8 +161,9 @@ import { ResolveAllButton, UpdateAllButton } from './ui/LibraryActions.jsx'
 import { LibraryPanel, LibraryTabs, libraryTabFor, libraryTabsFor } from './ui/LibraryTabs.jsx'
 import { CatalogSkeleton } from './ui/CatalogSkeleton.jsx'
 import { DetailView } from './ui/DetailView.jsx'
-import { PublisherTab, publishStepHeading, publishedEntries, publishedOverview } from './ui/PublisherTab.jsx'
+import { PublisherTab, RELEASE_HISTORY_RESTARTED, publishStepHeading, publishedEntries, publishedOverview } from './ui/PublisherTab.jsx'
 import { SelfUpdateSheet, useSelfUpdate } from './ui/SelfUpdate.jsx'
+import { confirmsWithoutRelease, createLibraryUpdates } from './library-updates.js'
 import { UninstallConfirmModal } from './ui/UninstallConfirmModal.jsx'
 import { UpdateReviewModal, UpdateAgentChooser } from './ui/UpdateReviewModal.jsx'
 import { useCompactMenuLayout, useMobiusBars, usePhoneLayout } from './ui/phoneChrome.js'
@@ -182,6 +184,7 @@ export {
   storeDestinationFromMessage,
   capabilityDiffNeedsReview,
   hasAccessRows,
+  accessRowsUnchanged,
   catalogUpdateItemForInstalled,
   canonicalIdentityKey,
   CARD_DESCRIPTION_LIMIT,
@@ -200,7 +203,6 @@ export {
   sortCategoryApps,
   topRatedApps,
   communityRanking,
-  withAssignedCategories,
   collectCategories,
   sourceAvailabilityStatus,
   communityCatalogPage,
@@ -250,6 +252,7 @@ export {
   loadCommunityPublications,
   loadLocalPublicationPreview,
   loadInstalledApps,
+  findPublishedSource,
   publishLocalAppToGithub,
   publishEditorialSpotlight,
   registerCommunityRevision,
@@ -341,17 +344,19 @@ const CANDIDATE_REJECTION_CODES = new Set(['identity_mismatch', 'repository_move
 // Use the same bounded pool as manifest refetches. fetchUpdateCheck never
 // throws; callers merge answered ids and leave unavailable rows unknown. Every
 // source-backed installed row shares this authority.
-async function fetchUpdateChecksFor(rows, token, catalogItems = [], communityListings = {}) {
+// `releaseUnknown`: ids of pinned installs whose listing couldn't be read now or before.
+async function fetchUpdateChecksFor(rows, token, catalogItems = [], communityListings = {}, releaseUnknown = new Set()) {
   if (!rows.length) return {}
   const candidateUrls = updateCandidateUrlsByInstalledId(rows, catalogItems)
   for (const app of rows) {
     const listing = communityListingForInstalled(communityListings, app)
     if (!candidateUrls[app.id] && listing?.manifest_url) candidateUrls[app.id] = listing.manifest_url
   }
-  const results = await mapWithConcurrency(rows, MANIFEST_FETCH_CONCURRENCY, async (app) => ({
-    id: app.id,
-    check: await fetchUpdateCheck(app.id, token, candidateUrls[app.id]),
-  }))
+  const results = await mapWithConcurrency(rows, MANIFEST_FETCH_CONCURRENCY, async (app) => {
+    const check = await fetchUpdateCheck(app.id, token, candidateUrls[app.id])
+    const answers = !releaseUnknown.has(String(app.id)) || confirmsWithoutRelease(check)
+    return { id: app.id, check: answers ? check : null }
+  })
   const out = {}
   for (const r of results) {
     // A transport/404 failure is not a fresh state answer. Preserve any prior
@@ -469,6 +474,9 @@ function useNewestRead() {
 }
 
 export default function App({ appId, token }) {
+  // The Library's update knowledge behind the sidebar count (library-updates.js).
+  const libraryUpdates = useMemo(() => createLibraryUpdates({ appId, token }), [appId, token])
+  useLayoutEffect(() => installFocusRings(), [])
   const [savedLocation] = useState(() => {
     const nav = window.mobius?.nav
     return typeof nav?.setLocation === 'function' ? restoredStoreLocation(nav.location) : null
@@ -509,6 +517,9 @@ export default function App({ appId, token }) {
     savedLocation?.highlight ? { itemId: savedLocation.highlight } : null,
   )
   const [spotlightBackItem, setSpotlightBackItem] = useState(null)
+  // Discover's Our picks / Top rated tab. See all and an app's page replace
+  // the shelf, so it lives here for Back to return to the same tab.
+  const [highlightTab, setHighlightTab] = useState(null)
   const pendingLibraryRouteRef = useRef(null)
   // Library home can show one app's page or one collection in place.
   const [libraryPick, setLibraryPick] = useState(null)
@@ -523,7 +534,6 @@ export default function App({ appId, token }) {
   }))
   const [categorySort, setCategorySort] = useState('top')
   const [creatorFilter, setCreatorFilter] = useState({ name: '', value: 'all' })
-  const [communityCategories, setCommunityCategories] = useState(COMMUNITY_CATEGORIES)
   const [catalog, setCatalog] = useState(() =>
     CATALOG.map(c => ({ ...c, manifest: c.manifest || null, error: null }))
   )
@@ -539,8 +549,16 @@ export default function App({ appId, token }) {
     const timer = window.setTimeout(() => setCommunitySettled(true), COMMUNITY_SETTLE_CAP_MS)
     return () => window.clearTimeout(timer)
   }, [communitySettled])
+  // An unsearched browse answered with no more pages: the community listings
+  // loaded are the registry's whole catalogue, so semantic search may send its
+  // complete set. (communitySettled also turns true on failure or after the cap.)
+  const [communityBrowsed, setCommunityBrowsed] = useState(false)
   const [communityHasMore, setCommunityHasMore] = useState(false)
   const [communityOffset, setCommunityOffset] = useState(0)
+  // The open category's community apps, once read past the browse window, and
+  // how often that window was read, because each time the category is read again.
+  const [categoryListings, setCategoryListings] = useState({ id: '', items: [] })
+  const [communityReads, setCommunityReads] = useState(0)
   const [communityIdentity, setCommunityIdentity] = useState(null)
   const [communityIdentityError, setCommunityIdentityError] = useState('')
   const [spotlightFeed, setSpotlightFeed] = useState(null)
@@ -732,6 +750,12 @@ export default function App({ appId, token }) {
   const [batchLoadError, setBatchLoadError] = useState(null)
   const reloadUpdateBatchesRef = useRef(null)
   const batchControllersRef = useRef(new Map())
+  // The App Store's own part of Update all: { batch, confirmed, finished }.
+  // `batch` is the review that offers it, `confirmed` the action the owner
+  // confirmed there (null until then; see useSelfUpdate's updateAllAction) and
+  // `finished` whether the work confirmed with it ended, so the Store's turn
+  // has come. One at a time: a later review never replaces a confirmed one.
+  const [storeFollowUp, setStoreFollowUp] = useState(null)
   useEffect(() => () => {
     updateBatchRef.current?.dispose()
     for (const controller of batchControllersRef.current.values()) controller.dispose()
@@ -812,8 +836,9 @@ export default function App({ appId, token }) {
   }, [])
 
   // `force` checks exactly `apps` now, for a caller that needs the answer
-  // (a resolver that finished in its own chat).
-  const refreshUpdateChecks = useCallback((apps, { force = false } = {}) => {
+  // (a resolver that finished in its own chat). Otherwise `listClaim` is the
+  // sidebar count's generation claimed before `apps` was read.
+  const refreshUpdateChecks = useCallback((apps, { force = false, listClaim = null } = {}) => {
     const pendingIds = pendingCheckIdsRef.current
     const fullCheck = fullCheckPendingRef.current
     if (!catalogReadyRef.current || (!force && !fullCheck && document.visibilityState !== 'visible')) return
@@ -837,24 +862,40 @@ export default function App({ appId, token }) {
     const lookupDeadline = new AbortController()
     const lookupTimer = setTimeout(() => lookupDeadline.abort(), COMMUNITY_LISTING_LOOKUP_MS)
     const signal = lookupDeadline.signal
-    const round = (lookups.length
+    // The sidebar count's generation is claimed before any check is read. A
+    // round after an installed read uses the claim made before that read, so
+    // the list it records can't be older than its generation; a forced round
+    // checks a few rows, so it can't tell who left the Library.
+    const badgeClaim = force ? libraryUpdates.claim() : Promise.resolve(listClaim)
+    const present = force ? null : [...sourceBackedInstalledApps(apps).map(app => app.id), appId]
+    let resolvedListings = {}
+    const round = Promise.all([lookups.length
       ? resolveInstalledCommunityListings(lookups, rows, {
         loadListing: id => loadCommunityApp(token, id, { signal }),
         searchListings: query => loadCommunityApps(token, { query, limit: 50, signal }),
       })
-      : Promise.resolve({})
-    ).then(resolved => {
+      : Promise.resolve({}), badgeClaim]
+    ).then(([resolved]) => {
       clearTimeout(lookupTimer)
+      resolvedListings = resolved
       const listings = mergeInstalledCommunityListings(installedCommunityListingsRef.current, resolved)
       if (listings !== installedCommunityListingsRef.current) {
         installedCommunityListingsRef.current = listings
         setInstalledCommunityListings(listings)
       }
-      return fetchUpdateChecksFor(rows, token, catalogRef.current, listings)
+      const releaseUnknown = new Set(lookups.map(lookup => String(lookup.appId))
+        .filter(id => !(id in resolved) && !listings[id]))
+      return fetchUpdateChecksFor(rows, token, catalogRef.current, listings, releaseUnknown)
     }).then(checks => {
       const currentChecks = Object.fromEntries(Object.entries(checks)
         .filter(([id]) => checkGenerationsRef.current.get(id) === generation))
       setUpdateChecks(prev => mergeUpdateChecks(prev, currentChecks))
+      void badgeClaim.then(claimed => libraryUpdates.record(claimed, {
+        checks: currentChecks,
+        present,
+        listings: Object.fromEntries(Object.entries(resolvedListings)
+          .map(([id, item]) => [id, item?.community?.id || null])),
+      }))
       clearSettledUpdateArtifacts(itemIdsSettledByChecks(
         [...catalogRef.current, ...otherInstalledCatalogItems(apps, catalogRef.current, { excludeAppIds: [appId] })],
         apps, currentChecks,
@@ -876,7 +917,7 @@ export default function App({ appId, token }) {
       fullCheckRoundRef.current = round
     }
     return round
-  }, [appId, token, clearSettledUpdateArtifacts])
+  }, [appId, token, clearSettledUpdateArtifacts, libraryUpdates])
 
   // Every caller follows the latest authoritative read. Supersession is not a
   // failure, and a newer read never waits for an older read or background checks.
@@ -886,6 +927,7 @@ export default function App({ appId, token }) {
     const invalidation = ++checkGenerationRef.current
     for (const id of pendingCheckIdsRef.current) checkGenerationsRef.current.set(id, invalidation)
     const read = (async () => {
+      const listClaim = await libraryUpdates.claim()
       let apps
       try {
         apps = await loadInstalledApps(token)
@@ -900,12 +942,12 @@ export default function App({ appId, token }) {
       void fetchUninstalledApps(token).then(rows => {
         if (generation === installedReadGenerationRef.current) setUninstalledApps(rows)
       }).catch(() => {})
-      void refreshUpdateChecks(apps)
+      void refreshUpdateChecks(apps, { listClaim })
       return apps
     })()
     latestInstalledReadRef.current = read
     return read
-  }, [token, refreshUpdateChecks])
+  }, [token, refreshUpdateChecks, libraryUpdates])
 
   // Initial fetch: catalog manifests + installed apps.
   // Every await is guarded so a single failing network call can't leave the
@@ -951,9 +993,6 @@ export default function App({ appId, token }) {
         const remote = await remoteCatalogPromise
         if (cancelled) return
         setCatalogLoadError(remote === null)
-        if (remote?.communityCategories) {
-          setCommunityCategories({ ...COMMUNITY_CATEGORIES, ...remote.communityCategories })
-        }
         const entries = mergeCatalogEntries(CATALOG, remote?.apps)
         // A baked manifest gives every discovery card a fast first paint, but
         // it must not freeze a listing at the last Store release. Installed
@@ -1089,7 +1128,9 @@ export default function App({ appId, token }) {
         : page.items)
       setCommunityOffset(page.nextOffset)
       setCommunityHasMore(page.hasMore)
+      if (!append) setCommunityReads((count) => count + 1)
       setCommunityError('')
+      if (!term) setCommunityBrowsed(!page.hasMore)
       if (answersSearch) setCommunitySearch({ term, status: 'ready' })
     } catch (error) {
       if (communityRequestRef.current !== requestId || controller.signal.aborted) return
@@ -1148,10 +1189,12 @@ export default function App({ appId, token }) {
     }
   }, [token, newestRead])
 
-  // Library › Saved also needs the community listings its saved apps come from.
+  // Library › Saved also needs the community listings its saved apps come from,
+  // and Your apps the categories that come with them.
   const savedOpen = tab === 'library' && category === 'saved' && savedIds.length > 0
+  const yoursOpen = tab === 'library' && category === 'yours'
   useEffect(() => {
-    if (!DISCOVERY_TABS.has(tab) && !savedOpen) return undefined
+    if (!DISCOVERY_TABS.has(tab) && !savedOpen && !yoursOpen) return undefined
     if (query.trim()) setCommunitySearch({ term: query.trim(), status: 'loading' })
     const timer = window.setTimeout(() => {
       setCommunityOffset(0)
@@ -1166,7 +1209,23 @@ export default function App({ appId, token }) {
   // Pagination state changes after a page arrives; only query changes, entering
   // discovery, or an explicit Load more action should issue another request.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [discoveryTab, savedOpen, token, query])
+  }, [discoveryTab, savedOpen, yoursOpen, token, query])
+
+  // A category page lists all of its apps, not only those in the browse window.
+  // A Möbius or a Store server without this option keeps "Load more".
+  const openCategory = (tab === 'apps' || tab === 'games') && !query.trim() ? storeCategory(shelfCategories[tab])?.id : ''
+  useEffect(() => {
+    if (!openCategory || !communityHasMore) return undefined
+    const controller = new AbortController()
+    loadCommunityWindow(async (params) => {
+      const page = await loadCommunityApps(token, { ...params, category: openCategory, signal: controller.signal })
+      if (page.category !== openCategory) throw new Error('This server cannot list one category.')
+      return page
+    }, { limit: 100, target: Infinity })
+      .then(({ items }) => { if (!controller.signal.aborted) setCategoryListings({ id: openCategory, items }) }, () => {})
+    return () => controller.abort()
+  }, [openCategory, communityHasMore, communityReads, token])
+  const wholeCategory = openCategory && communityHasMore && categoryListings.id === openCategory ? categoryListings.items : null
 
   const refreshCommunityRef = useRef(refreshCommunity)
   useLayoutEffect(() => { refreshCommunityRef.current = refreshCommunity }, [refreshCommunity])
@@ -1215,8 +1274,10 @@ export default function App({ appId, token }) {
     setInstalledMatchViewer(githubIdentity?.login || '')
   }, [githubIdentity])
 
+  // Resolves { ok } and, on a refusal, its `code` and `retryable`, so the
+  // release form can offer the history-restart step or Try again.
   const handleRegisterCommunity = useCallback(async (release) => {
-    if (publishingId) return false
+    if (publishingId) return { ok: false, code: 'busy', retryable: false }
     setPublishingId('github-release')
     setPublication(null)
     setPublicationError('')
@@ -1232,10 +1293,12 @@ export default function App({ appId, token }) {
         ),
       })
       await Promise.allSettled([refreshCommunity(), refreshPublicationStates()])
-      return true
+      return { ok: true }
     } catch (error) {
-      setPublicationError(error?.message || 'This GitHub release could not be listed.')
-      return false
+      const code = typeof error?.code === 'string' ? error.code : null
+      // The release form explains a restarted history itself, in place.
+      if (code !== RELEASE_HISTORY_RESTARTED) setPublicationError(error?.message || 'This GitHub release could not be listed.')
+      return { ok: false, code, retryable: error?.retryable === true || !error?.status }
     } finally {
       setPublishingId(null)
     }
@@ -1271,11 +1334,13 @@ export default function App({ appId, token }) {
   }, [githubIdentity, publishingId, refreshCommunity, refreshPublicationStates, token])
 
   const updateCommunityFeedback = useCallback((communityId, updater) => {
-    setCommunityCatalog((items) => items.map((item) => (
+    const update = (items) => items.map((item) => (
       item.community?.id === communityId
         ? { ...item, community: updater(item.community) }
         : item
-    )))
+    ))
+    setCommunityCatalog(update)
+    setCategoryListings((listing) => ({ ...listing, items: update(listing.items) }))
     setDetail((item) => {
       if (item?.community?.id === communityId) {
         return { ...item, community: updater(item.community) }
@@ -1441,8 +1506,8 @@ export default function App({ appId, token }) {
   }, [token])
 
   const listedCatalog = useMemo(
-    () => mergeOfficialCommunityFeedback(catalog, communityCatalog),
-    [catalog, communityCatalog],
+    () => mergeOfficialCommunityFeedback(catalog, mergeCommunityCatalog(wholeCategory, communityCatalog)),
+    [catalog, wholeCategory, communityCatalog],
   )
 
   // Library membership is installed identity + the curated catalog. It must
@@ -1730,8 +1795,8 @@ export default function App({ appId, token }) {
       // can use the back arrow / device-back to dismiss when ready.
     } catch (e) {
       if (e.code === 'capability_changed') {
-        // The platform refused before installing. The changed access is shown
-        // next to Get, and is submitted only when the owner presses Get again.
+        // The platform refused before installing. The page says access changed;
+        // the new access is submitted only when the owner presses Get again.
         setCapabilityReviews(prev => ({ ...prev, [item.id]: { status: 'refused', preview: e.preview } }))
         return { ok: false, reason: 'access_changed' }
       }
@@ -2013,13 +2078,17 @@ export default function App({ appId, token }) {
         ? { available: false, pendingUpdateState: 'none', upstreamVersion: entry.version || null }
         : { available: true, pendingUpdateState: 'needs_resolution', upstreamVersion: entry.version || null }
     }
-    if (Object.keys(changes).length) setUpdateChecks(prev => mergeUpdateChecks(prev, changes))
-  }, [])
+    if (!Object.keys(changes).length) return
+    setUpdateChecks(prev => mergeUpdateChecks(prev, changes))
+    void libraryUpdates.confirm(changes)
+  }, [libraryUpdates])
 
   // A Möbius without server batches (no mobius#1843) gets the per-app
   // reviewed update the Store used before: the same /install request, bound
   // to the reviewed source and access digests, one app at a time.
-  const applyReviewedUpdate = async (entry) => {
+  // It also applies an update whose restarted history the owner accepted:
+  // that never goes through a server batch.
+  const applyReviewedUpdate = async (entry, { acceptHistoryRestart = false } = {}) => {
     const { item, installedApp, preview, capabilityReview } = entry.prepared
     // A failure throws: the batch controller records it like any other.
     const result = await installApp({
@@ -2031,15 +2100,18 @@ export default function App({ appId, token }) {
       reviewed_source_digest: preview.source_digest,
       update_app_id: installedApp.id,
       reviewed_upstream_commit: preview.upstream_commit,
+      accept_history_restart: acceptHistoryRestart,
     })
     const conflict = result.mode === 'conflict'
     const id = result.id || installedApp.id
     checkGenerationsRef.current.set(String(id), ++checkGenerationRef.current)
-    setUpdateChecks(prev => mergeUpdateChecks(prev, {
+    const outcome = {
       [id]: conflict
         ? { available: true, pendingUpdateState: 'needs_resolution', upstreamVersion: result.version || null }
         : { available: false, pendingUpdateState: 'none', upstreamVersion: result.version || null },
-    }))
+    }
+    setUpdateChecks(prev => mergeUpdateChecks(prev, outcome))
+    void libraryUpdates.confirm(outcome)
     if (!conflict) window.mobius?.signal?.('app_updated', { slug: id })
     return { status: conflict ? 'conflict' : 'updated', version: result.version || null, warnings: result.warnings || [] }
   }
@@ -2070,6 +2142,13 @@ export default function App({ appId, token }) {
         if (batchControllersRef.current.get(id) === batch) batchControllersRef.current.delete(id)
         setUpdateBatches(previous => previous.filter(item => !(item.id === id && item.phase === 'unknown')))
       },
+      // The first confirmed work to settle decides for the Store: it follows
+      // finished work, and goes back to being offered when nothing ran. What
+      // the same review does later never takes a finished follow-up back.
+      onSettled: outcome => setStoreFollowUp(followUp => {
+        if (followUp?.batch !== batch || !followUp.confirmed || followUp.finished) return followUp
+        return outcome === 'finished' ? { ...followUp, finished: true } : { ...followUp, confirmed: null }
+      }),
       onSnapshot: snapshot => {
         for (const [id, controller] of batchControllersRef.current) {
           if (controller === batch && id !== snapshot.id) batchControllersRef.current.delete(id)
@@ -2085,6 +2164,9 @@ export default function App({ appId, token }) {
       },
       onChange: review => {
         if (review.phase === 'submitting' && review.batchId) {
+          // Known by its id before the server lists it, so a list read during
+          // the request follows this controller instead of starting another.
+          batchControllersRef.current.set(review.batchId, batch)
           // This Store is submitting these entries: their outcome is news.
           for (const entry of review.entries) {
             if (entry.status === 'ready') runningBatchEntriesRef.current.add(`${review.batchId}:${entry.prepared.installedApp.id}`)
@@ -2096,8 +2178,21 @@ export default function App({ appId, token }) {
     return batch
   }
 
+  const pendingApprovalController = () => [...batchControllersRef.current.values()].find(
+    controller => controller.state.batchId && (controller.uncertain || controller.state.phase === 'submitting')
+  )
+
   const openUpdateBatch = (entries = []) => {
     if (updateBatchRef.current) return null
+    // A confirmed approval still being sent, or whose outcome is still
+    // unknown, holds new reviews: reopen it instead. Its check() does nothing
+    // while it is sending and says why nothing new starts once it is unknown.
+    const pending = pendingApprovalController()
+    if (pending) {
+      updateBatchRef.current = pending
+      showTransaction(pending.state)
+      return pending
+    }
     const batch = createBatchController(entries)
     updateBatchRef.current = batch
     showTransaction(batch.state)
@@ -2111,20 +2206,15 @@ export default function App({ appId, token }) {
     if (!batch) return
     updateBatchRef.current = null
     const { batchId, phase, entries } = batch.state
-    // A review closed before anything was sent also drops the Store's own
-    // update that Update all queued behind it.
-    if (!batchId) { batch.dispose(); selfAfterBatchRef.current = false }
-    else {
-      batchControllersRef.current.set(batchId, batch)
-      if (phase === 'submitting' || batch.uncertain) {
-        // Accepted or not, this id may be running: keep a placeholder until
-        // the server lists it.
-        setUpdateBatches(previous => previous.some(item => item.id === batchId) ? previous : [{
-          id: batchId, phase: 'unknown', entries: entries.filter(entry => entry.status === 'ready').map(entry => ({
-            app_id: entry.prepared.installedApp.id, status: 'queued',
-          })),
-        }, ...previous])
-      }
+    if (!batchId) batch.dispose()
+    else if (phase === 'submitting' || batch.uncertain) {
+      // Accepted or not, this id may be running: keep a placeholder until
+      // the server lists it.
+      setUpdateBatches(previous => previous.some(item => item.id === batchId) ? previous : [{
+        id: batchId, phase: 'unknown', entries: entries.filter(entry => entry.status === 'ready').map(entry => ({
+          app_id: entry.prepared.installedApp.id, status: 'queued',
+        })),
+      }, ...previous])
     }
     setCheckingAllUpdates(false)
     setCheckingUpdateItemId(null)
@@ -2504,33 +2594,6 @@ export default function App({ appId, token }) {
       : openDetail(item, undefined, { focus })
   }
 
-  const handleCommunityWithdraw = useCallback(async () => {
-    const community = detail?.community
-    if (!community?.id || communityActionBusy || !communityIdentity?.linked) {
-      return false
-    }
-    setCommunityActionBusy(true)
-    setCommunityActionError({ key: community.id, message: '' })
-    try {
-      await withdrawCommunityApp(token, community.id)
-      closeDetail()
-      await refreshCommunity()
-      setToast({
-        kind: 'success',
-        message: `${detail?.name || 'Your app'} was withdrawn from the community.`,
-      })
-      return true
-    } catch (error) {
-      setCommunityActionError({
-        key: community.id,
-        message: error?.message || 'This app could not be withdrawn.',
-      })
-      return false
-    } finally {
-      setCommunityActionBusy(false)
-    }
-  }, [communityActionBusy, communityIdentity, detail, token, closeDetail, refreshCommunity])
-
   useLayoutEffect(() => {
     if (!detail && gridScrollRef.current) {
       gridScrollRef.current.scrollTop = savedGridScrollRef.current
@@ -2570,11 +2633,11 @@ export default function App({ appId, token }) {
 
   const displayCatalog = useMemo(() => {
     const listedIds = new Set(listedCatalog.map(item => item.id))
-    return withAssignedCategories(sortCatalogForDisplay([
+    return sortCatalogForDisplay([
       ...listedCatalog,
       ...stableLibraryCatalog.filter(item => !listedIds.has(item.id)),
-    ]), communityCategories)
-  }, [listedCatalog, stableLibraryCatalog, communityCategories])
+    ])
+  }, [listedCatalog, stableLibraryCatalog])
   // Keep the installed fallback addressable for Library; discovery prefers
   // the public listing for that app when the registry supplied one. Apps
   // shared privately with this owner live only in their Library: never in
@@ -2587,6 +2650,42 @@ export default function App({ appId, token }) {
       && (item.collection !== 'other-installed' || !listedAppIds.has(findInstalled(installed, item)?.id))
     )))
   }, [displayCatalog, installed, listedCatalog, privateSharing.sharedBy])
+  // The hook indexes and returns only public listings (isPublicListing):
+  // privately shared and local-only apps stay in Library. It is asked only on
+  // Discover, Apps and Games, the tabs that show its results.
+  const semanticSearch = useSemanticSearch({
+    token, items: discoveryCatalog, query: discoveryTab ? query : '', complete: communityBrowsed,
+  })
+  const forgetSearchListing = semanticSearch.forget
+
+  const handleCommunityWithdraw = useCallback(async () => {
+    const community = detail?.community
+    if (!community?.id || communityActionBusy || !communityIdentity?.linked) {
+      return false
+    }
+    setCommunityActionBusy(true)
+    setCommunityActionError({ key: community.id, message: '' })
+    try {
+      await withdrawCommunityApp(token, community.id)
+      forgetSearchListing(`community:${community.id}`)
+      closeDetail()
+      await refreshCommunity()
+      setToast({
+        kind: 'success',
+        message: `${detail?.name || 'Your app'} was withdrawn from the community.`,
+      })
+      return true
+    } catch (error) {
+      setCommunityActionError({
+        key: community.id,
+        message: error?.message || 'This app could not be withdrawn.',
+      })
+      return false
+    } finally {
+      setCommunityActionBusy(false)
+    }
+  }, [communityActionBusy, communityIdentity, detail, token, closeDetail, refreshCommunity, forgetSearchListing])
+
   const detailCommunityFeedback = communityFeedbackOf(detail)
   const detailCommunityFeedbackKey = detailCommunityFeedback
     ? `${detailCommunityFeedback.id}:${detailCommunityFeedback.revision_id}`
@@ -2610,7 +2709,7 @@ export default function App({ appId, token }) {
   }, [displayCatalog, installed, updateChecks, installedLoadError, setupCompletions, systemSetupReady])
 
   // The Store's own update: a Library row, counted in Update all.
-  const selfUpdate = useSelfUpdate({ appId, token, readLibraryNotes: tab === 'library' && ['all', 'update'].includes(category) })
+  const selfUpdate = useSelfUpdate({ appId, token, libraryUpdates, readLibraryNotes: tab === 'library' && ['all', 'update'].includes(category) })
 
   // Invites: Accept answers GitHub's invitation, then the accepted app goes
   // through the Store's ordinary access review and install. Closing that
@@ -2856,38 +2955,76 @@ export default function App({ appId, token }) {
   // (they finish on the server either way).
   const selfLibraryTab = !selfUpdate.pending ? null : selfUpdate.kind === 'conflict' ? 'needs' : 'update'
   const selfListedInUpdates = selfLibraryTab === 'update'
-  const selfInUpdateAll = selfListedInUpdates && ['idle', 'error'].includes(selfUpdate.phase)
+  const selfUpdateReady = selfListedInUpdates && ['idle', 'error'].includes(selfUpdate.phase)
+  // A Store update an earlier review confirmed is already on its way.
+  const selfInUpdateAll = selfUpdateReady && !storeFollowUp?.confirmed
   const updateAllCount = updateItems.length + (selfInUpdateAll ? 1 : 0)
   const sameAccessUpdateItems = updateItems.filter(item => {
     const installedId = lifecycleById.get(item.id)?.installedApp?.id
     return installedId != null && updateChecks[installedId]?.accessChange === 'unchanged'
   })
   const bulkUpdateDisabled = busy || resolvingAll || !!checkingUpdateItemId || !!installedLoadError || !!updateTransaction
-  const selfAfterBatchRef = useRef(false)
+  // The Store's own same-access update belongs to this group too.
+  const selfSameAccess = selfInUpdateAll && selfUpdate.accessChange === 'unchanged'
+  const sameAccessCount = sameAccessUpdateItems.length + (selfSameAccess ? 1 : 0)
+  // Review the other apps and offer the Store with them. With no other app
+  // there is nothing to review or wait for, so the Store's turn is now. An
+  // approval still pending reopens instead (openUpdateBatch), and nothing is
+  // added to what it confirmed.
+  const reviewUpdatesThenStore = (items, includeStore) => {
+    const pending = pendingApprovalController()
+    if (!items.length && !pending) {
+      setStoreFollowUp({ batch: null, confirmed: selfUpdate.updateAllAction, finished: true })
+      return
+    }
+    const batch = openUpdateBatch()
+    if (!batch) return
+    if (includeStore && batch !== pending) setStoreFollowUp({ batch, confirmed: null, finished: false })
+    return batch.check(items)
+  }
   const handleUpdateSameAccess = () => {
-    if (!sameAccessUpdateItems.length || bulkUpdateDisabled || updateBatchRef.current) return
-    selfAfterBatchRef.current = false
-    return openUpdateBatch()?.check(sameAccessUpdateItems)
+    if (!sameAccessCount || bulkUpdateDisabled || updateBatchRef.current) return
+    return reviewUpdatesThenStore(sameAccessUpdateItems, selfSameAccess)
   }
   const handleUpdateAll = async () => {
     if (!updateAllCount || busy || updateBatchRef.current || installedLoadError) return
     if (tab !== 'library' || libraryTab !== 'update') { closeDetail(); selectTab('library'); setCategory('update') }
-    if (!updateItems.length) { selfUpdate.openPanel(); return }
-    selfAfterBatchRef.current = selfInUpdateAll
-    await openUpdateBatch()?.check(updateItems)
+    await reviewUpdatesThenStore(updateItems, selfInUpdateAll)
   }
-  useEffect(() => {
-    if (!selfAfterBatchRef.current || updateTransaction || runningBatches.length || checkingAllUpdates) return
-    selfAfterBatchRef.current = false
-    if (selfUpdate.kind === 'update') selfUpdate.openPanel()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [updateTransaction, runningBatches.length, checkingAllUpdates])
+  // What the open review offers to do with the Store. Its notice shows this
+  // and confirming confirms exactly this, even if the Store's own check
+  // changes before the other apps finish.
+  const storeOffer = updateTransaction && !updateBatchBusy(updateTransaction) && selfUpdateReady
+    && storeFollowUp?.batch === updateBatchRef.current && !storeFollowUp.confirmed
+    ? selfUpdate.updateAllAction : null
+  const storeConfirmedHere = updateTransaction && (storeFollowUp?.finished || storeFollowUp?.batch === updateBatchRef.current)
+    ? storeFollowUp?.confirmed : null
+  const handleConfirmUpdates = () => {
+    if (storeOffer) setStoreFollowUp({ ...storeFollowUp, confirmed: storeOffer })
+    return updateBatchRef.current?.confirm()
+  }
+  // A review with nothing else ready can still confirm the Store's own
+  // update. It never starts an empty server batch.
+  const handleConfirmStoreUpdate = () => {
+    if (!storeOffer) return
+    setStoreFollowUp({ ...storeFollowUp, confirmed: storeOffer, finished: true })
+    closeUpdateTransaction()
+  }
 
-
-  const visibleCatalog = useMemo(
-    () => filterCatalog(discoveryTab ? discoveryCatalog : displayCatalog, { query }),
-    [discoveryTab, discoveryCatalog, displayCatalog, query],
-  )
+  const searchableCatalog = discoveryTab ? discoveryCatalog : displayCatalog
+  const visibleCatalog = useMemo(() => {
+    const literal = filterCatalog(searchableCatalog, { query })
+    const term = query.trim()
+    if (!discoveryTab || !term) return literal
+    // The server also finds an app by words its listing here does not show: its
+    // keywords, category or creator.
+    const matched = communitySearch?.status === 'ready' && communitySearch.term === term ? communityCatalog : []
+    return mergeSearchResults(
+      literal,
+      [...matched, ...(semanticSearch.hits || [])],
+      searchHitLookup(discoveryCatalog, semanticSearch.storedListing),
+    )
+  }, [searchableCatalog, discoveryTab, discoveryCatalog, query, communitySearch, communityCatalog, semanticSearch.hits, semanticSearch.storedListing])
 
   const libraryCatalog = useMemo(
     () => filterCatalog(libraryGroups.find(group => group.id === 'installed')?.items || [], { query }),
@@ -2931,6 +3068,22 @@ export default function App({ appId, token }) {
   const libraryCountsReady = initialChecksSettled && initialProviderSettled && selfUpdate.initialCheckSettled && !installedLoadError
   const libraryTabList = libraryTabsFor({ invites: privateSharing.invitesAvailable })
   const libraryTab = query.trim() ? 'installed' : libraryTabFor(category, { invites: privateSharing.invitesAvailable })
+
+  // The one place Update all updates the Store. Installing it reloads the
+  // Store, which would lose an approval whose outcome is still unknown, an
+  // open dialog, and anything typed or open elsewhere in the Store. So it
+  // waits for the plain Updates list, with results that still say something
+  // (a failure, an unconfirmed review, a warning) closed.
+  const updatesListInView = tab === 'library' && libraryTab === 'update' && !detail
+    && !pendingUninstall && !inviteInstall && !shareSheetApp && !updateAgentRequest
+  useEffect(() => {
+    if (!storeFollowUp?.finished || !updatesListInView || pendingApprovalController()
+      || updateTransaction?.entries.some(entry => entry.status !== 'updated' || entry.warnings?.length)) return
+    setStoreFollowUp(null)
+    void selfUpdate.updateWithAll(storeFollowUp.confirmed)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storeFollowUp, updatesListInView, updateTransaction, updateBatches])
+
   // Installed apps someone shared privately, by catalog item.
   const sharedFor = item => (item ? privateSharing.sharedBy.get(String(lifecycleById.get(item.id)?.installedApp?.id)) || null : null)
   // The Library tab carries a quiet dot only while something needs the owner.
@@ -3159,12 +3312,17 @@ export default function App({ appId, token }) {
     async function openDestination() {
       if (highlight) {
         await openLibraryRoute(highlight, undefined, signal)
-      } else if (destination.kind === 'updates' || destination.kind === 'invites') {
+      } else if (['updates', 'invites', 'yours'].includes(destination.kind)) {
         closeDetail()
         closeCollection()
         selectTab('library')
-        setCategory(destination.kind === 'updates' ? 'update' : 'invites')
+        setCategory(destination.kind === 'updates' ? 'update' : destination.kind)
         setQuery('')
+        if (destination.kind === 'yours') {
+          // Your apps may already be open, still showing what was true before the decision.
+          setPublication(null)
+          void refreshPublicationStates()
+        }
       } else if (destination.kind === 'collection') {
         await openCollection(destination.collectionId, signal)
         finish(destination.itemId
@@ -3203,7 +3361,8 @@ export default function App({ appId, token }) {
     void openDestination()
   }, [intentDestination, destinationResolution, loadingCatalog, catalogHydrated,
     installedLoadError, catalogLoadError, otherInstalledCatalogSources, otherInstalledCatalog, token,
-    closeDetail, closeCollection, selectTab, openCollection, openDetail, libraryRouteFor, openLibraryRoute])
+    closeDetail, closeCollection, selectTab, openCollection, openDetail, libraryRouteFor, openLibraryRoute,
+    refreshPublicationStates])
 
   // Category suggestions for the shared search field.
   const topCategories = (() => {
@@ -3292,17 +3451,6 @@ export default function App({ appId, token }) {
       similar: others.filter((entry) => catalogCategory(entry) === category && catalogPublisher(entry) !== developer),
     }
   }
-  const renderDetailRow = (item) => (
-    <CatalogCard key={item.id} item={item} installed={installed} updateChecks={updateChecks}
-      onPick={(next) => { if (next.manifest) openDetail(next, undefined, { push: true }) }}
-      libraryRoute={browseRouteFor(item.id)} onOpenLibraryRoute={openLibraryRoute}
-      updateStage={updateStages[item.id] || null}
-      onOpenInstalled={handleOpenInstalled} onRetryInstalled={handleRetryInstalled}
-      busy={busyItemId === item.id || updatingItemIds.includes(item.id)}
-      busyActionKind={busyItemId === item.id ? busyActionKind : updatingItemIds.includes(item.id) ? 'update' : null}
-      blocked={busy && busyItemId !== item.id} token={token} installedUnavailable={!!installedLoadError}
-      setupCompletions={setupCompletions} systemSetupReady={systemSetupReady} layout="row" />
-  )
   // What is beneath a layer opened from the current app page.
   const pageBeneath = () => ({ tab, collection: activeCollection, level: navDetailRef.current })
   const restorePage = (under, returnTo) => {
@@ -3410,7 +3558,7 @@ export default function App({ appId, token }) {
           setupCompletions={setupCompletions}
           systemSetupReady={systemSetupReady}
           related={relatedFor(detail)}
-          renderRow={renderDetailRow}
+          onOpenRelated={(next) => openDetail(next, undefined, { push: true })}
           shared={sharedFor(detail)}
           sourceRemoved={updateChecks[lifecycleById.get(detail.id)?.installedApp?.id]?.sourceAccess === 'removed'}
           onOpenDeveloper={openDeveloper}
@@ -3711,7 +3859,7 @@ export default function App({ appId, token }) {
                   {showLibraryTabs && libraryTab === 'update' ? (
                     <div className="st-libbar">
                       <p>{selfListedInUpdates
-                        ? 'Review releases and access changes before updating. In a group, the App Store update is reviewed separately and goes last.'
+                        ? 'Review releases and access changes before updating. Update all includes the App Store, which updates last.'
                         : `${libraryCounts.update === 1 ? '1 update' : `${libraryCounts.update} updates`}`}</p>
                       {updateAllCount > 0 ? <UpdateAllButton count={updateAllCount}
                         state={checkingAllUpdates ? 'checking' : (transactionProgress || backgroundProgress) ? 'updating' : 'idle'}
@@ -3811,11 +3959,11 @@ export default function App({ appId, token }) {
                     selfUpdate={showLibraryTabs && libraryTab === selfLibraryTab ? selfUpdate : null}
                     libraryTab={tab === 'library' ? libraryTab : null}
                     libraryGroups={tab === 'library' ? libraryGroups : null}
-                    sameAccessAction={libraryTab === 'update' && sameAccessUpdateItems.length > 0 && sameAccessUpdateItems.length < updateAllCount ? (
+                    sameAccessAction={libraryTab === 'update' && sameAccessCount > 0 && sameAccessCount < updateAllCount ? (
                       <button type="button" className="st-see" data-focus-return="library-updates-same"
                         onClick={handleUpdateSameAccess} disabled={bulkUpdateDisabled || checkingAllUpdates}
-                        aria-label={`Review and update ${sameAccessUpdateItems.length === 1 ? 'the app that keeps' : `${sameAccessUpdateItems.length} apps that keep`} the same access`}>
-                        Update {sameAccessUpdateItems.length}
+                        aria-label={`Review and update ${sameAccessCount === 1 ? 'the app that keeps' : `${sameAccessCount} apps that keep`} the same access`}>
+                        Update {sameAccessCount}
                       </button>
                     ) : null}
                     appId={appId}
@@ -3851,8 +3999,9 @@ export default function App({ appId, token }) {
                     loadingMore={discoveryTab && communityLoading && communityOffset > 0}
                     searchLoading={discoveryTab && communityLoading && communityOffset === 0}
                     sharedSearchStatus={communitySearch?.term === query.trim() ? communitySearch.status : 'loading'}
+                    meaningSearching={semanticSearch.searching}
                     onRetrySharedSearch={() => refreshCommunity()}
-                    hasMore={discoveryTab && communityHasMore}
+                    hasMore={discoveryTab && communityHasMore && (!wholeCategory || !!activeCollection)}
                     onLoadMore={() => refreshCommunity({ append: true })}
                     view={tab === 'library' ? 'library' : query.trim() ? 'search' : tab === 'browse' ? 'discover' : tab}
                     shelfCategory={shelfCategories[tab] || 'all'}
@@ -3866,6 +4015,8 @@ export default function App({ appId, token }) {
                     onBrowseCategory={browseCategory}
                     spotlightFeed={spotlightFeed}
                     spotlightBackItem={spotlightBackItem}
+                    highlightTab={highlightTab}
+                    onHighlightTab={setHighlightTab}
                     activeCollection={discoveryTab ? activeCollection : null}
                     onOpenCollection={openCollection}
                     onCloseCollection={closeCollection}
@@ -3903,6 +4054,7 @@ export default function App({ appId, token }) {
             viewer={{ github: githubIdentity, error: githubIdentityError }}
             onRefreshViewer={refreshGithubIdentity}
             onPublishLocal={handlePublishLocal}
+            onFindPublished={(localAppId, repositoryName) => findPublishedSource(token, localAppId, repositoryName)}
             onPreviewLocal={(localAppId) => loadLocalPublicationPreview(token, localAppId)}
             onSaveListing={(localAppId, listing) => saveLocalListing(token, localAppId, listing)}
             onPrepareImage={prepareListingImage}
@@ -3972,22 +4124,36 @@ export default function App({ appId, token }) {
         })}
       </nav>}
 
-      <SelfUpdateSheet self={selfUpdate} appId={appId} />
       {uninstallDialog}
       {updateTransaction && (
         <UpdateReviewModal
           review={updateTransaction}
           agentReviewing={agentReviewingUpdate}
           onClose={closeUpdateTransaction}
-          onConfirm={() => updateBatchRef.current?.confirm()}
-          onRetry={itemId => updateBatchRef.current?.retry(itemId)}
+          onConfirm={handleConfirmUpdates}
+          onRetry={itemId => {
+            const pending = pendingApprovalController()
+            if (pending && pending !== updateBatchRef.current) {
+              updateBatchRef.current = pending
+              showTransaction(pending.state)
+              pending.check([])
+              return
+            }
+            updateBatchRef.current?.retry(itemId)
+          }}
+          onAcceptHistory={appId => updateBatchRef.current?.acceptHistoryRestart(appId)}
           onResolveAll={() => chooseUpdateAgent('Resolve update conflicts', agent => updateBatchRef.current?.resolveAll(agent))}
           onResolveOne={id => chooseUpdateAgent('Resolve update conflict', agent => updateBatchRef.current?.resolveOne(id, agent))}
           onOpenChat={openChat}
           onAskAgent={handleAgentUpdateReview}
           onOpenBatch={handleOpenRunningBatch}
+          storeFollows={(storeConfirmedHere || storeOffer)?.action || null}
+          storeWaits={!!storeFollowUp?.finished}
+          onConfirmStore={handleConfirmStoreUpdate}
         />
       )}
+      {/* After the review: the Store's own sheet can open over update results. */}
+      <SelfUpdateSheet self={selfUpdate} appId={appId} />
 
       {inviteInstall ? (
         <InviteInstallSheet entry={inviteInstall.entry} review={inviteInstall.review} busy={inviteInstall.busy}

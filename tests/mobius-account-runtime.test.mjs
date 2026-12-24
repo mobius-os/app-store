@@ -291,7 +291,7 @@ test('coming back from Settings re-reads a detail page review gate that asked fo
     account.eligibility = 'install_required'
     await view.returnToStore()
     await until(() => view.signInButtons().length === 0, 'the review gate to update')
-    assert.match(view.doc.body.textContent, /Install this app to leave verified feedback\./)
+    assert.match(view.doc.body.textContent, /Add this app to rate it\./)
     assert.ok(view.reads.includes(`/api/community/apps/${gatedListing.id}`))
   } finally {
     await view.close()
@@ -317,7 +317,7 @@ test('a failed account check after signing in keeps the review gate retrying ins
     await until(() => /couldn’t be checked/.test(view.doc.body.textContent), 'the failed account check')
     assert.equal(view.canRate(), false)
     assert.equal(view.signInButtons().length, 1, 'the gate still offers Settings')
-    assert.doesNotMatch(view.doc.body.textContent, /Install this app to leave verified feedback\./)
+    assert.doesNotMatch(view.doc.body.textContent, /Add this app to rate it\./)
 
     const identityReads = () => view.reads.filter(path => path === '/api/community/identity').length
     const before = identityReads()
@@ -355,7 +355,7 @@ test('a listing read issued before the install receipt cannot undo the eligibili
     await act(async () => olderRead.resolve())
     await view.settle()
     assert.equal(view.canRate(), true, 'the older install_required answer is dropped')
-    assert.doesNotMatch(view.doc.body.textContent, /Install this app to leave verified feedback\./)
+    assert.doesNotMatch(view.doc.body.textContent, /Add this app to rate it\./)
     assert.equal(view.reads.filter(path => path === 'receipt').length, 1)
   } finally {
     await view.close()

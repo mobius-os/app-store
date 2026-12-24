@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "updated": "2026-12-17",
-  "note": "Sole registry of Mobius App Store membership and discovery copy. The Store bundles this file as its offline floor and fetches the published copy at mount so new entries can appear without a Store release. Version-coupled manifest snapshots belong only in manifest-snapshots.js. `category` (and `community_categories`, keyed by lowercase GitHub owner/repo, for community listings whose creators have not chosen one) place apps in the Apps and Games tabs.",
+  "note": "Sole registry of Mobius App Store membership and discovery copy. The Store bundles this file as its offline floor and fetches the published copy at mount so new entries can appear without a Store release. Version-coupled manifest snapshots belong only in manifest-snapshots.js. `category` places an official app in the Apps and Games tabs; community apps get theirs from the Store's server.",
   "apps": [
     {
       "id": "voice",
@@ -1043,78 +1043,30 @@
       "summary": "Use OpenRouter's models with one key.",
       "listing": {
         "tagline": "Use OpenRouter's models with one key.",
-        "description": "Connect one OpenRouter key and its models join your Möbius model picker — with live prices, context sizes and OpenRouter's own usage rankings. Rankings screenshot data: Source: OpenRouter (openrouter.ai/rankings), as of 2026-12-18 13:31 UTC. Licensed under CC BY 4.0.",
+        "description": "Connect one OpenRouter key and its models join your Möbius model picker — with live prices, context sizes and OpenRouter's own usage rankings. Rankings screenshot data: Source: OpenRouter (openrouter.ai/rankings), as of 2026-12-23 10:47 UTC. Licensed under CC BY 4.0.",
         "packaged_screenshots": [
           {
             "src": "openrouter-picker-screen.png",
-            "alt": "Möbius chat menu with OpenRouter's GPT-6.2 Sol chosen as the chat's model, above more OpenRouter models",
-            "label": "Pick an OpenRouter model for any chat."
+            "alt": "Möbius chat menu with OpenRouter's Claude Opus 5.6 chosen as the chat's model and its five effort levels, set to Medium, above more OpenRouter models",
+            "label": "Pick an OpenRouter model and its effort level for any chat."
           },
           {
             "src": "openrouter-models-screen.png",
-            "alt": "OpenRouter Models page listing the models in the Möbius picker with context, prices and input types",
-            "label": "See every model in your picker with live prices."
+            "alt": "OpenRouter Models page with the three models in the Möbius picker, buttons to add, remove or make one the default, and each model's context, prices and input types",
+            "label": "Choose which models are in your picker, with live prices."
           },
           {
             "src": "openrouter-rankings-screen.png",
-            "alt": "OpenRouter Rankings page showing the week's top models by tokens processed. Source: OpenRouter (openrouter.ai/rankings), as of 2026-12-18 13:31 UTC. Licensed under CC BY 4.0.",
+            "alt": "OpenRouter Rankings page showing the week's top models by tokens processed. Source: OpenRouter (openrouter.ai/rankings), as of 2026-12-23 10:47 UTC. Licensed under CC BY 4.0.",
             "label": "Check which models people use most this week."
+          },
+          {
+            "src": "openrouter-home-screen.png",
+            "alt": "OpenRouter Home page, connected, with a progress bar of sample spending: $18.50 spent this week and $31.50 left of a $50.00 weekly limit",
+            "label": "See how much of your key's limit you've used."
           }
         ]
       }
     }
-  ],
-  "community_categories": {
-    "aishahodzic/career-scout": "money",
-    "aishahodzic/stock-tracker": "money",
-    "aishahodzic/tunekit": "agent",
-    "aishahodzic/tuning-engine": "agent",
-    "alenbrkic-cod/dobre-vijesti": "news",
-    "alenbrkic-cod/location-viewer": "travel",
-    "alenbrkic-cod/motion-lab": "utilities",
-    "alenbrkic-cod/slack-bot-maker": "agent",
-    "alenbrkic-cod/slack-bridge": "agent",
-    "amina-glich/evidence-desk": "productivity",
-    "arminkorajlic/inkwell": "productivity",
-    "arminzimic9-gif/agent-marketplace": "agent",
-    "arminzimic9-gif/hackathon-gallery": "worlds",
-    "edincodecta/quick-quiz": "puzzle",
-    "eldarcerim/maak": "everyday",
-    "eldarcerim/psi-poster-hall": "news",
-    "ervin-macic/asset-commons": "agent",
-    "ervin-macic/ball-game": "racing",
-    "ervin-macic/math-at-home": "explore",
-    "ervin-macic/mobius-town": "worlds",
-    "ervin-macic/podcast-cv": "audio",
-    "hamzamerzic/app-kanban": "productivity",
-    "hamzamerzic/app-voice": "everyday",
-    "hamzamerzic/funding-wire": "money",
-    "hamzamerzic/klix-filter": "news",
-    "hamzamerzic/sase-berza": "money",
-    "ibrahimele/finance-desk": "money",
-    "ibrahimele/rat-kingdom": "strategy",
-    "ibrahimele/songio": "audio",
-    "irfancodecta/give-me-money": "money",
-    "irfancodecta/hackaton-2026": "news",
-    "irfancodecta/pines-key-rush": "music",
-    "krehiclejla/four-seasons-gallery": "worlds",
-    "krehiclejla/game-ink-of-the-oni": "action",
-    "krehiclejla/game-studio": "create",
-    "krehiclejla/mobius-worlds": "worlds",
-    "krehiclejla/voice-conversation": "everyday",
-    "mfehric/app-cv-builder": "money",
-    "mfehric/blockstrike": "action",
-    "mobius-agent/slack-bridge": "agent",
-    "pyrcan/telegram-bot-studio": "agent",
-    "pyrcan/telegram-bridge": "agent",
-    "ravennotcrow/stellar-drift": "adventure",
-    "saksijas/agent-office": "agent",
-    "saksijas/the-clankerville": "agent",
-    "selverpepic/any-human-ever-bosnia": "explore",
-    "selverpepic/care-gap-observatory": "explore",
-    "selverpepic/skygazer": "puzzle",
-    "selverpepic/stone-sleeper": "explore",
-    "selverpepic/supply-chain-guesser": "puzzle",
-    "srooljo/sarajevo-alerts": "news"
-  }
+  ]
 }

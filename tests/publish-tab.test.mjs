@@ -232,6 +232,19 @@ test('an app is up to date only when its listed release holds exactly its accept
   assert.equal(publishedStatusLine(view({ local: '' })).text, 'Live')
 })
 
+test('while the Store holds a version back, its review is the status, not unpublished changes', () => {
+  // People still get the older release, so the listing's source says nothing
+  // about the version that waits.
+  const view = (status) => publishedAppView(
+    communityPublicationsByLocalApp({ items: [{ local_app_id: 'app:14', status: 'live', community_app_id: 'app_pocket',
+      accepted_tree_sha: '2'.repeat(40), review: { status, version: '1.1.0', note: '' } }] })[14],
+    publicationListingFacts({ manifest: { version: '1.0.0' }, latest_revision: { id: 'rev_1', tree_sha: '1'.repeat(40) } }))
+  assert.equal(view('in_review').freshness, '')
+  assert.equal(publishedStatusLine(view('in_review')).text, 'Version 1.1.0 is in review')
+  assert.equal(publishedStatusLine(view('rejected')).text, 'Version 1.1.0 wasn’t approved')
+  assert.equal(publishedStatusLine(view('approved')).text, 'Live · Changes not published yet')
+})
+
 test('publishing again within a minute reads the new release instead of the remembered one', async () => {
   const { createPublicationListingReader } = await import('../api.js')
   const original = globalThis.fetch
@@ -262,6 +275,17 @@ test('each published app gets one plain status sentence', () => {
   assert.equal(publishedStatusLine({ status: 'live' }, { has_unpublished_changes: true }).text,
     'You have changes that aren’t published yet')
   assert.equal(publishedStatusLine({ status: 'failed' }).tone, 'warning')
+})
+
+test('a version people don’t have yet says whether it waits or was not approved', () => {
+  const [row] = Object.values(communityPublicationsByLocalApp({ items: [{
+    local_app_id: 'app:7', status: 'live', review: { status: 'in_review', version: '1.1.0', note: '' },
+  }] }))
+  assert.equal(publishedStatusLine(row).text, 'Version 1.1.0 is in review')
+  const rejected = { status: 'live', review: { status: 'rejected', version: '1.1.0', note: 'It does not start.' } }
+  assert.deepEqual(publishedStatusLine(rejected), { text: 'Version 1.1.0 wasn’t approved', tone: 'warning' })
+  assert.equal(publishedStatusLine({ status: 'live', review: { status: 'approved', version: '1.1.0' } }).text, 'Live')
+  assert.equal(publishedStatusLine({ ...rejected, status: 'failed' }).text, 'Publishing didn’t finish', 'a newer publish counts')
 })
 
 test('an agent check only counts for the exact revision it covered', () => {

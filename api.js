@@ -1,4 +1,4 @@
-import { LISTING_LIMITS, STORE_CATEGORY_IDS } from './constants.js'
+import { LISTING_LIMITS, setStoreCategories } from './constants.js'
 import { sleep } from './sleep.js'
 import { publicationListingFacts, textWithinByteLimit, validateManifestUrl } from './domain.js'
 
@@ -60,14 +60,17 @@ export async function loadLocalGithubIdentity(token) {
   }
 }
 
-export async function loadCommunityApps(token, { query = '', limit = 50, offset = 0, sort = '', signal } = {}) {
+export async function loadCommunityApps(token, { query = '', limit = 50, offset = 0, sort = '', category = '', signal } = {}) {
   const params = new URLSearchParams({ q: query, limit: String(limit), offset: String(offset) })
   if (sort) params.set('sort', sort)
+  if (category) params.set('category', category)
   const response = await fetch(`/api/community/apps?${params}`, {
     signal,
     headers: communityHeaders(token),
   })
-  return communityResponse(response, 'Community apps could not be loaded.')
+  const payload = await communityResponse(response, 'Community apps could not be loaded.')
+  setStoreCategories(payload?.categories)
+  return payload
 }
 
 export async function loadCommunityApp(token, appId, { signal } = {}) {
@@ -306,8 +309,12 @@ export async function prepareListingImage(file) {
 
 export async function registerCommunityRevision(
   token,
-  { repository, commitSha, publicIdentity = 'github' },
+  { repository, commitSha, publicIdentity = 'github', historyRestartReason = '' },
 ) {
+  // The publisher's one-sentence reason for a release that does not follow
+  // on from the listing's previous one. Sent only when given: without it the
+  // platform refuses such a release (release_history_restarted).
+  const reason = String(historyRestartReason || '').trim()
   const response = await fetch('/api/community/apps', {
     method: 'POST',
     headers: {
@@ -318,6 +325,7 @@ export async function registerCommunityRevision(
       repository,
       commit_sha: commitSha,
       public_identity: publicIdentity,
+      ...(reason ? { history_restart_reason: reason } : {}),
     }),
   })
   return communityResponse(response, 'This GitHub release could not be listed.')
@@ -342,6 +350,17 @@ export async function publishLocalAppToGithub(token, appId, repositoryName) {
   // cannot pin one, so callers compare it with the revision the owner reviewed.
   const published = response.headers.get('X-Mobius-Accepted-Source-Commit') || payload?.accepted_commit || ''
   return { ...payload, published_commit: String(published).toLowerCase() }
+}
+
+// Looks on GitHub for the accepted version under this repository name, for a
+// publish whose answer was lost. It sends no source: `{ found, publication }`.
+export async function findPublishedSource(token, appId, repositoryName) {
+  const response = await fetch('/api/community/publications/github/find', {
+    method: 'POST',
+    headers: { ...communityHeaders(token), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ app_id: appId, repository_name: repositoryName }),
+  })
+  return communityResponse(response, 'GitHub could not be checked just now.')
 }
 
 export async function saveCommunityReview(token, appId, stars, reviewText = null) {
@@ -709,7 +728,7 @@ export async function fetchManifest(url, token, opts = {}) {
 // Release manifests never belong in the live registry. The caller merges these
 // discovery fields over the checked-in CATALOG, preserving its generated
 // snapshot for known apps and fetching only genuinely new entries. Resolves to
-// `{ apps, communityCategories }`.
+// `{ apps }`.
 export async function fetchCatalog(url, token, opts = {}) {
   const retries = opts.retries ?? 2
   const delayMs = opts.retryDelayMs ?? 350
@@ -837,7 +856,7 @@ export async function fetchCatalog(url, token, opts = {}) {
     const collection = [
       'productivity', 'everyday', 'create', 'explore', 'play', 'developer',
     ].includes(e.collection) ? e.collection : null
-    const category = STORE_CATEGORY_IDS.includes(e.category) ? e.category : null
+    const category = cleanString(e.category)
     // The catalog summary plays the listing tagline's role, so it shares its bound.
     const summary = textWithinByteLimit(e.summary, LISTING_LIMITS.taglineBytes)
     const preview = typeof e.preview === 'string' && /^[a-z0-9][a-z0-9._-]*\.png$/i.test(e.preview)
@@ -863,24 +882,13 @@ export async function fetchCatalog(url, token, opts = {}) {
       setup: normalizeSetup(e.setup),
     })
   }
-  // Store-assigned categories for community listings, keyed by lowercase
-  // GitHub owner/repo. Unknown repositories or categories are dropped.
-  const communityCategories = {}
-  const assigned = body.community_categories
-  if (assigned && typeof assigned === 'object' && !Array.isArray(assigned)) {
-    for (const [repo, value] of Object.entries(assigned)) {
-      const key = repo.trim().toLowerCase()
-      if (/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/.test(key) && STORE_CATEGORY_IDS.includes(value)) {
-        communityCategories[key] = value
-      }
-    }
-  }
-  return { apps: entries, communityCategories }
+  return { apps: entries }
 }
 
 function installRequestBody({
   manifest_url, manifest, raw_base, reviewed_capability_digest,
   reviewed_source_digest, update_app_id, reviewed_upstream_commit,
+  accept_history_restart,
 }) {
   const body = {}
   if (manifest_url) {
@@ -900,6 +908,10 @@ function installRequestBody({
   if (update_app_id && reviewed_upstream_commit) {
     body.update_app_id = update_app_id
     body.reviewed_upstream_commit = reviewed_upstream_commit
+    // The owner's explicit acceptance of a release whose history the
+    // publisher restarted. The platform honours it only for this exact
+    // reviewed commit, so it is never sent without one.
+    if (accept_history_restart === true) body.accept_history_restart = true
   }
   return body
 }
@@ -945,10 +957,12 @@ export class UpdateChangedError extends Error {
 export async function installApp({
   manifest_url, manifest, raw_base, token, reviewed_capability_digest,
   reviewed_source_digest, update_app_id, reviewed_upstream_commit,
+  accept_history_restart,
 }) {
   const body = installRequestBody({
     manifest_url, manifest, raw_base, reviewed_capability_digest,
     reviewed_source_digest, update_app_id, reviewed_upstream_commit,
+    accept_history_restart,
   })
   const res = await fetch('/api/apps/install', {
     method: 'POST',

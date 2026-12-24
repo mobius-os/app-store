@@ -1,5 +1,5 @@
-import { EDITORIAL_COLLECTIONS, STORE_CATEGORY_IDS } from './constants.js'
-import { utf8Length } from './domain.js'
+import { EDITORIAL_COLLECTIONS } from './constants.js'
+import { storeCategory, utf8Length } from './domain.js'
 import { libraryHighlightId } from './store-library-route.js'
 
 // The Store's place (tab, filters, open collection or detail), reported to the
@@ -7,10 +7,9 @@ import { libraryHighlightId } from './store-library-route.js'
 // reload — reopens where the owner was. Platforms without
 // window.mobius.nav.setLocation keep the previous start-at-Browse behavior.
 
-const COLLECTION_IDS = new Set([...EDITORIAL_COLLECTIONS.map(({ id }) => id), ...STORE_CATEGORY_IDS])
+const COLLECTION_IDS = new Set(EDITORIAL_COLLECTIONS.map(({ id }) => id))
 const TABS = new Set(['browse', 'apps', 'games', 'search', 'library'])
 const DISCOVERY_TABS = new Set(['browse', 'apps', 'games', 'search'])
-const CATEGORY_IDS = new Set(STORE_CATEGORY_IDS)
 const FILTERS = new Set(['all', 'home', 'invites', 'needs', 'installed', 'update', 'saved', 'yours', 'setup'])
 const QUERY_MAX = 200
 const ID = /^[a-z0-9][a-z0-9:._-]{0,127}$/i
@@ -48,10 +47,10 @@ export function restoredStoreLocation(value) {
   const location = {
     tab: value.tab,
     category: value.tab === 'library' && FILTERS.has(value.category) ? value.category
-      : (value.tab === 'apps' || value.tab === 'games') && CATEGORY_IDS.has(value.category) ? value.category
+      : (value.tab === 'apps' || value.tab === 'games') && storeCategory(value.category) ? value.category
         : 'all',
     query: typeof value.query === 'string' ? value.query.slice(0, QUERY_MAX) : '',
-    collection: DISCOVERY_TABS.has(value.tab) && (COLLECTION_IDS.has(value.collection) || /^dev:[^\u0000-\u001f]{1,100}$/.test(value.collection || ''))
+    collection: DISCOVERY_TABS.has(value.tab) && (COLLECTION_IDS.has(value.collection) || storeCategory(value.collection) || /^dev:[^\u0000-\u001f]{1,100}$/.test(value.collection || ''))
       ? value.collection : null,
     detail: idOrNull(value.detail),
   }

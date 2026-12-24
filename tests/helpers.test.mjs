@@ -214,7 +214,7 @@ test('every curated listing asset is packaged by the App Store', async () => {
     for (const shot of item.listing?.screenshots || []) referenced.add(shot.src)
     for (const shot of item.listing?.packaged_screenshots || []) referenced.add(shot.src)
   }
-  assert.equal(referenced.size, 22)
+  assert.equal(referenced.size, 23)
   for (const filename of referenced) {
     assert.equal(
       manifest.static_assets[`previews/${filename.replace(/\.png$/, '.webp')}`],
@@ -247,7 +247,7 @@ test('art that older Store builds lack never reaches their screenshot list', asy
   assert.deepEqual(integrations.listing.packaged_screenshots.map(shot => shot.src), ['integrations-suggestions-screen.png'])
   const openrouter = catalog.apps.find(item => item.id === 'openrouter')
   assert.equal(openrouter.listing.screenshots, undefined)
-  assert.deepEqual(openrouter.listing.packaged_screenshots.map(shot => shot.src), ['openrouter-picker-screen.png', 'openrouter-models-screen.png', 'openrouter-rankings-screen.png'])
+  assert.deepEqual(openrouter.listing.packaged_screenshots.map(shot => shot.src), ['openrouter-picker-screen.png', 'openrouter-models-screen.png', 'openrouter-rankings-screen.png', 'openrouter-home-screen.png'])
 })
 
 test('community listings join the ordinary install path with source provenance', async () => {
@@ -534,7 +534,7 @@ test('ratings and optional reviews use one account gate and scoped errors', asyn
   assert.match(appSource, /communityActionError\.key === detailCommunityFeedbackKey/)
   assert.match(detailSource, /communityFeedback\?\.review_eligibility === 'eligible'/)
   assert.match(detailSource, /canRate=\{verifiedCommunityInstall\}/)
-  assert.match(feedbackSource, /disabled=\{busy \|\| !canRate\}/)
+  assert.match(feedbackSource, /\{canRate \? \(\s*<form/, 'the stars and form exist only for someone who can rate')
   assert.match(feedbackSource, /Add a written review \(optional\)/)
   assert.match(feedbackSource, /feedback\.user_review \? 'Update review' : 'Post review'/)
   assert.match(feedbackSource, /Saving with an empty box removes your public written review/)
@@ -570,6 +570,25 @@ test('distributed publishing submits one immutable GitHub revision', async () =>
     public_identity: 'github',
   })
   assert.match(calls[0].options.headers['Idempotency-Key'], /^store:register:/)
+})
+
+test('a history-restart reason is sent trimmed, and only when given', async () => {
+  const { registerCommunityRevision } = await bundle()
+  const oldFetch = globalThis.fetch
+  const bodies = []
+  globalThis.fetch = async (url, options) => {
+    bodies.push(JSON.parse(options.body))
+    return new Response(JSON.stringify({ detail: { code: 'release_history_restarted', message: 'Not a continuation.', retryable: false } }), { status: 409 })
+  }
+  try {
+    await assert.rejects(registerCommunityRevision('owner-token', { repository: 'example/notes', commitSha: 'a'.repeat(40), historyRestartReason: '  ' }),
+      error => error.code === 'release_history_restarted' && error.retryable === false && error.status === 409)
+    await registerCommunityRevision('owner-token', { repository: 'example/notes', commitSha: 'a'.repeat(40), historyRestartReason: ' Removed private data. ' }).catch(() => {})
+  } finally {
+    globalThis.fetch = oldFetch
+  }
+  assert.equal('history_restart_reason' in bodies[0], false)
+  assert.equal(bodies[1].history_restart_reason, 'Removed private data.')
 })
 
 test('local publishing is one reviewed action through the inherited GitHub account', async () => {
@@ -1588,8 +1607,10 @@ test('editing and accepting a new listing revision invalidate publish consent', 
   const adoptPreview = source.slice(source.indexOf('function adoptPreview('), source.indexOf('function showPreview('))
   assert.match(adoptPreview, /setConfirmed\(false\)/)
   assert.match(adoptPreview, /setConfirmingAnyway\(false\)/)
-  const outside = source.replace(adoptPreview, '')
-  assert.deepEqual([...new Set(outside.match(/setPreview\([^)]*\)/g))], ['setPreview(null)'],
+  const writePreview = source.slice(source.indexOf('function writePreview('), source.indexOf('function writeDraft('))
+  const outside = source.replace(adoptPreview, '').replace(writePreview, '')
+  assert.doesNotMatch(outside, /setPreview\(/, 'every write goes through writePreview')
+  assert.deepEqual([...new Set(outside.match(/writePreview\([^)]*\)/g))], ['writePreview(null)'],
     'only clearing the preview bypasses adoptPreview')
   assert.match(showPreview, /adoptPreview\(result\)/)
   assert.match(saveListing, /setConfirmed\(false\)/)
@@ -1977,6 +1998,19 @@ test('a limit-only increase shows both values, because the platform row text car
   ])
 })
 
+test('access rows are unchanged only when every installed and proposed row matches', async () => {
+  const { accessRowsUnchanged } = await bundle()
+  const row = (id, text = `Can use ${id}.`) => ({ id, title: `Use ${id}`, text, level: null, rank: 1, critical: false })
+  const preview = (installed, proposed) => ({ installed_access_rows: installed, access_rows: proposed })
+  assert.equal(accessRowsUnchanged(preview([row('a'), row('b')], [row('b'), row('a')])), true, 'row order does not matter')
+  assert.equal(accessRowsUnchanged(preview([], [])), true)
+  assert.equal(accessRowsUnchanged(preview([], [row('project_builders')])), false, 'a row outside the contract diff is still a change')
+  assert.equal(accessRowsUnchanged(preview([row('a')], [row('a', 'Can use a, more.')])), false, 'changed wording is a change')
+  assert.equal(accessRowsUnchanged(preview([row('a')], [{ ...row('a'), critical: true }])), false, 'a row that becomes sensitive is a change')
+  assert.equal(accessRowsUnchanged({ access_rows: [] }), false, 'missing rows prove nothing')
+  assert.equal(accessRowsUnchanged(undefined), false)
+})
+
 test('a preview without access rows cannot be approved', async () => {
   const { hasAccessRows } = await bundle()
   assert.equal(hasAccessRows({ access_rows: [], installed_access_rows: [] }), true, 'an empty list is a real "nothing requested"')
@@ -2023,9 +2057,11 @@ test('both update entry points use one reviewed server batch with bound digests'
   const controller = await readFile(join(root, '..', 'update-batch.js'), 'utf8')
   assert.match(indexSource, /loadUpdateCandidatePreview\(\s*installedApp\.id, updateItem\.manifest_url, token, \{ signal \}/)
   assert.match(indexSource, /openUpdateBatch\(\)\?\.check\(\[item\]\)/)
-  assert.match(indexSource, /openUpdateBatch\(\)\?\.check\(updateItems\)/)
+  assert.match(indexSource, /reviewUpdatesThenStore\(updateItems, selfInUpdateAll\)/)
+  assert.match(indexSource, /const batch = openUpdateBatch\(\)[\s\S]{0,200}return batch\.check\(items\)/)
   assert.match(indexSource, /submit: payload => submitUpdateBatch\(payload, token\)/)
-  assert.match(indexSource, /onConfirm=\{\(\) => updateBatchRef\.current\?\.confirm\(\)\}/)
+  assert.match(indexSource, /onConfirm=\{handleConfirmUpdates\}/)
+  assert.match(indexSource, /const handleConfirmUpdates = \(\) => \{[\s\S]{0,200}return updateBatchRef\.current\?\.confirm\(\)/)
   // The browser never applies a reviewed update itself.
   assert.doesNotMatch(indexSource, /updateAppId: entry|deferResolver|batch: true/)
   assert.doesNotMatch(controller, /installApp/)
@@ -2237,7 +2273,7 @@ test('automatic updates have no duplicate trust preference path', async () => {
   const detail = await readFile(join(root, '..', 'ui', 'DetailView.jsx'), 'utf8')
   assert.doesNotMatch(source, /trusted-updates\.json|trustedUpdate|toggleTrusted/)
   assert.doesNotMatch(detail, /Trust routine updates|Require review|Review every update/)
-  assert.match(source, /openUpdateBatch\(\)\?\.check\(updateItems\)/)
+  assert.match(source, /reviewUpdatesThenStore\(updateItems, selfInUpdateAll\)/)
 })
 
 test('filterCatalog matches categories, descriptions, and setup metadata', async () => {
@@ -2326,12 +2362,12 @@ test('catalog cards prefer concise discovery copy and use stable browse collecti
   assert.match(truncated, /…$/)
   assert.equal(catalogAudience({ categories: ['system', 'agents'] }), 'developer')
   assert.equal(catalogAudience({ categories: ['writing'] }), 'general')
-  // The curated catalog places official apps; a creator's own choice places a
-  // community app, then the Store's assignment, then older free-form hints.
+  // The curated catalog places official apps, the category the Store's server
+  // sends places a community app, then older free-form hints.
   assert.equal(catalogCategory({ category: 'music', collection: 'play' }), 'music')
   assert.equal(catalogCategory({ category: 'not-a-category', collection: 'play' }), 'action')
-  assert.equal(catalogCategory({ community: {}, manifest: { store: { category: 'worlds' } }, assigned_category: 'action' }), 'worlds')
-  assert.equal(catalogCategory({ community: {}, manifest: { store: { category: 'bogus' } }, assigned_category: 'action' }), 'action')
+  assert.equal(catalogCategory({ community: {}, manifest: { store: { category: 'worlds' } }, categories: ['agents'] }), 'worlds')
+  assert.equal(catalogCategory({ community: {}, manifest: { store: { category: 'bogus' } }, categories: ['agents'] }), 'agent')
   assert.equal(catalogCategory({ community: { source_url: 'https://example.test/app' }, categories: ['Community'] }), '')
   assert.equal(catalogCategory({ id: 'skills', collection: 'developer' }), 'productivity')
   assert.equal(catalogCategory({ id: 'tasks', collection: 'developer' }), 'productivity')
@@ -2340,23 +2376,6 @@ test('catalog cards prefer concise discovery copy and use stable browse collecti
   assert.equal(catalogCategory({ community: {}, categories: ['agents'] }), 'agent')
   assert.equal(catalogKind({ category: 'puzzle' }), 'games')
   assert.equal(catalogKind({ categories: ['Community'] }), 'apps')
-})
-
-test('community listings take the catalog assignment for their repository unless already placed', async () => {
-  const { catalogCategory, withAssignedCategories } = await bundle()
-  const listing = (repository, store = {}) => ({
-    id: `community:${repository}`, repository, community: { id: repository }, manifest: { store },
-  })
-  const [assigned, chosen, unknown, curated] = withAssignedCategories([
-    listing('SelverPepic/Stone-Sleeper'),
-    listing('mfehric/blockstrike', { category: 'puzzle' }),
-    listing('someone/new-app'),
-    { id: 'notes', category: 'productivity', repo: 'mobius-os/app-notes' },
-  ], { 'selverpepic/stone-sleeper': 'explore', 'mfehric/blockstrike': 'action', 'mobius-os/app-notes': 'create' })
-  assert.equal(catalogCategory(assigned), 'explore')
-  assert.equal(catalogCategory(chosen), 'puzzle')
-  assert.equal(catalogCategory(unknown), '')
-  assert.equal(catalogCategory(curated), 'productivity')
 })
 
 test('ranked shelves follow the registry order and stay hidden without a real ranking', async () => {
@@ -2727,27 +2746,19 @@ test('successful updates clear stale git update checks and inline errors', async
   assert.doesNotMatch(detailSource, /isUpdate: true|onReviewUpdate/, 'app details do not submit or review an update directly')
 })
 
-test('app details show access beside the main action and keep source information secondary', async () => {
+test('app details leave the access list to first-open consent and keep source information secondary', async () => {
   const source = await readFile(join(root, '..', 'ui', 'DetailView.jsx'), 'utf8')
-  const similar = source.indexOf('id="st-detail-similar"')
-  const access = source.indexOf('>What it can access</span>')
-  const capability = source.indexOf('<CapabilityContract', access)
   const links = source.indexOf('className="st-info-links"')
   const disclosure = source.indexOf('className="st-technical-details"')
-  // Access is discoverable before related apps and folded unless it changed.
   const cta = source.indexOf('className="st-dh-acts"')
   assert.ok(cta >= 0)
-  assert.ok(access > cta && similar > access)
-  assert.match(source, /sensitiveCount.*sensitive/)
-  assert.ok(capability > access)
-  assert.ok(links > capability)
+  // The platform lists an app's access when it first opens; the page keeps
+  // only the one-line summary beside the install button.
+  assert.doesNotMatch(source, /What it can access|<CapabilityContract/)
+  assert.ok(source.indexOf('is-install-access') > cta)
+  assert.ok(links > cta)
   assert.ok(disclosure > links)
-  assert.match(source, /aria-expanded=\{accessOpen\}/)
-  assert.match(source, /hidden=\{!accessOpen\}/)
-  assert.match(source, /setAccessOpen\(accessChanged \|\| accessAutoOpen\)\n  \}, \[item\?\.id, accessChanged, accessAutoOpen\]\)/)
-  // Only a short, plain, pre-install list starts open.
-  assert.match(source, /accessAutoOpen = plainAccessCount && !storeInstalled && accessRows\.length <= 3 && !sensitiveCount/)
-  assert.match(source, /Update source/)
+  assert.match(source, /Update check/)
   assert.match(source, /Installed source revision/)
   assert.match(source, /Last verified/)
   assert.doesNotMatch(source, /Access and agent integration/)
