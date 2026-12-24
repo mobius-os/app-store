@@ -1896,6 +1896,7 @@ export const CSS = `
 .st-mine-head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-top: 8px; }
 .st-mine-title { display: flex; flex-direction: column; gap: 4px; margin-right: auto; }
 .st-mine-title h2 { margin: 0; font-size: var(--t-title); letter-spacing: -.03em; }
+.st-mine-review-state { margin: 14px 0 0; overflow-wrap: anywhere; white-space: pre-line; }
 .st-mine-release { display: flex; flex-wrap: wrap; gap: 16px 40px; margin: 18px 0 0; padding: 16px 0; border-bottom: 1px solid var(--border); }
 .st-mine-release > div { display: flex; flex-direction: column; gap: 4px; min-width: 140px; }
 .st-mine-release dt { color: var(--muted); font-size: var(--t-small); }
@@ -2552,9 +2553,11 @@ button.st-dh-dev:hover { text-decoration: underline; }
   background: color-mix(in srgb, var(--st-tint) 22%, var(--surface)); color: var(--text);
 }
 .st-fillp-bar { position: absolute; inset: 0; background: var(--st-primary); transform-origin: left center; transform: scaleX(var(--p)); }
-.st-fillp-text { position: absolute; inset: 0; display: grid; place-items: center; font-size: var(--t-small); font-weight: 600; letter-spacing: 0; }
-.st-fillp-text > span { grid-area: 1 / 1; max-width: 100%; padding: 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.st-fillp-text > .is-on { color: var(--st-on-primary); clip-path: inset(-2px calc((1 - var(--p)) * 100%) -2px -2px); }
+.st-fillp-text { position: absolute; inset: 0; display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; font-size: var(--t-small); font-weight: 600; letter-spacing: 0; }
+/* Both label copies span the button, so the letters change colour exactly at
+   the fill's edge. Sized to the word, they sweep at their own speed. */
+.st-fillp-text > span { grid-area: 1 / 1; box-sizing: border-box; width: 100%; padding: 0 6px; overflow: hidden; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
+.st-fillp-text > .is-on { color: var(--st-on-primary); clip-path: inset(-2px calc((1 - var(--p)) * 100%) -2px 0); }
 .st-dbtn .st-fillp-text { font-size: var(--t-small); }
 /* Phones: keep row text room; the busy words step down to fit. */
 @media (max-width: 680px) {

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Notify once per distinct set of available App Store updates, and once per
-new private-app invite. Each run also records what it found for the Library
-and sets the Store's sidebar pill to the number of updates ready, the same
-count as the Library's Updates tab.
+"""Notify once per distinct set of available App Store updates, once per new
+private-app invite, and once when the Store approved or rejected a version the
+owner published. Each run also records what it found for the Library and sets
+the Store's sidebar pill to the number of updates ready, the same count as the
+Library's Updates tab.
 
 The supervised runner supplies APP_TOKEN and the Store's numeric app id. The
 job never guesses from version labels: it uses each app's git-native
@@ -542,6 +543,7 @@ def recorded_listings(state):
 
 
 INVITE_STATE = "invite-notifications.json"
+REVIEW_STATE = "review-notifications.json"
 
 
 def pending_invites():
@@ -590,22 +592,63 @@ def invite_payload(fresh):
   }
 
 
+def already_notified(state_path):
+  """The ids announced before, or None when that can't be read."""
+  try:
+    state = request("GET", state_path) or {}
+  except urllib.error.HTTPError as error:
+    return set() if error.code == 404 else None
+  except (OSError, ValueError):
+    return None
+  remembered = state.get("notified") if isinstance(state, dict) else None
+  return {str(item) for item in remembered} if isinstance(remembered, list) else set()
+
+
+def notify_reviews(dry_run: bool) -> None:
+  """One push for each version of the owner's apps the Store approved or not."""
+  items = (request("GET", "/api/community/publications?limit=100") or {}).get("items") or []
+  reviews = [item.get("review") or {} for item in items]
+  decided = {
+    f"{review['commit_sha']}:{review['status']}": review
+    for review in reviews
+    if review.get("status") in ("approved", "rejected")
+    and {"commit_sha", "name", "version", "note"} <= review.keys()
+  }
+  if not decided:
+    return
+  state_path = f"/api/storage/apps/{APP_ID}/store/{REVIEW_STATE}"
+  notified = already_notified(state_path)
+  if notified is None or not decided.keys() - notified:
+    return
+  target = f"/shell/?app={APP_ID}&intent=yours"
+  for key in sorted(decided.keys() - notified):
+    review = decided[key]
+    version = f"{review['name']} {review['version']}"
+    approved = review["status"] == "approved"
+    payload = {
+      "title": f"{version} is live in the Store" if approved else f"{version} wasn’t approved",
+      "body": "It passed the Store’s review." if approved else review["note"][:300],
+      "source_id": str(APP_ID),
+      "target": target,
+      "actions": [{"action": "open_your_apps", "title": "See your apps", "target": target}],
+    }
+    if dry_run:
+      print(json.dumps(payload, indent=2))
+    else:
+      request("POST", "/api/notifications/send", payload)
+      notified.add(key)
+      request("PUT", state_path, {"notified": sorted(notified)})
+
+
 def notify_invites(dry_run: bool) -> None:
   """One push for invites not announced before; each invite id notifies once."""
   pending = pending_invites()
   if pending is None:
     return
   state_path = f"/api/storage/apps/{APP_ID}/store/{INVITE_STATE}"
-  try:
-    state = request("GET", state_path) or {}
-  except urllib.error.HTTPError as error:
-    if error.code != 404:
-      return
-    state = {}
-  except (OSError, ValueError):
+  notified = already_notified(state_path)
+  if notified is None:
     return
-  remembered = state.get("notified") if isinstance(state, dict) else None
-  notified = {str(item) for item in remembered} if isinstance(remembered, list) else set()
   fresh = [invite for invite in pending if invite["id"] not in notified]
   if not fresh:
     return
@@ -628,10 +671,11 @@ def main() -> int:
   APP_ID = str(args.app_id or APP_ID)
   if not TOKEN or not APP_ID:
     return 0
-  try:
-    notify_invites(args.dry_run)
-  except (OSError, ValueError, urllib.error.HTTPError):
-    pass
+  for notify in (notify_invites, notify_reviews):
+    try:
+      notify(args.dry_run)
+    except (OSError, ValueError, urllib.error.HTTPError):
+      pass
   try:
     generation, listings = claim_library_updates(args.dry_run)
   except (OSError, ValueError, urllib.error.HTTPError):
