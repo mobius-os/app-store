@@ -133,7 +133,30 @@ export function IconBox({ item, size = 'normal', token }) {
   const Art = EDITORIAL_ICONS[catalogRepoIdentity(item)]
   if (Art) return <span className={TILE_CLASS[size] || 'st-icon-wrap'} aria-hidden="true"><Art /></span>
   const { url, external } = appIcon(item)
-  return <IconTile key={url} item={item} size={size} token={token} url={url} external={external} />
+  // An installed icon keeps its tile when an update gives it a new address.
+  return <IconTile key={external ? url : url?.split('?')[0]} item={item} size={size} token={token} url={url} external={external} />
+}
+
+// The picture to show for an installed icon. After an update the new one loads
+// out of sight first, so the icon never blinks out while it arrives.
+function useSteadyIcon(url, failed, onReplace) {
+  const [shown, setShown] = useState(url)
+  useEffect(() => {
+    if (url === shown) return undefined
+    const replace = () => { setShown(url); onReplace() }
+    if (!url || !shown || failed || typeof Image !== 'function') { replace(); return undefined }
+    let live = true
+    const img = new Image()
+    img.onload = () => {
+      if (!live) return
+      if (!_cutoutCache.has(url)) _cutoutCache.set(url, isCutoutIcon(img))
+      replace()
+    }
+    img.src = url
+    return () => { live = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [url, shown, failed])
+  return shown
 }
 
 function IconTile({ item, size, token, url, external }) {
@@ -177,7 +200,8 @@ function IconTile({ item, size, token, url, external }) {
     return () => { cancelled = true }
   }, [url, external, token, near, width])
 
-  const src = external ? blobUrl : url
+  const steady = useSteadyIcon(external ? null : url, errored, () => setErrored(false))
+  const src = external ? blobUrl : steady
   const [painted, setPainted] = useState(false)
   const [cutout, setCutout] = useState(() => (src ? _cutoutCache.get(src) : undefined))
   useEffect(() => { setCutout(src ? _cutoutCache.get(src) : undefined) }, [src])
