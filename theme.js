@@ -1565,7 +1565,7 @@ export const CSS = `
 .st-spotlight-slide-copy p { margin: 0; max-width: 42ch; color: rgba(255,255,255,.8); font-size: var(--t-body); line-height: 1.42; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 /* Explore: the question-card button as light glass on the dark artwork. */
 .st-spotlight-open {
-  align-self: end; min-height: 36px; padding: 0 16px; border: 1px solid rgba(255,255,255,.26); border-radius: 9px;
+  align-self: end; min-height: 36px; padding: 0 16px; border: 1px solid rgba(255,255,255,.26); border-radius: 999px;
   color: #fff; background: rgba(255,255,255,.16); font: 600 var(--t-small)/1.2 var(--font); cursor: pointer;
   -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
 }
@@ -2219,7 +2219,7 @@ export const CSS = `
 .st-fcard.is-game::after { background: linear-gradient(180deg, #0d0d0d15 16%, #0d0d0dbf 62%, #0d0d0d 100%); }
 .st-fcard-row { display: flex; align-items: center; gap: 16px; margin-top: 12px; }
 .st-fcard-tag { flex: 1; min-width: 0; margin: 0; font-size: var(--t-body); opacity: .88; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.st-pill { min-width: 80px; height: 32px; padding: 0 14px; border: 1px solid rgba(255,255,255,.26); border-radius: 9px; font: 600 var(--t-small) var(--font); cursor: pointer; display: inline-grid; place-items: center; transition: transform .12s; }
+.st-pill { min-width: 80px; height: 32px; padding: 0 14px; border: 1px solid rgba(255,255,255,.26); border-radius: 999px; font: 600 var(--t-small) var(--font); cursor: pointer; display: inline-grid; place-items: center; transition: transform .12s; }
 .st-pill.is-light { background: rgba(255,255,255,.16); color: #fff; -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
 .st-pill:active:not(:disabled) { transform: scale(.94); }
 .st-pill:disabled { opacity: .6; cursor: default; }
@@ -2602,31 +2602,31 @@ button.st-dh-dev:hover { text-decoration: underline; }
 .st-libtabs-frame {
   /* The scroller's 16px top padding would leave a gap above a top:0 strip. */
   position: sticky; top: -16px; z-index: 4; margin-block: 18px 22px;
-  max-width: 100%; background: var(--bg); border-bottom: 1px solid var(--border);
+  max-width: 100%; background: var(--bg);
 }
 .st-libtabs-frame[data-overflow-before]::before, .st-libtabs-frame[data-overflow-after]::after {
   content: ""; pointer-events: none; position: absolute; z-index: 2; inset-block: 0; width: 18px;
 }
 .st-libtabs-frame[data-overflow-before]::before { left: 0; background: linear-gradient(to right, var(--bg), transparent); }
 .st-libtabs-frame[data-overflow-after]::after { right: 0; background: linear-gradient(to left, var(--bg), transparent); }
-/* News tabs: plain text on one hairline, a 2px underline inset to the label;
-   the row scrolls sideways when the tabs do not fit. */
+/* Bubbles: they pick which of your apps the page shows. The row stays one line and
+   scrolls sideways; its padding keeps focus rings and touch areas unclipped. */
 .st-libtabs {
-  display: flex; gap: 6px; margin-left: -8px; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain;
+  display: flex; gap: 8px; margin-inline: -4px; padding: 6px 4px; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain;
   scrollbar-width: none;
 }
 .st-libtabs::-webkit-scrollbar { display: none; }
 .st-libtab {
-  position: relative; display: inline-flex; align-items: center; gap: 6px; flex: none; min-height: 48px; padding: 0 8px;
-  border: 0; background: none; color: var(--muted); font: 600 var(--t-small)/1 var(--font); cursor: pointer; white-space: nowrap;
-  transition: color .15s; touch-action: manipulation; user-select: none;
+  position: relative; display: inline-flex; align-items: center; gap: 6px; flex: none; min-height: 36px; padding: 0 14px;
+  border: 1px solid var(--border); border-radius: 999px; background: none; color: var(--muted); font: 600 var(--t-small)/1 var(--font); cursor: pointer; white-space: nowrap;
+  transition: color .15s, background .15s, border-color .15s; touch-action: manipulation; user-select: none;
 }
-.st-libtab[aria-selected="true"] { color: var(--text); }
+@media (any-pointer: coarse) { .st-libtab::after { content: ""; position: absolute; inset: -5px 0; } }
 @media (hover: hover) { .st-libtab:hover { color: var(--text); } }
-.st-libtab[aria-selected="true"]::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: 0; z-index: 1; height: 2px; border-radius: 2px 2px 0 0; background: var(--text); }
-.st-libtab:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; border-radius: 8px; }
+.st-libtab[aria-selected="true"] { border-color: var(--text); background: var(--text); color: var(--bg); }
+.st-libtab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .st-libtab-count { color: var(--muted); font: inherit; line-height: 1; font-variant-numeric: tabular-nums; }
-.st-libtab[aria-selected="true"] .st-libtab-count { color: var(--text); }
+.st-libtab[aria-selected="true"] .st-libtab-count { color: inherit; }
 .st-libbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 40px; margin-block: 0 14px; }
 .st-libbar p { margin: 0; max-width: 62ch; color: var(--muted); font-size: var(--t-small); line-height: 1.45; }
 .st-scroll.is-library .st-update-batch-list { margin-block: -2px 14px; }
@@ -2912,10 +2912,11 @@ button.st-pv-go:focus-visible { outline: 2px solid var(--accent); outline-offset
 }
 
 /* Get, Install, Update and Open share the question-card button: Get, Install
-   and Update take the neutral fill, Open (secondary) only the outline. */
+   and Update take the neutral fill, Open (secondary) only the outline. They are
+   round (owner's choice, 2026-12-24), as is Explore on the featured artwork. */
 .st-root [data-tone]:is(.st-card-action, .st-pill, .st-spotlight-open, .st-dbtn) {
   min-height: var(--card-action-height, 36px); width: auto; height: auto; padding: 0 var(--card-action-pad, 16px);
-  border: 1px solid var(--btn-edge, color-mix(in srgb, var(--text) 12%, transparent)); border-radius: var(--card-action-radius, 9px);
+  border: 1px solid var(--btn-edge, color-mix(in srgb, var(--text) 12%, transparent)); border-radius: 999px;
   background: var(--btn-fill, var(--surface-2)); color: var(--text);
   font: 600 var(--t-small)/1.2 var(--font); white-space: nowrap;
 }
