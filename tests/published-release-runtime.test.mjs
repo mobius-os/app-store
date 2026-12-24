@@ -63,9 +63,13 @@ test('creator release details and public-listing action handle known, missing an
     assert.equal(dom.window.document.querySelector('.st-notice').textContent, 'It sends your contacts to another site.')
     assert.match(dom.window.document.querySelector('.st-mine-release').textContent, /Published version0\.1\.0/)
     await act(async () => root.render(React.createElement(PublishedAppPage, { ...props,
-      onLoadReviews: async () => { throw new Error('App was not found.') },
+      onLoadReviews: async () => { throw Object.assign(new Error('App was not found.'), { status: 404 }) },
       state: { status: 'in_review', community_app_id: 'app_new', review: { status: 'in_review', version: '1.0.0', note: '' } } })))
-    assert.doesNotMatch(dom.window.document.body.textContent, /not found/, 'an app that waits has no public reviews to read')
+    assert.match(dom.window.document.querySelector('.st-mine-reviews').textContent, /No written reviews yet/, 'an app that waits has no public reviews to read')
+    await act(async () => root.render(React.createElement(PublishedAppPage, { ...props,
+      onLoadReviews: async () => ({ items: [{ id: 'review_example', stars: 4, review_text: 'Useful' }] }),
+      state: { status: 'failed', community_app_id: 'app_new' } })))
+    assert.match(dom.window.document.querySelector('.st-mine-reviews').textContent, /Useful/, 'a failed update leaves the listed app and its reviews')
     await act(async () => root.render(React.createElement(PublishedAppPage, { ...props,
       state: { status: 'withdrawn', community_app_id: 'app_pocket-list', published_at: 'not a date' } })))
     assert.equal(dom.window.document.querySelector('.st-mine-numbers'), null, 'a withdrawn app shows no blank stats')

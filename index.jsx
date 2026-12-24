@@ -3236,8 +3236,11 @@ export default function App({ appId, token }) {
         selectTab('library')
         setCategory(destination.kind === 'updates' ? 'update' : destination.kind)
         setQuery('')
-        // Your apps may already be open, still showing what it read before the decision.
-        if (destination.kind === 'yours') void refreshPublicationStates()
+        if (destination.kind === 'yours') {
+          // Your apps may already be open, still showing what was true before the decision.
+          setPublication(null)
+          void refreshPublicationStates()
+        }
       } else if (destination.kind === 'collection') {
         await openCollection(destination.collectionId, signal)
         finish(destination.itemId

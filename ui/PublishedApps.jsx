@@ -151,17 +151,19 @@ export function PublishedAppPage({
     setReviews(null)
     setReviewsError('')
     setHasMoreReviews(false)
-    if (!communityId || !live) { setReviews([]); return undefined }
+    if (!communityId) { setReviews([]); return undefined }
     onLoadReviews(communityId).then((payload) => {
       if (cancelled) return
       const items = Array.isArray(payload?.items) ? payload.items : []
       setReviews(items)
       setHasMoreReviews(payload?.next_offset != null)
     }).catch((error) => {
-      if (!cancelled) setReviewsError(error?.message || 'Reviews could not be loaded.')
+      if (cancelled) return
+      if (error?.status === 404) setReviews([])  // the Store doesn't list the app
+      else setReviewsError(error?.message || 'Reviews could not be loaded.')
     })
     return () => { cancelled = true }
-  }, [communityId, live, onLoadReviews])
+  }, [communityId, state?.status, onLoadReviews])
 
   const written = (reviews || []).filter((review) => review.review_text)
 
