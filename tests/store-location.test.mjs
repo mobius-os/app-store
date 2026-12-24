@@ -70,8 +70,9 @@ async function until(condition, description = 'Store completion') {
   }
 }
 
-async function mountStore(nav, respond = () => undefined, storage) {
+async function mountStore(nav, respond = () => undefined, storage, saved = {}) {
   const dom = new JSDOM('<div id="root"></div>', { url: 'https://store.test/', pretendToBeVisual: true })
+  for (const [key, value] of Object.entries(saved)) dom.window.localStorage.setItem(key, value)
   const old = {
     window: globalThis.window, document: globalThis.document, HTMLElement: globalThis.HTMLElement,
     IS_REACT_ACT_ENVIRONMENT: globalThis.IS_REACT_ACT_ENVIRONMENT, fetch: globalThis.fetch,
@@ -262,12 +263,12 @@ test('a community detail resolves by identity beyond the first catalog page', as
   try {
     await until(() => requested, 'identity lookup')
     assert.deepEqual(nav.reports, [])
-    await act(async () => target.resolve(json({ ...communityRow, repository: 'irfancodecta/fireworks' })))
+    await act(async () => target.resolve(json({ ...communityRow, manifest: { ...communityRow.manifest, store: { category: 'agent' } } })))
     await until(() => nav.reports.at(-1)?.detail === 'community:beyond-page-one')
     assert.deepEqual(nav.opened, ['app-store-detail'])
     assert.equal(nav.reports.at(-1).category, 'all')
     assert.equal(view.dom.window.document.querySelector('.st-dh [data-focus-return="category"]')?.textContent, 'Agent tools',
-      'a page opened from a link gets the category the Store assigned')
+      'a page opened from a link shows the category the server sent')
     assert.equal(view.dom.window.document.querySelector('.st-dh-name')?.textContent, 'Distant app')
     assert.ok(nav.reports.every(place => place.detail === 'community:beyond-page-one'))
   } finally { await view.close() }
@@ -1163,6 +1164,123 @@ test('a category replaces the tab title, and pressing the current tab returns to
     assert.equal(nav.reports.at(-1).tab, 'apps')
     assert.equal(nav.reports.at(-1).category, 'all', 'pressing Apps again leaves the category')
     assert.ok(titles().includes('Apps'), 'back on the Apps page')
+  } finally { await view.close() }
+})
+
+// A Store server with 200 apps and a category this Store release does not know.
+const science = { id: 'science', kind: 'apps', title: 'Science', color: '#123456', description: 'Lab tools.' }
+function manyApps() {
+  const row = (id, name, category, handle) => ({ ...communityRow, id, name, publisher: { handle },
+    manifest: { ...communityRow.manifest, id, name, store: { category } } })
+  const listed = Array.from({ length: 200 }, (_, index) => row(`app-${index}`, `App ${index}`, 'games', 'someone'))
+  listed[3] = row('early', 'Early Lab', 'science', 'ada')
+  listed[150] = row('late', 'Late Lab', 'science', 'ada')
+  listed[151] = row('other', 'Late Game', 'games', 'ada')
+  return listed
+}
+function appsPage(path, listed, filters = true) {
+  const params = new URL(path, 'https://store.test').searchParams
+  const offset = Number(params.get('offset'))
+  const limit = Number(params.get('limit'))
+  const category = filters ? params.get('category') || '' : ''
+  const rows = category ? listed.filter(app => app.manifest.store.category === category) : listed
+  return json({ items: rows.slice(offset, offset + limit), next_offset: offset + limit < rows.length ? offset + limit : null,
+    ...(filters ? { category } : {}), categories: [science] })
+}
+
+test('categories come from the Store server, and a category page lists its apps past the browse window', async () => {
+  const listed = manyApps()
+  for (const filters of [true, false]) {
+    const view = await mountStore(fakeNav({ tab: 'browse', category: 'all' }),
+      path => path.startsWith('/api/community/apps?') ? appsPage(path, listed, filters) : undefined)
+    const doc = view.dom.window.document
+    const button = label => [...doc.querySelectorAll('button')].find(entry => entry.textContent.includes(label))
+    try {
+      await until(() => button('Science'), 'the category only the server knows')
+      await act(async () => button('Science').click())
+      await until(() => doc.body.textContent.includes('Early Lab') && doc.body.textContent.includes('Lab tools.'))
+      if (filters) {
+        await until(() => doc.body.textContent.includes('Late Lab'), 'an app past the browse window')
+        assert.equal(button('Load more'), undefined, 'nothing in this category is left to load')
+      } else {
+        await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
+        assert.ok(!doc.body.textContent.includes('Late Lab'))
+        assert.ok(button('Load more'), 'an older server keeps loading page by page')
+      }
+    } finally { await view.close() }
+  }
+})
+
+test('a category page stays current past the browse window, and a creator opened from it can load more', async () => {
+  const listed = manyApps()
+  const view = await mountStore(fakeNav({ tab: 'browse', category: 'all' }), (path, options) => {
+    if (path.startsWith('/api/community/apps?')) return appsPage(path, listed)
+    if (path === '/api/community/identity') return json({ linked: true })
+    if (path === '/api/community/apps/late/reviews') return json({ items: [] })
+    if (path === '/api/community/apps/late/review' && options.method === 'PUT') {
+      return json({ user_review: { stars: 4 }, rating_average: 4, rating_count: 1, review_eligibility: 'eligible' })
+    }
+    return undefined
+  })
+  listed.find(app => app.id === 'late').review_eligibility = 'eligible'
+  const doc = view.dom.window.document
+  const text = () => doc.body.textContent
+  const button = label => [...doc.querySelectorAll('button')].find(entry => entry.textContent.includes(label))
+  const open = name => doc.querySelector(`.st-card-open[aria-label="${name} — open details"]`)
+  const click = async element => act(async () => element.click())
+  try {
+    await until(() => button('Science'))
+    await click(button('Science'))
+    await until(() => open('Late Lab'))
+
+    await click(open('Late Lab'))
+    await until(() => doc.querySelector('[aria-label="4 stars"]'))
+    await click(doc.querySelector('[aria-label="4 stars"]'))
+    await click(button('Post review'))
+    await until(() => text().includes('1 rating'))
+    await click(doc.querySelector('.st-backlink[aria-label="Back"]'))
+    await click(open('Late Lab'))
+    assert.ok(text().includes('1 rating'), 'the posted rating is still there')
+
+    await click(doc.querySelector('[data-focus-return="developer"]'))
+    assert.ok(!text().includes('Late Game'))
+    while (button('Load more') && !text().includes('Late Game')) {
+      await click(button('Load more'))
+      await act(async () => new Promise(resolve => setTimeout(resolve, 5)))
+    }
+    assert.ok(text().includes('Late Game'), 'the rest of the creator’s apps can be loaded')
+  } finally { await view.close() }
+})
+
+test('an app its creator withdrew leaves the open category', async () => {
+  let listed = manyApps()
+  const view = await mountStore(fakeNav({ tab: 'browse', category: 'all' }),
+    path => path.startsWith('/api/community/apps?') ? appsPage(path, listed) : undefined)
+  const doc = view.dom.window.document
+  try {
+    const science = () => [...doc.querySelectorAll('button')].find(entry => entry.textContent.includes('Science'))
+    await until(science)
+    await act(async () => science().click())
+    await until(() => doc.body.textContent.includes('Late Lab'))
+    listed = listed.filter(app => app.id !== 'late')
+    await act(async () => view.dom.window.dispatchEvent(new view.dom.window.Event('focus')))
+    await until(() => !doc.body.textContent.includes('Late Lab'), 'the refreshed category')
+    assert.ok(doc.body.textContent.includes('Early Lab'))
+  } finally { await view.close() }
+})
+
+test('the server’s categories are there from Library and after a reload', async () => {
+  const respond = path => path.startsWith('/api/community/apps?') ? appsPage(path, manyApps()) : undefined
+  let view = await mountStore(fakeNav({ tab: 'library', category: 'yours' }), respond)
+  let saved
+  try {
+    await until(() => view.dom.window.localStorage.length, 'the categories a creator can choose')
+    saved = { ...view.dom.window.localStorage }
+  } finally { await view.close() }
+  view = await mountStore(fakeNav({ tab: 'apps', category: 'science' }),
+    path => path.startsWith('/api/community/apps?') ? json({}, 503) : undefined, undefined, saved)
+  try {
+    await until(() => view.dom.window.document.body.textContent.includes('Lab tools.'), 'the category page without the server')
   } finally { await view.close() }
 })
 

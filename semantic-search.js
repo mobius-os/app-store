@@ -14,7 +14,6 @@ import {
   communityCatalogItems,
   dedupeCatalogDiscovery,
   installedCatalogItemId,
-  withAssignedCategories,
 } from './domain.js'
 
 const SERVICE = '/api/services/search/collections/catalog'
@@ -47,9 +46,9 @@ export function catalogDocument(item) {
 // discovery catalogue wins, so a hit always shows the same copy the grid
 // would (with its loaded details). A copy the hook stored earlier (a listing
 // read by id, or one the current community window no longer includes) is
-// only a fallback, and only while Discover would still show it: public, not
-// replaced by its successor listing, with the catalogue's category attached.
-export function searchHitLookup(catalog, storedListing = () => null, categoryAssignments = {}) {
+// only a fallback, and only while Discover would still show it: public and not
+// replaced by its successor listing.
+export function searchHitLookup(catalog, storedListing = () => null) {
   const current = new Map((catalog || []).map(item => [item.id, item]))
   return (id) => {
     const item = current.get(id)
@@ -57,7 +56,7 @@ export function searchHitLookup(catalog, storedListing = () => null, categoryAss
     const stored = storedListing(id)
     if (!stored || !isPublicListing(stored)) return null
     if (dedupeCatalogDiscovery([...current.values(), stored]).at(-1) !== stored) return null
-    return withAssignedCategories([stored], categoryAssignments)[0]
+    return stored
   }
 }
 

@@ -116,9 +116,9 @@ test('a hit shows the current catalogue copy, not an older stored one', () => {
   assert.equal(merged[0], fresh)
 })
 
-test('a stored copy outside the current catalogue is a fallback with its assigned category', () => {
+test('a stored copy outside the current catalogue is a fallback', () => {
   const listing = { ...item('community:abc', 'Status Šehera'), repository: 'owner/status' }
-  const lookup = searchHitLookup(CATALOG, id => (id === 'community:abc' ? listing : null), { 'owner/status': 'utilities' })
+  const lookup = searchHitLookup(CATALOG, id => (id === 'community:abc' ? listing : null))
   const merged = mergeSearchResults([], [{ id: 'community:abc' }, { id: 'community:unknown' }], lookup)
   assert.deepEqual(merged.map(entry => entry.id), ['community:abc'])
 })

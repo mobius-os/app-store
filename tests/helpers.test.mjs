@@ -2314,12 +2314,12 @@ test('catalog cards prefer concise discovery copy and use stable browse collecti
   assert.match(truncated, /…$/)
   assert.equal(catalogAudience({ categories: ['system', 'agents'] }), 'developer')
   assert.equal(catalogAudience({ categories: ['writing'] }), 'general')
-  // The curated catalog places official apps; a creator's own choice places a
-  // community app, then the Store's assignment, then older free-form hints.
+  // The curated catalog places official apps, the category the Store's server
+  // sends places a community app, then older free-form hints.
   assert.equal(catalogCategory({ category: 'music', collection: 'play' }), 'music')
   assert.equal(catalogCategory({ category: 'not-a-category', collection: 'play' }), 'action')
-  assert.equal(catalogCategory({ community: {}, manifest: { store: { category: 'worlds' } }, assigned_category: 'action' }), 'worlds')
-  assert.equal(catalogCategory({ community: {}, manifest: { store: { category: 'bogus' } }, assigned_category: 'action' }), 'action')
+  assert.equal(catalogCategory({ community: {}, manifest: { store: { category: 'worlds' } }, categories: ['agents'] }), 'worlds')
+  assert.equal(catalogCategory({ community: {}, manifest: { store: { category: 'bogus' } }, categories: ['agents'] }), 'agent')
   assert.equal(catalogCategory({ community: { source_url: 'https://example.test/app' }, categories: ['Community'] }), '')
   assert.equal(catalogCategory({ id: 'skills', collection: 'developer' }), 'productivity')
   assert.equal(catalogCategory({ id: 'tasks', collection: 'developer' }), 'productivity')
@@ -2328,23 +2328,6 @@ test('catalog cards prefer concise discovery copy and use stable browse collecti
   assert.equal(catalogCategory({ community: {}, categories: ['agents'] }), 'agent')
   assert.equal(catalogKind({ category: 'puzzle' }), 'games')
   assert.equal(catalogKind({ categories: ['Community'] }), 'apps')
-})
-
-test('community listings take the catalog assignment for their repository unless already placed', async () => {
-  const { catalogCategory, withAssignedCategories } = await bundle()
-  const listing = (repository, store = {}) => ({
-    id: `community:${repository}`, repository, community: { id: repository }, manifest: { store },
-  })
-  const [assigned, chosen, unknown, curated] = withAssignedCategories([
-    listing('SelverPepic/Stone-Sleeper'),
-    listing('mfehric/blockstrike', { category: 'puzzle' }),
-    listing('someone/new-app'),
-    { id: 'notes', category: 'productivity', repo: 'mobius-os/app-notes' },
-  ], { 'selverpepic/stone-sleeper': 'explore', 'mfehric/blockstrike': 'action', 'mobius-os/app-notes': 'create' })
-  assert.equal(catalogCategory(assigned), 'explore')
-  assert.equal(catalogCategory(chosen), 'puzzle')
-  assert.equal(catalogCategory(unknown), '')
-  assert.equal(catalogCategory(curated), 'productivity')
 })
 
 test('ranked shelves follow the registry order and stay hidden without a real ranking', async () => {

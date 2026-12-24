@@ -26,7 +26,7 @@ import {
   listingLicensing,
   mobiusAccountStatus,
 } from '../domain.js'
-import { ListingChecklist, ListingEditor } from './ListingEditor.jsx'
+import { ListingChecklist, ListingEditor, OWNER_CHOICES } from './ListingEditor.jsx'
 import { PublishCheck } from './PublishCheck.jsx'
 import { LocalAppPage, LocalAppsList, PublishedAppPage, YourAppsList } from './PublishedApps.jsx'
 import { shareStatusLine } from '../private-sharing.js'
@@ -556,12 +556,12 @@ export function PublisherTab({
     if (agentRun?.chatId) onOpenChat?.(agentRun.chatId)
   }
 
-  // The License row leads to the editor's license picker, which writes the
-  // license's canonical text; the owner chooses, never an agent.
-  function chooseLicense() {
-    const picker = listingWorkRef.current?.querySelector('.st-edit-license')
+  // The Category and License rows lead to the editor's own pickers; the owner
+  // chooses, never an agent.
+  function chooseInEditor(id) {
+    const picker = listingWorkRef.current?.querySelector(`.st-edit-${id}`)
     picker?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
-    const option = picker?.querySelector('input:checked') || picker?.querySelector('input')
+    const option = picker?.querySelector('input:checked') || picker?.querySelector('input, [role="radio"]')
     option?.focus({ preventScroll: true })
   }
 
@@ -726,7 +726,7 @@ export function PublisherTab({
 
   function askAgentForListing(focus) {
     const missing = (preview?.checklist || [])
-      .filter((item) => !item.done && item.message && item.id !== 'license' && item.id !== 'payments')
+      .filter((item) => !item.done && item.message && !OWNER_CHOICES.includes(item.id) && item.id !== 'payments')
       .map((item) => `${item.label}: ${item.message}`)
       .join(' ')
     askAgent(focus ? '' : missing, focus)
@@ -883,7 +883,9 @@ export function PublisherTab({
               <ListingChecklist checklist={preview.checklist || []} agentBusy={askingAgent}
                                 agent={agentActive ? agentRun : null}
                                 onAgent={askAgentForListing} onViewAgent={viewAgent}
-                                onChooseLicense={typeof draft?.license === 'string' ? chooseLicense : null}
+                                onChoose={Object.fromEntries(OWNER_CHOICES
+                                  .filter((id) => typeof draft?.[id] === 'string')
+                                  .map((id) => [id, () => chooseInEditor(id)]))}
                                 payments={{
                                   checking: saving || !!paymentsCheck?.checking,
                                   failed: !!paymentsCheck?.failed,
@@ -981,7 +983,7 @@ export function PublisherTab({
                       </button>
                     </div>
                     {!listingCategory ? (
-                      <p className="st-edit-hint is-needed">Without a category, your listing may only appear under More apps.</p>
+                      <p className="st-edit-hint is-needed">Choose a category so people can find your app.</p>
                     ) : null}
                   </div>
                 ) : null}
