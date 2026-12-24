@@ -370,9 +370,7 @@ export const CSS = `
   min-width: 0; border: 0; border-radius: 0; background: transparent;
 }
 .st-publisher-repository-name:focus-within {
-  border-color: color-mix(in srgb, var(--accent) 65%, var(--border));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
-}
+  border-color: var(--focus-edge, color-mix(in srgb, var(--text) 40%, var(--border))); box-shadow: 0 0 0 1px var(--focus-edge, color-mix(in srgb, var(--text) 40%, var(--border))); }
 .st-publisher-repository-name input:focus { outline: 0; }
 .st-publish-repository-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr); gap: 12px; }
 .st-publish-source-note { color: var(--muted); font-size: var(--t-small); margin-right: auto; }
@@ -786,14 +784,13 @@ export const CSS = `
   transition: border-color 150ms, box-shadow 150ms;
 }
 /* Focus ring — was JS focused state, now a real :focus pseudo-class.
-   Same accent ring the catalog cards use. The shared :focus-visible block
-   keeps a keyboard outline; this border+shadow is the always-on focus cue. */
+   The shared :focus-visible block keeps a keyboard outline; this neutral
+   border is the always-on focus cue. */
 .st-url-input:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent);
+  border-color: var(--focus-edge, color-mix(in srgb, var(--text) 40%, var(--border)));
 }
 /* Suppress the UA outline only for pointer focus; keyboard focus keeps the
-   shared :focus-visible accent ring on top of the border+shadow cue. */
+   shared :focus-visible accent ring on top of the border cue. */
 .st-url-input:focus:not(:focus-visible) { outline: none; }
 .st-primary-btn {
   padding: 12px 20px; border-radius: 12px; border: none;
@@ -1369,7 +1366,7 @@ export const CSS = `
 .st-publish-setup > div { flex: 1; min-width: 0; display: grid; gap: 4px; }
 .st-publish-setup span { color: var(--muted); font-size: var(--t-small); line-height: 1.4; }
 .st-publish-search { width: min(260px, 42vw); min-height: 42px; display: flex; align-items: center; gap: 8px; padding: 0 12px; border: 1px solid var(--border); border-radius: 12px; color: var(--muted); background: var(--surface); }
-.st-publish-search:focus-within { border-color: var(--accent); outline: 2px solid color-mix(in srgb, var(--accent) 18%, transparent); }
+.st-publish-search:focus-within { border-color: var(--focus-edge, color-mix(in srgb, var(--text) 40%, var(--border))); box-shadow: 0 0 0 1px var(--focus-edge, color-mix(in srgb, var(--text) 40%, var(--border))); }
 .st-publish-search input { width: 100%; min-width: 0; border: 0; outline: 0; color: var(--text); background: transparent; font: inherit; font-size: var(--t-small); }
 .st-publish-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 22px; }
 .st-publish-more { margin-top: 12px; }
@@ -1494,7 +1491,7 @@ export const CSS = `
 .st-edit-identity strong { font-size: var(--t-heading); }
 .st-edit-icon { width: 60px; height: 60px; flex: none; display: grid; place-items: center; overflow: hidden; border-radius: 16px; border: 1px solid var(--border); background: var(--bg); color: var(--muted); }
 .st-edit-icon img { width: 100%; height: 100%; object-fit: cover; }
-.st-link-btn { justify-self: start; display: inline-flex; align-items: center; min-height: 32px; padding: 0; border: 0; background: none; color: var(--st-link); font: inherit; font-size: var(--t-small); font-weight: 600; cursor: pointer; }
+.st-link-btn { justify-self: start; display: inline-flex; align-items: center; min-height: 32px; padding: 0; border: 0; background: none; color: var(--st-link); font: inherit; font-size: var(--t-small); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .st-link-btn:disabled { opacity: .55; cursor: default; }
 .st-edit-field { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
 .st-edit-label { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; width: 100%; padding: 0; font-size: var(--t-small); font-weight: 700; }
@@ -1507,7 +1504,7 @@ export const CSS = `
 }
 .st-edit-field textarea { resize: vertical; line-height: 1.5; min-height: 120px; }
 .st-edit-field input:focus-visible, .st-edit-field textarea:focus-visible, .st-edit-shot input:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 1px; border-color: var(--accent);
+  outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 1px; border-color: var(--focus-edge, color-mix(in srgb, var(--text) 40%, var(--border)));
 }
 .st-edit-hint { margin: -2px 0 2px; color: var(--muted); font-size: var(--t-small); line-height: 1.4; }
 .st-edit-shots { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(200px, 240px); gap: 12px; overflow-x: auto; padding-bottom: 4px; scroll-snap-type: x proximity; }
@@ -2073,14 +2070,14 @@ export const CSS = `
 .st-lib-done:first-child { border-top: 0; }
 .st-lib-done-icon .st-icon-wrap { width: 40px; height: 40px; border-radius: 11px; }
 .st-lib-done-name { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.st-lib-done-state { display: inline-flex; align-items: center; gap: 4px; color: var(--green, var(--st-link)); font-size: var(--t-small); font-weight: 600; }
+.st-lib-done-state { display: inline-flex; align-items: center; gap: 4px; color: var(--green-text, var(--green, var(--st-link))); font-size: var(--t-small); font-weight: 600; }
 .st-lib-allset { display: flex; flex-direction: column; align-items: center; gap: 4px; margin: 4px 0 28px; padding: 22px 16px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); text-align: center; animation: st-arrive-in .35s ease-out both; }
-.st-lib-allset-mark { display: grid; place-items: center; width: 44px; height: 44px; margin-bottom: 6px; border-radius: 50%; color: var(--green, var(--st-link)); background: color-mix(in srgb, var(--green, var(--accent)) 14%, transparent); }
+.st-lib-allset-mark { display: grid; place-items: center; width: 44px; height: 44px; margin-bottom: 6px; border-radius: 50%; color: var(--green-text, var(--green, var(--st-link))); background: color-mix(in srgb, var(--green, var(--text)) 14%, transparent); }
 .st-lib-allset strong { font-size: var(--t-body); }
 .st-lib-allset span:last-child { color: var(--muted); font-size: var(--t-small); }
 @media (prefers-reduced-motion: reduce) { .st-lib-done, .st-lib-allset { animation: none; } }
 /* A real milestone on a published app: quiet green, never a badge. */
-.st-mine-milestone { align-self: flex-start; display: inline-flex; margin-top: 6px; padding: 2px 9px; border-radius: 999px; font-size: var(--t-small); font-weight: 600; color: var(--green, var(--st-link)); background: color-mix(in srgb, var(--green, var(--accent)) 13%, transparent); }
+.st-mine-milestone { align-self: flex-start; display: inline-flex; margin-top: 6px; padding: 2px 9px; border-radius: 999px; font-size: var(--t-small); font-weight: 600; color: var(--green-text, var(--green, var(--st-link))); background: color-mix(in srgb, var(--green, var(--text)) 13%, transparent); }
 /* An app arriving while its page is open: one quiet line confirms. */
 .st-dh-arrived { display: flex; align-items: center; gap: 6px; margin: 10px 0 0; color: var(--muted); font-size: var(--t-small); animation: st-arrive-in .35s ease-out both; }
 .st-dh-arrived svg { color: var(--green, var(--st-link)); }
@@ -2132,7 +2129,7 @@ export const CSS = `
 }
 .st-search-label:last-child { padding-inline-end: 8px; }
 .st-search-label > svg { width: 16px; height: 16px; flex: none; }
-.st-searchbox:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent); }
+.st-searchbox:focus-within { border-color: var(--focus-edge, color-mix(in srgb, var(--text) 40%, var(--border))); box-shadow: 0 0 0 1px var(--focus-edge, color-mix(in srgb, var(--text) 40%, var(--border))); }
 .st-searchbox:focus-within .st-search-label > svg { color: var(--st-link); }
 .st-searchbox .st-search-input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; padding: 0; background: none; color: var(--text); font: var(--t-body) var(--font); }
 .st-searchbox .st-search-input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
@@ -2259,9 +2256,9 @@ export const CSS = `
 }
 .st-tabshelf-tab::after {
   content: ''; position: absolute; left: 0; right: 0; bottom: 4px; height: 3px; border-radius: 3px;
-  background: var(--accent); transform: scaleX(0); transform-origin: left; transition: transform .2s ease;
+  background: var(--text); transform: scaleX(0); transform-origin: left; transition: transform .2s ease;
 }
-.st-tabshelf-tab:hover { color: var(--text); }
+@media (hover: hover) { .st-tabshelf-tab:hover { color: var(--text); } }
 .st-tabshelf-tab[aria-selected="true"] { color: var(--text); }
 .st-tabshelf-tab[aria-selected="true"]::after { transform: scaleX(1); }
 .st-tabshelf-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 6px; }
@@ -3229,7 +3226,7 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
 .st-lib-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 10; min-width: 180px; padding: 6px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); box-shadow: 0 14px 34px rgba(0, 0, 0, .22); }
 .st-lib-menu button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; padding: 0 10px; border: 0; border-radius: 8px; background: none; color: var(--text); font: 600 var(--t-small) var(--font); cursor: pointer; text-align: left; }
 .st-lib-menu button:hover { background: var(--surface); }
-.st-lib-menu button.is-danger { color: var(--danger); }
+.st-lib-menu button.is-danger { color: var(--danger-text, var(--danger)); }
 .st-lib-notice { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; margin-top: 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--muted); }
 .st-lib-notice > svg { flex: none; margin-top: 2px; }
 .st-lib-notice-copy { flex: 1 1 240px; display: flex; flex-direction: column; gap: 2px; }
