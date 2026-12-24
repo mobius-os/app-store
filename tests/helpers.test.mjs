@@ -1997,7 +1997,7 @@ test('both update entry points use one reviewed server batch with bound digests'
   const indexSource = await readFile(join(root, '..', 'index.jsx'), 'utf8')
   const controller = await readFile(join(root, '..', 'update-batch.js'), 'utf8')
   assert.match(indexSource, /loadUpdateCandidatePreview\(\s*installedApp\.id, updateItem\.manifest_url, token, \{ signal \}/)
-  assert.match(indexSource, /openUpdateBatch\(\)\?\.check\(items\)/)
+  assert.match(indexSource, /const batch = openUpdateBatch\(\)[\s\S]{0,160}await batch\?\.check\(items\)/)
   assert.match(indexSource, /submit: payload => submitUpdateBatch\(payload, token\)/)
   assert.match(indexSource, /const confirmUpdates = \(\) => \{[\s\S]*?updateBatchRef\.current\?\.confirm\(\)\n  \}/)
   assert.match(indexSource, /onConfirm=\{confirmUpdates\}/)
@@ -2225,7 +2225,7 @@ test('automatic updates have no duplicate trust preference path', async () => {
   const detail = await readFile(join(root, '..', 'ui', 'DetailView.jsx'), 'utf8')
   assert.doesNotMatch(source, /trusted-updates\.json|trustedUpdate|toggleTrusted/)
   assert.doesNotMatch(detail, /Trust routine updates|Require review|Review every update/)
-  assert.match(source, /openUpdateBatch\(\)\?\.check\(items\)/)
+  assert.match(source, /const batch = openUpdateBatch\(\)[\s\S]{0,160}await batch\?\.check\(items\)/)
 })
 
 test('filterCatalog matches categories, descriptions, and setup metadata', async () => {
@@ -2721,8 +2721,8 @@ test('app details leave the access list to first-open consent and keep source in
   assert.match(selfUpdateSource, /reviewed_upstream_commit: review\.candidate\.upstream_commit/)
   assert.doesNotMatch(selfUpdateSource, /semverCmp/)
   // The Store's own update installs only after the owner confirmed it in the flow.
-  assert.match(indexSource, /const selfMayInstall = !!selfStep\?\.confirmed && selfStep\.decision !== 'skipped'/)
-  assert.equal(indexSource.match(/selfUpdate\.install\(\)/g)?.length, 1)
+  assert.match(indexSource, /const selfMayInstall = !!selfStep\?\.confirmed && selfUpdate\.phase === 'idle'/)
+  assert.equal(indexSource.match(/selfUpdate\.install\(/g)?.length, 1)
 })
 
 test('desktop measure applies to every direct scroll child without a class allowlist', async () => {

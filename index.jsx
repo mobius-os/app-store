@@ -160,7 +160,7 @@ import { LibraryPanel, LibraryTabs, libraryTabFor, libraryTabsFor } from './ui/L
 import { CatalogSkeleton } from './ui/CatalogSkeleton.jsx'
 import { DetailView, headerOverCover, isPastCover, washTone } from './ui/DetailView.jsx'
 import { PublisherTab, RELEASE_HISTORY_RESTARTED, publishStepHeading, publishedEntries, publishedOverview } from './ui/PublisherTab.jsx'
-import { selfUpdateEntry, useSelfUpdate, withSelfUpdate } from './ui/SelfUpdate.jsx'
+import { selfUpdateEntry, useSelfUpdate, waitsForOwner, withSelfUpdate } from './ui/SelfUpdate.jsx'
 import { confirmsWithoutRelease, createLibraryUpdates } from './library-updates.js'
 import { useFixWatch, useFixes } from './ui/LibraryUpdateInfo.jsx'
 import { UninstallConfirmModal } from './ui/UninstallConfirmModal.jsx'
@@ -183,6 +183,7 @@ export {
   storeDestinationFromMessage,
   capabilityDiffNeedsReview,
   hasAccessRows,
+  accessRowsUnchanged,
   catalogUpdateItemForInstalled,
   canonicalIdentityKey,
   CARD_DESCRIPTION_LIMIT,
@@ -742,9 +743,11 @@ export default function App({ appId, token }) {
   const [updateTransaction, setUpdateTransaction] = useState(null)
   const [spots, setSpots] = useState({})
   const spotsRef = useRef(new Map())
-  // The Store's own part: null, or the owner's { decision, confirmed } for it.
-  // `here`: updated in place rather than with Update all. `auto`: go ahead
-  // once checked, unless it asks for more access.
+  // The Store's own part: null, or the owner's { decision, confirmed,
+  // newHistory } for it. `here`: updated in place rather than with Update all.
+  // `auto`: go ahead once checked, unless it asks for more access. `batch`:
+  // the review it was offered with, and `finished` whether work confirmed
+  // there ended.
   const [selfStep, setSelfStep] = useState(null)
   const closeUpdateTransactionRef = useRef(null)
   // The Updates page still plays other apps' turns (see UpdateFlow).
@@ -2137,6 +2140,14 @@ export default function App({ appId, token }) {
         if (batchControllersRef.current.get(id) === batch) batchControllersRef.current.delete(id)
         setUpdateBatches(previous => previous.filter(item => !(item.id === id && item.phase === 'unknown')))
       },
+      // The first confirmed work to settle decides for the Store: it follows
+      // finished work, and goes back to being offered when nothing ran. What
+      // the same review does later never takes that back.
+      onSettled: outcome => setSelfStep(step => {
+        if (step?.batch !== batch || !step.confirmed || step.finished) return step
+        if (outcome === 'finished') return { ...step, finished: true }
+        return updateBatchRef.current === batch ? { ...step, confirmed: false, auto: false } : null
+      }),
       onSnapshot: snapshot => {
         for (const [id, controller] of batchControllersRef.current) {
           if (controller === batch && id !== snapshot.id) batchControllersRef.current.delete(id)
@@ -2152,13 +2163,17 @@ export default function App({ appId, token }) {
       },
       onChange: review => {
         if (review.phase === 'submitting' && review.batchId) {
+          // Known by its id before the server lists it, so a list read during
+          // the request follows this controller instead of starting another.
+          batchControllersRef.current.set(review.batchId, batch)
           // This Store is submitting these entries: their outcome is news.
           for (const entry of review.entries) {
             if (entry.status === 'ready') runningBatchEntriesRef.current.add(`${review.batchId}:${entry.prepared.installedApp.id}`)
           }
         }
-        if (onReview) onReview(review)
-        else if (updateBatchRef.current === batch) showTransaction(review)
+        onReview?.(review)
+        // One app's own update can be reopened on the page too, while pending.
+        if (updateBatchRef.current === batch) showTransaction(review)
       },
     }, entries)
     return batch
@@ -2204,17 +2219,14 @@ export default function App({ appId, token }) {
     updateBatchRef.current = null
     const { batchId, phase, entries } = batch.state
     if (!batchId) batch.dispose()
-    else {
-      batchControllersRef.current.set(batchId, batch)
-      if (phase === 'submitting' || batch.uncertain) {
-        // Accepted or not, this id may be running: keep a placeholder until
-        // the server lists it.
-        setUpdateBatches(previous => previous.some(item => item.id === batchId) ? previous : [{
-          id: batchId, phase: 'unknown', entries: entries.filter(entry => entry.status === 'ready').map(entry => ({
-            app_id: entry.prepared.installedApp.id, status: 'queued',
-          })),
-        }, ...previous])
-      }
+    else if (phase === 'submitting' || batch.uncertain) {
+      // Accepted or not, this id may be running: keep a placeholder until
+      // the server lists it.
+      setUpdateBatches(previous => previous.some(item => item.id === batchId) ? previous : [{
+        id: batchId, phase: 'unknown', entries: entries.filter(entry => entry.status === 'ready').map(entry => ({
+          app_id: entry.prepared.installedApp.id, status: 'queued',
+        })),
+      }, ...previous])
     }
     setCheckingAllUpdates(false)
     setUpdateTransaction(null)
@@ -2914,7 +2926,10 @@ export default function App({ appId, token }) {
       return installedApp ? { ...entry, installedApp, source: updateSource(entry.item, lifecycle, updateChecks[installedApp.id]) } : entry
     }),
   }
-  const plainFlow = withSelfUpdate(updateFlowReview, selfUpdate, appId, selfStep?.here ? null : selfStep)
+  // Confirmed, but other updates still run (or may) with their page closed:
+  // the Store waits in the list rather than taking the page over.
+  const selfHeld = !!selfStep?.confirmed && !updateTransaction && runningBatches.length > 0
+  const plainFlow = withSelfUpdate(updateFlowReview, selfUpdate, appId, selfStep?.here || selfHeld ? null : selfStep)
   const updateFlow = plainFlow && {
     ...plainFlow, entries: plainFlow.entries.map(entry => ({ ...entry, fix: fixes.active[entry.prepared?.installedApp?.id] || null })),
   }
@@ -2954,17 +2969,21 @@ export default function App({ appId, token }) {
   }
   const selfUpdateHere = selfReady || selfSpot ? {
     state: selfUpdate.kind === 'conflict' && selfUpdate.msg ? { kind: 'failed', text: selfUpdate.msg, label: 'Try again' }
-      : updateState({ review: selfSpot, fixing: selfUpdate.fixing, starting: selfUpdate.phase === 'resolving', ready: selfReady }),
+      : updateState({ review: selfSpot, fixing: selfUpdate.fixing, starting: selfUpdate.phase === 'resolving', stage: selfHeld ? 'queued' : null, ready: selfReady }),
     disabled: updatesDisabled,
     onUpdate: () => {
       if (selfUpdate.kind === 'conflict') return selfUpdate.resolve()
+      // Reloading over an approval that may still start would lose it.
+      if (pendingApprovalController()?.uncertain) return void reopenPendingApproval()
       retryStore({ here: true })
     },
-    onAllow: () => setSelfStep(step => ({ ...step, decision: 'allowed', confirmed: true })),
+    onAllow: () => allowStore(!!selfUpdate.historyRestart),
     onSkip: () => setSelfStep(null), onSettled: () => setSelfStep(null),
   } : null
+  // The owner's yes: to its wider access, or to a history that started over.
+  const allowStore = newHistory => setSelfStep(step => ({ ...step, decision: 'allowed', confirmed: true, newHistory }))
   const retryStore = step => {
-    setSelfStep({ auto: true, ...step })
+    setSelfStep(previous => ({ auto: true, batch: previous?.batch, finished: previous?.finished, ...step }))
     if (selfUpdate.phase === 'error') selfUpdate.reset()
     else if (selfUpdate.reviewUnavailable) void selfUpdate.retryReview()
   }
@@ -2979,16 +2998,27 @@ export default function App({ appId, token }) {
   // Rows on the Updates page: what waits, and what just updated here.
   const updateRows = [...listedUpdates, ...displayCatalog.filter(item => spots[item.id] && !listedUpdates.includes(item) && lifecycleById.get(item.id)?.key !== 'fixing')]
     .sort((a, b) => storeDisplayName(a.manifest?.name || a.id).localeCompare(storeDisplayName(b.manifest?.name || b.id)))
+  // An approval whose outcome is still unknown is settled before anything new
+  // starts, and nothing is added to what it confirmed.
+  const reopenPendingApproval = () => {
+    if (updateBatchRef.current || !pendingApprovalController()) return false
+    showUpdatesPage()
+    void openUpdateBatch()?.check([])
+    return true
+  }
   const handleUpdateAll = async () => {
     if (busy || installedLoadError) return
+    if (reopenPendingApproval()) return
     const items = updateItems.filter(item => !spotBusy(item.id))
     const store = selfWaits && !selfBusy
     if (items.length + (store ? 1 : 0) === 1) return store ? selfUpdateHere.onUpdate() : updateHere(items[0])
     showUpdatesPage()
     if (updateBatchRef.current || (selfStep && !selfStep.here)) return
     for (const item of items) endSpot(item.id)
-    if (store) { selfUpdate.reset(); setSelfStep({}) }
-    if (items.length) await openUpdateBatch()?.check(items)
+    if (!items.length && !store) return
+    const batch = openUpdateBatch()
+    if (store) { selfUpdate.reset(); setSelfStep({ batch }) }
+    await batch?.check(items)
   }
   const decideUpdate = (entry, decision) => {
     if (entry.store) setSelfStep(step => ({ ...step, decision }))
@@ -2998,6 +3028,8 @@ export default function App({ appId, token }) {
     setSelfStep(step => (step && step.decision !== 'skipped' ? { ...step, confirmed: true } : step))
     void updateBatchRef.current?.confirm()
   }
+  const acceptHistory = entry => (entry.store ? allowStore(true)
+    : updateBatchRef.current?.acceptHistoryRestart(entry.prepared?.installedApp?.id ?? entry.item.id))
   const retryUpdate = async entry => {
     if (entry.store) return retryStore()
     // An earlier confirmation whose outcome is unknown is settled first.
@@ -3016,8 +3048,8 @@ export default function App({ appId, token }) {
   const closeUpdateFlow = useCallback(() => {
     closeUpdateTransactionRef.current()
     selfUpdate.reset()
-    setSelfStep(step => (step?.confirmed && selfUpdate.kind === 'update' && ['idle', 'updating'].includes(selfUpdate.phase) ? step : null))
-  }, [selfUpdate])
+    setSelfStep(step => (step?.confirmed && ['queued', 'applying'].includes(selfUpdateEntry(selfUpdate, appId, step).status) ? step : null))
+  }, [selfUpdate, appId])
   closeUpdateTransactionRef.current = closeUpdateTransaction
   // Blocked by the owner's changes, the Store goes to Möbius with the others:
   // when they confirm, or right away when nothing is left to confirm.
@@ -3027,15 +3059,6 @@ export default function App({ appId, token }) {
     if (selfToFix) void selfUpdate.resolve()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selfToFix])
-  // The Store's own confirmed update starts once nothing else is running and
-  // nothing on the page still needs the owner.
-  const selfMayInstall = !!selfStep?.confirmed && selfStep.decision !== 'skipped' && selfUpdate.kind === 'update' && selfUpdate.phase === 'idle'
-    && !flowPlaying && !runningBatches.length && (!updateTransaction || (updateTransaction.phase === 'review' && !updateTransaction.error
-      && updateTransaction.entries.every(entry => entry.status === 'updated' || entry.status === 'conflict' || entry.decision === 'skipped')))
-  useEffect(() => {
-    if (selfMayInstall) void selfUpdate.install()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selfMayInstall])
 
   const searchableCatalog = discoveryTab ? discoveryCatalog : displayCatalog
   const visibleCatalog = useMemo(() => {
@@ -3095,6 +3118,21 @@ export default function App({ appId, token }) {
   const libraryCountsReady = initialChecksSettled && initialProviderSettled && selfUpdate.initialCheckSettled && !installedLoadError
   const libraryTabList = libraryTabsFor({ invites: privateSharing.invitesAvailable })
   const libraryTab = query.trim() ? 'installed' : libraryTabFor(category, { invites: privateSharing.invitesAvailable })
+  // The Store's own confirmed update starts once nothing else is running and
+  // nothing on the page still needs the owner. Installing it reloads the
+  // Store, which would lose anything typed or open elsewhere, so it also waits
+  // for the plain Updates list.
+  const updatesListInView = tab === 'library' && libraryTab === 'update' && !detail
+    && !pendingUninstall && !inviteInstall && !shareSheetApp && !updateAgentRequest
+  const selfMayInstall = !!selfStep?.confirmed && selfUpdate.phase === 'idle' && selfUpdateEntry(selfUpdate, appId, selfStep).status === 'queued'
+    && updatesListInView && !flowPlaying && !runningBatches.length && !pendingApprovalController()
+    && !Object.values(spots).some(spot => spot.phase !== 'review')
+    && (!updateTransaction || (updateTransaction.phase === 'review' && !updateTransaction.error && !updateTransaction.entries.some(waitsForOwner)))
+  useEffect(() => {
+    if (selfMayInstall) void selfUpdate.install({ acceptHistoryRestart: !!selfStep.newHistory })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selfMayInstall])
+
   // Installed apps someone shared privately, by catalog item.
   const sharedFor = item => (item ? privateSharing.sharedBy.get(String(lifecycleById.get(item.id)?.installedApp?.id)) || null : null)
   // The Library tab carries a quiet dot only while something needs the owner.
@@ -3721,7 +3759,7 @@ export default function App({ appId, token }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [updatesOpen])
   // Coming back while updates run shows them again.
-  const runningBatchId = runningBatches.find(batch => batch.phase === 'applying' && batch.entries.length > 1)?.id || null
+  const runningBatchId = runningBatches.find(batch => batch.phase === 'applying' && (batch.entries.length > 1 || selfStep?.confirmed))?.id || null
   useEffect(() => {
     if (updatesOpen && libraryCountsReady && !loadingCatalog && !updateTransaction && runningBatchId) void openStoredUpdateBatch(runningBatchId)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -3927,7 +3965,7 @@ export default function App({ appId, token }) {
                   {updatesOpen ? (updateFlow ? (
                     <UpdateFlow review={updateFlow} agentReviewing={agentReviewingUpdate} token={token} phone={phone}
                       onTone={setUpdateTone} onDecide={decideUpdate} onConfirm={confirmUpdates} onClose={closeUpdateFlow}
-                      onRetry={retryUpdate} onAcceptHistory={entry => updateBatchRef.current?.acceptHistoryRestart(entry.prepared?.installedApp?.id ?? entry.item.id)} onPlaying={setFlowPlaying}
+                      onRetry={retryUpdate} onAcceptHistory={acceptHistory} onPlaying={setFlowPlaying}
                       onFix={entry => (entry.store ? selfUpdate.resolve() : updateBatchRef.current?.fix(entry.prepared.installedApp.id))}
                       onAskAgent={entries => (entries[0].status === 'failed'
                         ? handleAskAgentAboutError(entries[0].item, entries[0].error, entries[0].prepared?.preview || null) : handleAgentUpdateReview(entries))}

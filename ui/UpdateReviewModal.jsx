@@ -116,7 +116,7 @@ export function UpdateAgentChooser({ token, title, onStart, onCancel }) {
 // Store's own update; leaving the page never cancels server work.
 
 const accessOf = entry => entry.prepared?.capabilityReview?.preview
-const wantsMoreAccess = entry => capabilityDiffNeedsReview(accessOf(entry)?.capability_diff) || accessRowsAskMore(accessOf(entry))
+const wantsMoreAccess = entry => entry.widens === true || capabilityDiffNeedsReview(accessOf(entry)?.capability_diff) || accessRowsAskMore(accessOf(entry))
 export const needsQuestion = entry => entry.status === 'ready' && !entry.decision && wantsMoreAccess(entry)
 // Access that changes at all, also where nothing more is asked for.
 const accessDiffers = entry => {
@@ -555,7 +555,12 @@ export function UpdateFlow({
         </>,
       }
     }
-    const rest = updated.length ? updated.length === 1 ? `${appName(updated[0])} is updated.` : `${problems.length + fixing.length ? 'The other ' : ''}${updated.length} are updated.` : ''
+    // The Store's own confirmed update reloads this page, so it waits until
+    // what is shown here has been read.
+    const storeWaits = entries.some(entry => entry.store && entry.status === 'queued')
+    const storeText = storeWaits ? 'The App Store updates when you close this.' : ''
+    const others = updated.length ? updated.length === 1 ? `${appName(updated[0])} is updated.` : `${problems.length + fixing.length ? 'The other ' : ''}${updated.length} are updated.` : ''
+    const rest = [others, storeText].filter(Boolean).join(' ')
     if (step === 'problem') {
       if (problems.length === 1 && !fixing.length) {
         const problem = problemOf(problems[0])
@@ -604,13 +609,14 @@ export function UpdateFlow({
       }
     }
     const warnings = updated.flatMap(entry => (entry.warnings || []).map(warning => `${appName(entry)}: ${typeof warning === 'string' ? warning : warning?.message || String(warning)}`))
-    const left = entries.filter(entry => entry.status !== 'updated')
+    const left = entries.filter(entry => entry.status !== 'updated' && !(entry.store && storeWaits))
     return {
       say: <Say titleRef={titleRef} mark title={updated.length === 1 && !left.length ? `${appName(updated[0])} is updated`
         : left.length ? `${apps(updated.length)} updated` : 'You’re all set'}>
         <p>{left.length ? `${list(left.map(appName))} can wait in Updates.` : updated.length === 1 ? 'Ready to use.' : updated.length === 2 ? 'Both updates are in.' : `All ${updated.length} updates are in.`}</p>
         {error ? <p role="alert">{error}</p> : null}
         {warnings.map((text, index) => <p key={index} className="is-why">{text}</p>)}
+        {storeText ? <p className="is-why">{storeText}</p> : null}
       </Say>,
       actions: <Main onClick={onClose}>Done</Main>,
     }

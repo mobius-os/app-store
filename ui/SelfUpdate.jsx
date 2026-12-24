@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { STORE_SELF } from '../constants.js'
 import { createConflictResolverChat, fetchReleaseNotes, fetchUpdateCheck, installApp, loadUpdateCandidatePreview } from '../api.js'
-import { hasAccessRows, MISSING_ACCESS_ROWS } from '../domain.js'
+import { accessRowsUnchanged, capabilityDiffNeedsReview, hasAccessRows, historyRestartOf, MISSING_ACCESS_ROWS } from '../domain.js'
+import { HISTORY_RESTART_CODE } from '../update-batch.js'
 
 // The Store's own update. The store is bootstrapped separately from its
 // catalog grid, so it checks for its OWN updates here: preview the published
@@ -91,8 +92,27 @@ export function useSelfUpdate({ appId, token, libraryUpdates = null, readLibrary
   const latest = review?.preview?.manifest
   const hasUpdate = updateCheck?.available === true
   const releaseName = latest?.version || updateCheck?.upstreamVersion
-  const reviewUnavailable = !review?.preview
+  // Without its exact commit, source and contract there is nothing to install.
+  const reviewUnavailable = !(review?.preview?.capability_digest && review.candidate?.source_digest && upstreamCommit)
   const accessRowsMissing = review?.preview ? !hasAccessRows(review.preview) : false
+  // One fail-closed reading of the exact candidate the Store would install.
+  // Same access needs a contract and access rows that both match what is
+  // installed, and an update check that names the same candidate and reports
+  // no change.
+  const accessDiff = review?.preview?.capability_diff
+  const accessDiffers = capabilityDiffNeedsReview(accessDiff) || !accessRowsUnchanged(review?.preview)
+    || ['added', 'removed', 'changed'].some(key => accessDiff?.[key]?.length > 0)
+  const checkedAccess = updateCheck?.accessChange
+  const checkedCandidate = updateCheck?.candidateSourceDigest
+  const keepsAccess = !reviewUnavailable && !accessDiffers && (!checkedAccess || checkedAccess === 'unchanged')
+    && (!checkedCandidate || checkedCandidate === review.candidate.source_digest)
+  const previewVerified = !accessRowsMissing && accessDiff?.unknown_previous === false
+  const accessChange = keepsAccess ? 'unchanged'
+    : checkedAccess === 'widens' || (previewVerified && accessDiff.widens === true) ? 'widens'
+      : checkedAccess === 'changed' || (previewVerified && accessDiffers) ? 'changed'
+        : undefined
+  // The publisher started the Store's code over: only an explicit yes installs it.
+  const historyRestart = historyRestartOf(review?.candidate?.history_restart)
   const kind = phase === 'done' ? 'done' : needsResolution ? 'conflict' : hasUpdate ? 'update' : null
 
   // Möbius fits the update around the owner's own changes in the background.
@@ -122,8 +142,9 @@ export function useSelfUpdate({ appId, token, libraryUpdates = null, readLibrary
   }
 
   // Installs exactly the candidate the owner reviewed in UpdateFlow.
-  const install = async () => {
+  const install = async ({ acceptHistoryRestart = false } = {}) => {
     if (kind !== 'update' || reviewUnavailable || accessRowsMissing || !['idle', 'error'].includes(phase)) return
+    if (historyRestart && !acceptHistoryRestart) return
     setPhase('updating'); setMsg('')
     try {
       const result = await installApp({
@@ -133,6 +154,7 @@ export function useSelfUpdate({ appId, token, libraryUpdates = null, readLibrary
         reviewed_source_digest: review.candidate.source_digest,
         update_app_id: review.candidate.app_id,
         reviewed_upstream_commit: review.candidate.upstream_commit,
+        accept_history_restart: !!historyRestart,
       })
       if (result.mode === 'conflict') {
         setUpdateCheck(current => ({
@@ -146,15 +168,20 @@ export function useSelfUpdate({ appId, token, libraryUpdates = null, readLibrary
       confirmSelf({ available: false, pendingUpdateState: 'none' })
       setPhase('done')
     } catch (e) {
-      if (e?.code === 'capability_changed') {
-        let next = { status: 'refused', preview: e.preview, candidate: review.candidate, error: '' }
+      if (e?.code === 'capability_changed' || e?.code === HISTORY_RESTART_CODE) {
+        const accessChanged = e.code === 'capability_changed'
+        let next = {
+          status: 'refused', preview: accessChanged ? e.preview : review.preview, error: '',
+          candidate: accessChanged ? review.candidate : { ...review.candidate, history_restart: e.detail?.history_restart || {} },
+        }
         try {
           const candidate = await loadUpdateCandidatePreview(appId, STORE_SELF.manifest_url, token)
           next = { status: 'refused', preview: candidate.capability_preview, candidate, error: '' }
         } catch {}
         setReview(next)
         setPhase('error')
-        setMsg('Its access changed after you looked at it, so nothing was installed. Try again to see the new request.')
+        setMsg(accessChanged ? 'Its access changed after you looked at it, so nothing was installed. Try again to see the new request.'
+          : 'This version doesn’t continue from the one you have, so nothing was installed. Try again to decide.')
         return
       }
       setPhase('error'); setMsg(e.message || String(e))
@@ -169,7 +196,7 @@ export function useSelfUpdate({ appId, token, libraryUpdates = null, readLibrary
     // A pending conflict belongs to its receipt's version, which can be older
     // than the newest published release.
     releaseName: needsResolution ? updateCheck.upstreamVersion : releaseName,
-    initialCheckSettled, accessChange: updateCheck?.accessChange,
+    initialCheckSettled, accessChange, historyRestart,
     accessRowsMissing, reviewLoading, reviewUnavailable, retryReview,
     // Counted with the other Library updates while it still needs a tap.
     pending: kind === 'update' || kind === 'conflict',
@@ -181,18 +208,22 @@ export function useSelfUpdate({ appId, token, libraryUpdates = null, readLibrary
 }
 
 // The Store's update as one more app in UpdateFlow. `step` is the owner's
-// progress through it: { decision, confirmed }.
+// progress through it: { decision, confirmed, newHistory }. `newHistory`: they
+// accepted a release that started its code over.
 export function selfUpdateEntry(self, appId, step) {
   const entry = {
     store: true,
     item: { id: 'store', name: 'App Store' },
     prepared: {
       installedApp: { id: appId },
+      item: { manifest_url: STORE_SELF.manifest_url },
       preview: { ...self.review?.candidate, upstream_version: self.releaseName },
       capabilityReview: self.review,
     },
     notes: { items: self.notes.items, date: self.notes.releasedAt },
     decision: step.decision,
+    // The update check may know of wider access the preview does not show.
+    widens: self.accessChange === 'widens',
     error: '',
   }
   if (self.kind === 'done') return { ...entry, status: 'updated' }
@@ -203,18 +234,24 @@ export function selfUpdateEntry(self, appId, step) {
   if (self.reviewUnavailable || self.accessRowsMissing) {
     return { ...entry, status: 'failed', error: self.accessRowsMissing ? MISSING_ACCESS_ROWS : 'The update could not be checked.', retryable: true }
   }
+  if (self.historyRestart && !step.newHistory) return { ...entry, status: 'history_restart', historyRestart: self.historyRestart }
   return { ...entry, status: step.confirmed ? 'queued' : 'ready' }
 }
+
+// Whether one app's result or question is still for the owner to read here.
+// The Store's own update reloads this page, so it waits for these.
+export const waitsForOwner = entry => entry.decision !== 'skipped'
+  && !(entry.status === 'conflict' && entry.resolver)
+  && (entry.status !== 'updated' || !!entry.warnings?.length)
 
 // One review for UpdateFlow out of the server batch and the Store's own step.
 export function withSelfUpdate(review, self, appId, step) {
   if (!step) return review
   const base = review || { phase: 'review', entries: [], error: '' }
   const entry = selfUpdateEntry(self, appId, step)
-  const problems = base.entries.some(item => item.status === 'conflict' || item.status === 'failed')
   const phase = base.phase !== 'review' ? base.phase
     : self.phase === 'resolving' ? 'resolving'
     : entry.status === 'checking' ? 'checking'
-      : entry.status === 'applying' || (entry.status === 'queued' && !base.error && !problems) ? 'applying' : 'review'
+      : entry.status === 'applying' || (entry.status === 'queued' && !base.error && !base.entries.some(waitsForOwner)) ? 'applying' : 'review'
   return { ...base, phase, entries: [...base.entries, entry] }
 }

@@ -788,6 +788,19 @@ export function hasAccessRows(preview) {
   return Array.isArray(preview?.access_rows) && Array.isArray(preview?.installed_access_rows)
 }
 
+// Whether an update leaves every access row the owner sees exactly as it is
+// installed. The platform builds some rows from manifest fields outside the
+// capability contract (project_templates becomes the builder row), so an empty
+// capability_diff alone does not prove this. Missing rows prove nothing.
+export function accessRowsUnchanged(preview) {
+  if (!hasAccessRows(preview)) return false
+  const rowKeys = rows => rows.map(row => JSON.stringify(Object.entries(row ?? {})
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)))).sort()
+  const installed = rowKeys(preview.installed_access_rows)
+  const proposed = rowKeys(preview.access_rows)
+  return installed.length === proposed.length && installed.every((row, index) => row === proposed[index])
+}
+
 // The platform's `history_restart` (on an update preview, or on the
 // `upstream_history_restarted` refusal): the release does not continue the
 // installed version's history because the publisher rewrote it. Such an

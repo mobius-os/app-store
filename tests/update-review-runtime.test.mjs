@@ -1445,6 +1445,252 @@ test('the App Store waits while another app still needs the owner', async () => 
   }
 })
 
+// Update all with Voice and the App Store (and Memory, when `apps` lists it).
+// `batchPhase`: whether Voice's server batch is still 'applying' or 'complete'.
+// `batches: null` lists what was submitted.
+const voiceBatch = (id, phase) => ({ id, phase, entries: [{ app_id: 11, name: 'Voice', status: phase === 'complete' ? 'updated' : 'applying', error: '', warnings: [], version: '2.0.0' }] })
+const missing = () => json({ detail: 'Not Found' }, 404)
+const refuse = () => json({ detail: 'App updates are unavailable while the server restarts.' }, 503)
+const restarted = id => json({ ...candidate(id), history_restart: { declared: true, reason: 'Cleaned up the repository.' } })
+async function withStoreFollow({
+  apps = [voiceRow], batchPhase = () => 'complete', batches = null, storeCheck = {},
+  storePreview = () => json(candidate(999)), memoryPreview = () => json(candidate(12)), voiceInstall = null,
+  submit = payload => json(voiceBatch(payload.id, batchPhase())), readBatch = id => json(voiceBatch(id, batchPhase())),
+}, steps) {
+  const { dom, restore } = useDom()
+  const installs = []
+  const submitted = []
+  const doc = dom.window.document
+  const settle = () => wait(60)
+  let root
+  const mount = async () => {
+    root = await mountApp(dom, async (path, options) => {
+      if (path === '/api/apps/') return json(apps)
+      if (path === '/api/apps/update-batches' && options?.method === 'POST') {
+        const payload = JSON.parse(options.body)
+        submitted.push(payload)
+        return submit(payload)
+      }
+      if (path === '/api/apps/update-batches') return batches ? batches() : json({ batches: submitted.map(payload => voiceBatch(payload.id, batchPhase())) })
+      if (/^\/api\/apps\/update-batches\/[^/]+\/events$/.test(path)) return new Response(new ReadableStream({ start() {} }), { headers: { 'content-type': 'text/event-stream' } })
+      if (/^\/api\/apps\/update-batches\/[^/]+$/.test(path)) return readBatch(path.split('/').pop())
+      if (/^\/api\/apps\/999\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'none', ...storeCheck })
+      if (/^\/api\/apps\/(11|12)\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'none' })
+      if (/^\/api\/apps\/999\/update-candidate-preview/.test(path)) return storePreview()
+      if (/^\/api\/apps\/11\/update-candidate-preview/.test(path)) return json(candidate(11))
+      if (/^\/api\/apps\/12\/update-candidate-preview/.test(path)) return memoryPreview()
+      if (path === '/api/apps/install') {
+        const body = JSON.parse(options.body)
+        installs.push(body)
+        if (body.update_app_id === 11 && voiceInstall) return voiceInstall()
+        return json({ id: body.update_app_id, version: '2.0.0', mode: 'update' })
+      }
+      return null
+    })
+  }
+  const click = node => act(async () => { node.click(); await settle() })
+  try {
+    await mount()
+    await steps({
+      doc, submitted, installs, click,
+      installed: () => installs.map(body => body.update_app_id),
+      updateAll: () => click(doc.querySelector('button[aria-label^="Update all"]')),
+      confirm: () => click(mainButton(doc)),
+      tap: label => press(doc, label, settle),
+      tapRow: (id, label) => (label ? pressSpot(doc, id, label, settle) : updateOne(doc, id, settle)),
+      // The Store re-reads update batches when it comes back into view.
+      lookAgain: () => act(async () => {
+        Object.defineProperty(doc, 'visibilityState', { configurable: true, value: 'visible' })
+        dom.window.dispatchEvent(new dom.window.Event('focus')); await settle()
+      }),
+      remount: async () => { await act(async () => root.unmount()); await mount() },
+    })
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+}
+
+test('the App Store does not reload while another part of the Store is open, and follows back on Updates', async () => {
+  let phase = 'applying'
+  await withStoreFollow({ batchPhase: () => phase }, async ({ doc, installed, click, updateAll, confirm, lookAgain }) => {
+    await updateAll()
+    await confirm()
+    await click(doc.querySelector('#st-tab-browse'))
+    phase = 'complete'
+    await lookAgain()
+    assert.deepEqual(installed(), [], 'the Store does not reload over what is open')
+    await click(doc.querySelector('#st-tab-library'))
+    await click(doc.querySelector('[data-library-tab="home"]'))
+    assert.deepEqual(installed(), [], 'the Apps list is not Updates')
+    await click(doc.querySelector('[data-library-tab="update"]'))
+    assert.deepEqual(installed(), [999], 'back on Updates, the Store follows once')
+  })
+})
+
+test('a refused confirmation where nothing ran leaves the App Store alone and offers it again', async () => {
+  let restarting = true
+  await withStoreFollow({
+    submit: payload => restarting ? refuse() : json(voiceBatch(payload.id, 'complete')), batches: () => json({ batches: [] }),
+  }, async ({ doc, installed, updateAll, confirm, tap }) => {
+    await updateAll()
+    await confirm()
+    assert.equal(flowStep(doc), 'stopped')
+    await tap('Not now')
+    assert.deepEqual(installed(), [], 'nothing ran, so the Store does not follow')
+    assert.ok(updateButton(doc, 'store'), 'the Store is still offered')
+    await updateAll()
+    await confirm()
+    restarting = false
+    await tap('Try again')
+    assert.deepEqual(installed(), [999], 'confirming again covers the Store too')
+  })
+})
+
+test('a refused Try again keeps the App Store update that earlier finished work already confirmed', async () => {
+  await withStoreFollow({
+    apps: [voiceRow, memoryRow], batches: () => json({ batches: [] }),
+    submit: payload => payload.updates.length === 1 ? refuse() : json({ id: payload.id, phase: 'complete', entries: [
+      ...voiceBatch(payload.id, 'complete').entries,
+      { app_id: 12, name: 'Memory', status: 'failed', error: 'Build failed', retryable: true, warnings: [] },
+    ] }),
+  }, async ({ doc, submitted, installed, updateAll, confirm, tap }) => {
+    await updateAll()
+    await confirm()
+    assert.match(flowText(doc), /Memory didn’t update[\s\S]*The App Store updates when you close this/)
+    await tap('Try again')
+    assert.equal(submitted.length, 2)
+    assert.equal(flowStep(doc), 'stopped')
+    assert.deepEqual(installed(), [], 'not while Memory is still open')
+    await tap('Not now')
+    assert.deepEqual(installed(), [999])
+  })
+})
+
+test('an App Store update confirmed with a lost submission waits in the list until that approval is known', async () => {
+  let arrived = null
+  await withStoreFollow({
+    submit: () => { throw new TypeError('Failed to fetch') },
+    batches: () => json({ batches: arrived ? [voiceBatch(arrived, 'complete')] : [] }),
+    readBatch: id => arrived ? json(voiceBatch(id, 'complete')) : json({ detail: 'App update batch not found.' }, 404),
+  }, async ({ doc, submitted, installed, updateAll, confirm, tap, lookAgain }) => {
+    await updateAll()
+    await confirm()
+    await tap('Not now')
+    await lookAgain()
+    assert.deepEqual(installed(), [], 'an unknown outcome is not a finished one')
+    assert.match(doc.querySelector('.st-up').textContent, /Check whether your last update started/, 'the approval can still be reached')
+    assert.match(spotText(doc, 'store'), /Waiting/)
+    arrived = submitted[0].id
+    await lookAgain()
+    assert.deepEqual(installed(), [999], 'the approval arrived and finished, so the Store follows')
+  })
+})
+
+test('updating the App Store alone reopens an approval that is still pending instead of reloading over it', async () => {
+  let online = false
+  await withStoreFollow({
+    submit: payload => { if (!online) throw new TypeError('Failed to fetch'); return json(voiceBatch(payload.id, 'complete')) },
+    batches: () => json({ batches: [] }), readBatch: () => json({ detail: 'App update batch not found.' }, 404),
+  }, async ({ doc, submitted, installed, tapRow, tap }) => {
+    await tapRow('voice')
+    await tapRow('store')
+    assert.deepEqual(installed(), [], 'the Store does not reload while Voice may still start')
+    assert.match(flowText(doc), /may already be running/)
+    assert.doesNotMatch(flowText(doc), /App Store/, 'the pending approval does not take the Store on')
+    online = true
+    await tap('Try again')
+    assert.deepEqual(submitted[1], submitted[0], 'the same request again')
+    assert.match(flowText(doc), /Voice is updated/, 'the page follows it to its result')
+    assert.deepEqual(installed(), [])
+  })
+})
+
+test('an update warning stays readable until its results close, then the App Store follows', async () => {
+  await withStoreFollow({
+    batches: missing,
+    voiceInstall: () => json({ id: 11, version: '2.0.0', mode: 'update', warnings: ['Voice could not restore its schedule.'] }),
+  }, async ({ doc, installed, updateAll, confirm, tap }) => {
+    await updateAll()
+    await confirm()
+    assert.match(flowText(doc), /could not restore its schedule[\s\S]*The App Store updates when you close this/)
+    assert.deepEqual(installed(), [11], 'the Store does not reload over the warning')
+    await tap('Done')
+    assert.deepEqual(installed(), [11, 999])
+  })
+})
+
+test('a first submission an older Möbius does not know falls back per app, and the App Store still installs last', async () => {
+  let answerList
+  const list = new Promise(resolve => { answerList = resolve })
+  await withStoreFollow({ batches: () => list.then(missing), submit: missing }, async ({ submitted, installed, updateAll, confirm }) => {
+    await updateAll()
+    await confirm()
+    assert.equal(submitted.length, 1, 'the missing routes show only when the first request is refused')
+    assert.deepEqual(installed(), [11, 999], 'Voice through the fallback, then the Store')
+    answerList()
+  })
+})
+
+test('reopening the Store follows the running batch but updates the App Store only when asked again', async () => {
+  let phase = 'applying'
+  await withStoreFollow({ batchPhase: () => phase }, async ({ doc, installed, updateAll, confirm, lookAgain, remount }) => {
+    await updateAll()
+    await confirm()
+    await remount()
+    phase = 'complete'
+    await lookAgain()
+    assert.deepEqual(installed(), [], 'a recovered batch does not say what was confirmed for the Store')
+    assert.ok(updateButton(doc, 'store'), 'the Store update is still listed')
+  })
+})
+
+test('an App Store release that started its code over installs only after its own yes', async () => {
+  // In its row.
+  await withStoreFollow({ apps: [], storePreview: () => restarted(999) }, async ({ doc, installs, tapRow }) => {
+    await tapRow('store')
+    assert.match(spotText(doc, 'store'), /Update App Store anyway\?[\s\S]*Cleaned up the repository/)
+    await tapRow('store', 'Not now')
+    assert.equal(installs.length, 0)
+    await tapRow('store')
+    await tapRow('store', 'Update anyway')
+    assert.equal(installs.length, 1)
+    assert.equal(installs[0].accept_history_restart, true)
+  })
+  // With Update all: the confirmation covers the other apps only.
+  for (const answer of ['Later', 'Update anyway']) {
+    await withStoreFollow({ storePreview: () => restarted(999) }, async ({ doc, installs, updateAll, confirm, tap }) => {
+      await updateAll()
+      assert.match(flowText(doc), /You’ll be asked about App Store after that/)
+      await confirm()
+      assert.equal(installs.length, 0)
+      assert.match(flowText(doc), /Update App Store anyway\?/)
+      await tap(answer)
+      assert.deepEqual(installs.map(body => body.accept_history_restart), answer === 'Later' ? [] : [true])
+    })
+  }
+})
+
+test('an App Store release without a pinned source is never installed', async () => {
+  await withStoreFollow({ storeCheck: { access_change: 'unchanged' }, storePreview: () => json({ ...candidate(999), source_digest: null }) },
+    async ({ doc, installed, tapRow }) => {
+      await tapRow('store')
+      assert.deepEqual(installed(), [])
+      assert.match(spotText(doc, 'store'), /could not be checked/)
+    })
+})
+
+test('wider access only the update check knows about still asks before the App Store updates', async () => {
+  await withStoreFollow({ storeCheck: { access_change: 'widens' } }, async ({ doc, installed, tapRow }) => {
+    await tapRow('store')
+    assert.deepEqual(installed(), [])
+    assert.match(spotText(doc, 'store'), /App Store wants more access/)
+    await tapRow('store', 'Allow and update')
+    assert.deepEqual(installed(), [999])
+  })
+})
+
 // Voice restarted its history; Memory is an ordinary update.
 const historyRoutes = ({ submitted, installs }) => async (path, options) => {
   if (path === '/api/apps/') return json([voiceRow, memoryRow])

@@ -181,7 +181,7 @@ test('Updates rows and bulk review use the same group; Library navigation uses u
   assert.match(app, /<LibraryUpdates items=\{updateRows\}/)
   assert.match(app, /const updateRows = \[\.\.\.listedUpdates,/)
   assert.match(app, /const items = updateItems\.filter\(item => !spotBusy\(item\.id\)\)/)
-  assert.match(app, /openUpdateBatch\(\)\?\.check\(items\)/)
+  assert.match(app, /const batch = openUpdateBatch\(\)[\s\S]{0,160}await batch\?\.check\(items\)/)
 })
 
 test('Discover leads with the Spotlight carousel, then the Our picks / Top rated shelf, rankings, honest shelves and categories', () => {
