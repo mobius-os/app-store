@@ -20,7 +20,7 @@ import { useStoredList } from './stored-list.js'
 // Only App lives here: it owns top-level catalog/install/navigation state and
 // mounts marketplace browsing, publishing, app details, update review, and toast.
 import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react'
-import { CATALOG, CATALOG_URL, COMMUNITY_CATEGORIES } from './constants.js'
+import { CATALOG, CATALOG_URL } from './constants.js'
 import { CSS } from './theme.js'
 import {
   buildUpdateFailureMessage,
@@ -62,7 +62,6 @@ import {
   libraryTabCounts,
   catalogCategory,
   catalogPublisher,
-  withAssignedCategories,
   mergeCommunityCatalog,
   mergeOfficialCommunityFeedback,
   otherInstalledCatalogItems,
@@ -203,7 +202,6 @@ export {
   sortCategoryApps,
   topRatedApps,
   communityRanking,
-  withAssignedCategories,
   collectCategories,
   sourceAvailabilityStatus,
   communityCatalogPage,
@@ -535,7 +533,6 @@ export default function App({ appId, token }) {
   }))
   const [categorySort, setCategorySort] = useState('top')
   const [creatorFilter, setCreatorFilter] = useState({ name: '', value: 'all' })
-  const [communityCategories, setCommunityCategories] = useState(COMMUNITY_CATEGORIES)
   const [catalog, setCatalog] = useState(() =>
     CATALOG.map(c => ({ ...c, manifest: c.manifest || null, error: null }))
   )
@@ -557,6 +554,10 @@ export default function App({ appId, token }) {
   const [communityBrowsed, setCommunityBrowsed] = useState(false)
   const [communityHasMore, setCommunityHasMore] = useState(false)
   const [communityOffset, setCommunityOffset] = useState(0)
+  // The open category's community apps, once read past the browse window, and
+  // how often that window was read, because each time the category is read again.
+  const [categoryListings, setCategoryListings] = useState({ id: '', items: [] })
+  const [communityReads, setCommunityReads] = useState(0)
   const [communityIdentity, setCommunityIdentity] = useState(null)
   const [communityIdentityError, setCommunityIdentityError] = useState('')
   const [spotlightFeed, setSpotlightFeed] = useState(null)
@@ -600,11 +601,7 @@ export default function App({ appId, token }) {
   const [setupCompletions, setSetupCompletions] = useState(() => readSetupCompletions())
   const [systemSetupComplete, setSystemSetupComplete] = useState(() => readSystemSetupReady())
   const [providerStatus, setProviderStatus] = useState(null)
-  const [openedItem, setDetail] = useState(null)  // {id, manifest, raw_base}
-  // A page opened from a link or refreshed in place holds its own copy of the
-  // listing, so it gets the Store's category assignment here like every list.
-  const detail = useMemo(() => openedItem && withAssignedCategories([openedItem], communityCategories)[0],
-    [openedItem, communityCategories])
+  const [detail, setDetail] = useState(null)  // {id, manifest, raw_base}
   // Apps still recoverable after an uninstall. Read together with the installed apps (see refreshInstalled), so
   // both lists change on the same triggers and a note never outlives its app.
   const [uninstalledApps, setUninstalledApps] = useState([])
@@ -989,9 +986,6 @@ export default function App({ appId, token }) {
         const remote = await remoteCatalogPromise
         if (cancelled) return
         setCatalogLoadError(remote === null)
-        if (remote?.communityCategories) {
-          setCommunityCategories({ ...COMMUNITY_CATEGORIES, ...remote.communityCategories })
-        }
         const entries = mergeCatalogEntries(CATALOG, remote?.apps)
         // A baked manifest gives every discovery card a fast first paint, but
         // it must not freeze a listing at the last Store release. Installed
@@ -1127,6 +1121,7 @@ export default function App({ appId, token }) {
         : page.items)
       setCommunityOffset(page.nextOffset)
       setCommunityHasMore(page.hasMore)
+      if (!append) setCommunityReads((count) => count + 1)
       setCommunityError('')
       if (!term) setCommunityBrowsed(!page.hasMore)
       if (answersSearch) setCommunitySearch({ term, status: 'ready' })
@@ -1180,10 +1175,12 @@ export default function App({ appId, token }) {
     }
   }, [token, newestRead])
 
-  // Library › Saved also needs the community listings its saved apps come from.
+  // Library › Saved also needs the community listings its saved apps come from,
+  // and Your apps the categories that come with them.
   const savedOpen = tab === 'library' && category === 'saved' && savedIds.length > 0
+  const yoursOpen = tab === 'library' && category === 'yours'
   useEffect(() => {
-    if (!DISCOVERY_TABS.has(tab) && !savedOpen) return undefined
+    if (!DISCOVERY_TABS.has(tab) && !savedOpen && !yoursOpen) return undefined
     if (query.trim()) setCommunitySearch({ term: query.trim(), status: 'loading' })
     const timer = window.setTimeout(() => {
       setCommunityOffset(0)
@@ -1198,7 +1195,23 @@ export default function App({ appId, token }) {
   // Pagination state changes after a page arrives; only query changes, entering
   // discovery, or an explicit Load more action should issue another request.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [discoveryTab, savedOpen, token, query])
+  }, [discoveryTab, savedOpen, yoursOpen, token, query])
+
+  // A category page lists all of its apps, not only those in the browse window.
+  // A Möbius or a Store server without this option keeps "Load more".
+  const openCategory = (tab === 'apps' || tab === 'games') && !query.trim() ? storeCategory(shelfCategories[tab])?.id : ''
+  useEffect(() => {
+    if (!openCategory || !communityHasMore) return undefined
+    const controller = new AbortController()
+    loadCommunityWindow(async (params) => {
+      const page = await loadCommunityApps(token, { ...params, category: openCategory, signal: controller.signal })
+      if (page.category !== openCategory) throw new Error('This server cannot list one category.')
+      return page
+    }, { limit: 100, target: Infinity })
+      .then(({ items }) => { if (!controller.signal.aborted) setCategoryListings({ id: openCategory, items }) }, () => {})
+    return () => controller.abort()
+  }, [openCategory, communityHasMore, communityReads, token])
+  const wholeCategory = openCategory && communityHasMore && categoryListings.id === openCategory ? categoryListings.items : null
 
   const refreshCommunityRef = useRef(refreshCommunity)
   useLayoutEffect(() => { refreshCommunityRef.current = refreshCommunity }, [refreshCommunity])
@@ -1307,11 +1320,13 @@ export default function App({ appId, token }) {
   }, [githubIdentity, publishingId, refreshCommunity, refreshPublicationStates, token])
 
   const updateCommunityFeedback = useCallback((communityId, updater) => {
-    setCommunityCatalog((items) => items.map((item) => (
+    const update = (items) => items.map((item) => (
       item.community?.id === communityId
         ? { ...item, community: updater(item.community) }
         : item
-    )))
+    ))
+    setCommunityCatalog(update)
+    setCategoryListings((listing) => ({ ...listing, items: update(listing.items) }))
     setDetail((item) => {
       if (item?.community?.id === communityId) {
         return { ...item, community: updater(item.community) }
@@ -1477,8 +1492,8 @@ export default function App({ appId, token }) {
   }, [token])
 
   const listedCatalog = useMemo(
-    () => mergeOfficialCommunityFeedback(catalog, communityCatalog),
-    [catalog, communityCatalog],
+    () => mergeOfficialCommunityFeedback(catalog, mergeCommunityCatalog(wholeCategory, communityCatalog)),
+    [catalog, wholeCategory, communityCatalog],
   )
 
   // Library membership is installed identity + the curated catalog. It must
@@ -2599,11 +2614,11 @@ export default function App({ appId, token }) {
 
   const displayCatalog = useMemo(() => {
     const listedIds = new Set(listedCatalog.map(item => item.id))
-    return withAssignedCategories(sortCatalogForDisplay([
+    return sortCatalogForDisplay([
       ...listedCatalog,
       ...stableLibraryCatalog.filter(item => !listedIds.has(item.id)),
-    ]), communityCategories)
-  }, [listedCatalog, stableLibraryCatalog, communityCategories])
+    ])
+  }, [listedCatalog, stableLibraryCatalog])
   // Keep the installed fallback addressable for Library; discovery prefers
   // the public listing for that app when the registry supplied one. Apps
   // shared privately with this owner live only in their Library: never in
@@ -2952,13 +2967,17 @@ export default function App({ appId, token }) {
   const searchableCatalog = discoveryTab ? discoveryCatalog : displayCatalog
   const visibleCatalog = useMemo(() => {
     const literal = filterCatalog(searchableCatalog, { query })
-    if (!discoveryTab || !query.trim()) return literal
+    const term = query.trim()
+    if (!discoveryTab || !term) return literal
+    // The server also finds an app by words its listing here does not show: its
+    // keywords, category or creator.
+    const matched = communitySearch?.status === 'ready' && communitySearch.term === term ? communityCatalog : []
     return mergeSearchResults(
       literal,
-      semanticSearch.hits,
-      searchHitLookup(discoveryCatalog, semanticSearch.storedListing, communityCategories),
+      [...matched, ...(semanticSearch.hits || [])],
+      searchHitLookup(discoveryCatalog, semanticSearch.storedListing),
     )
-  }, [searchableCatalog, discoveryTab, discoveryCatalog, query, semanticSearch.hits, semanticSearch.storedListing, communityCategories])
+  }, [searchableCatalog, discoveryTab, discoveryCatalog, query, communitySearch, communityCatalog, semanticSearch.hits, semanticSearch.storedListing])
 
   const libraryCatalog = useMemo(
     () => filterCatalog(libraryGroups.find(group => group.id === 'installed')?.items || [], { query }),
@@ -3919,7 +3938,7 @@ export default function App({ appId, token }) {
                     sharedSearchStatus={communitySearch?.term === query.trim() ? communitySearch.status : 'loading'}
                     meaningSearching={semanticSearch.searching}
                     onRetrySharedSearch={() => refreshCommunity()}
-                    hasMore={discoveryTab && communityHasMore}
+                    hasMore={discoveryTab && communityHasMore && (!wholeCategory || !!activeCollection)}
                     onLoadMore={() => refreshCommunity({ append: true })}
                     view={tab === 'library' ? 'library' : query.trim() ? 'search' : tab === 'browse' ? 'discover' : tab}
                     shelfCategory={shelfCategories[tab] || 'all'}

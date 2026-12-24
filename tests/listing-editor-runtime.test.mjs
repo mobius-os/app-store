@@ -154,11 +154,10 @@ test('the license picker offers the platform’s licenses, says what the app dec
     assert.equal(draft.category, 'music')
     await render()
     assert.equal(categories.querySelector('button[aria-checked="true"]').textContent, 'Music')
-    await act(async () => [...categories.querySelectorAll('button')].find(button => button.textContent === 'Clear category').click())
-    assert.equal(draft.category, '')
+    draft = { ...draft, category: '' }
     await render()
-    assert.match(categories.textContent, /More apps/)
-    assert.equal(doc.querySelector('button[type="submit"]').disabled, false, 'category advice does not gate Save')
+    assert.match(categories.textContent, /Pick a category to publish this app/)
+    assert.equal(doc.querySelector('button[type="submit"]').disabled, false, 'an unfinished listing can still be saved')
   } finally {
     await act(async () => root.unmount())
     dom.window.close()

@@ -48,8 +48,8 @@ export function Gamepad(props) {
 }
 
 export function CategoryIcon({ category, size = 'md', glyph }) {
-  const Glyph = glyph || CATEGORY_ICONS[category?.id]
-  if (!Glyph) return null
+  // A category added on the server after this Store release has a plain icon.
+  const Glyph = glyph || CATEGORY_ICONS[category.id] || Grid
   return (
     <span className={`st-cat-icon is-${size}`} style={{ '--cat': category.color }} aria-hidden="true">
       <Glyph width="1em" height="1em" />
