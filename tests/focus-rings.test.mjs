@@ -35,6 +35,14 @@ test('the focus ring follows the keyboard, never a click', () => {
   assert.equal(quiet(a), false)
 })
 
+test('Möbius owns the rule when its app page provides it', () => {
+  const { window } = new JSDOM('<script data-mobius-focus-rings></script><button id="a">A</button>')
+  const a = window.document.getElementById('a')
+  installFocusRings(window.document)
+  a.dispatchEvent(new window.Event('pointerdown', { bubbles: true })); a.focus()
+  assert.equal(a.hasAttribute('data-quiet-focus'), false)
+})
+
 test('page titles draw no ring and quiet focus hides one everywhere', () => {
   assert.match(CSS, /:is\(h1, h2\)\[tabindex="-1"\]:focus-visible \{ outline: none; \}/)
   const quiet = CSS.match(/@media \(forced-colors: none\) \{([^{}]*)\{ outline-style: none !important; \}/)?.[1]
