@@ -3338,7 +3338,7 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
 .st-detail-v2 .st-dh-sub { margin: 12px 0 0; color: var(--text); font-size: var(--t-body); line-height: 1.4; }
 .st-detail-v2 .st-dh-acts { margin: 0; }
 .st-detail-v2 .st-detail-action-skeleton { flex-basis: 104px; height: 36px; border-radius: 9px; }
-.st-detail-v2 .st-detail-status-link { min-height: 36px; padding: 0 16px; border: 1px solid var(--btn-edge, color-mix(in srgb, var(--text) 12%, transparent)); border-radius: 9px; background: var(--btn-fill, var(--surface-2)); text-decoration: none; }
+.st-detail-v2 .st-detail-status-link { min-height: 36px; padding: 0 16px; border: 1px solid var(--btn-edge, color-mix(in srgb, var(--text) 12%, transparent)); border-radius: 999px; background: var(--btn-fill, var(--surface-2)); text-decoration: none; }
 .st-detail-v2 .st-detail-status-link .st-library-status { font: 600 var(--t-small)/1.2 var(--font); }
 .st-facts { margin: 22px 0 0; padding-top: 16px; border-top: 1px solid var(--border); color: var(--muted); font-size: var(--t-small); line-height: 1.7; }
 /* Each fact wraps as a whole. */
