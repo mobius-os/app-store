@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 import { restoredStoreLocation, storeLocation } from '../store-location.js'
+import { isOfficialRead, OFFICIAL_ROWS, officialManifest, officialRow, SAVED_OFFICIAL_APPS } from './official-apps.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const buildDir = join(here, '.build-store-location')
@@ -70,9 +71,10 @@ async function until(condition, description = 'Store completion') {
   }
 }
 
+// `respond` hears the Store's read of its own apps as 'official-apps'.
 async function mountStore(nav, respond = () => undefined, storage, saved = {}) {
   const dom = new JSDOM('<div id="root"></div>', { url: 'https://store.test/', pretendToBeVisual: true })
-  for (const [key, value] of Object.entries(saved)) dom.window.localStorage.setItem(key, value)
+  for (const [key, value] of Object.entries({ ...SAVED_OFFICIAL_APPS, ...saved })) dom.window.localStorage.setItem(key, value)
   const old = {
     window: globalThis.window, document: globalThis.document, HTMLElement: globalThis.HTMLElement,
     IS_REACT_ACT_ENVIRONMENT: globalThis.IS_REACT_ACT_ENVIRONMENT, fetch: globalThis.fetch,
@@ -89,19 +91,13 @@ async function mountStore(nav, respond = () => undefined, storage, saved = {}) {
     matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {},
   })
   dom.window.mobius = { signal() {}, nav, storage }
-  const { MANIFEST_SNAPSHOTS } = await import('../manifest-snapshots.js')
   globalThis.fetch = async (url, options = {}) => {
-    const path = String(url)
+    const path = isOfficialRead(String(url)) ? 'official-apps' : String(url)
     const response = respond(path, options)
     if (response !== undefined) return response
     if (path === '/api/apps/') return json([])
+    if (path === 'official-apps') return json({ items: OFFICIAL_ROWS })
     if (path.startsWith('/api/community/apps?')) return json({ items: [] })
-    if (path.startsWith('/api/proxy?')) {
-      const remote = decodeURIComponent(path.split('url=')[1] || '')
-      if (remote.endsWith('/catalog.json')) return json({ schema: 1, apps: [] })
-      if (remote.includes('app-voice')) return json(MANIFEST_SNAPSHOTS.voice)
-      return json({}, 404)
-    }
     return json({}, 404)
   }
   const frontend = process.env.MOBIUS_FRONTEND_NODE_MODULES
@@ -193,38 +189,6 @@ test('the Store reopens a saved detail page with a real Back entry', async () =>
   }
 })
 
-test('the live catalog gives Integrations both packaged screenshots and skips art this package lacks', async () => {
-  const { readFile } = await import('node:fs/promises')
-  const registry = JSON.parse(await readFile(join(here, '..', 'catalog.json'), 'utf8'))
-  // The live copy carries a tagline the bundled catalog lacks, so the gallery
-  // is read only once the live listing has replaced the bundled one.
-  const liveTagline = 'Live catalog tagline for this test.'
-  const gallery = async (apps) => {
-    const live = apps.map(app => app.id !== 'integrations' ? app : { ...app, listing: { ...app.listing, tagline: liveTagline } })
-    const nav = fakeNav({ tab: 'browse', category: 'all', query: '', collection: null, detail: 'integrations' })
-    const view = await mountStore(nav, path => path.includes('catalog.json') ? json({ schema: 1, apps: live }) : undefined)
-    try {
-      const doc = view.dom.window.document
-      await until(() => doc.body.textContent.includes(liveTagline), 'the live Integrations listing')
-      return [...doc.querySelectorAll('.st-detail-gallery img')].map(image => image.getAttribute('src').split('/').pop())
-    } finally {
-      await view.close()
-    }
-  }
-
-  assert.deepEqual(await gallery(registry.apps), ['connections-screen.webp', 'integrations-suggestions-screen.webp'])
-
-  // A later Store release may add art this package does not ship: no broken tile.
-  const future = registry.apps.map(app => app.id !== 'integrations' ? app : {
-    ...app,
-    listing: {
-      ...app.listing,
-      packaged_screenshots: [...app.listing.packaged_screenshots, { src: 'integrations-future-screen.png', alt: 'Later art' }],
-    },
-  })
-  assert.deepEqual(await gallery(future), ['connections-screen.webp', 'integrations-suggestions-screen.webp'])
-})
-
 test('without the platform contract the Store starts at Browse as before', async () => {
   const nav = fakeNav(undefined)
   delete nav.setLocation
@@ -263,11 +227,11 @@ test('delayed collection ownership precedes detail ownership and Back unwinds bo
 test('a missing detail falls back only after remote registry hydration finishes', async () => {
   const registry = deferred()
   const nav = fakeNav({ tab: 'browse', category: 'all', detail: 'gone', collection: 'nonexistent' })
-  const view = await mountStore(nav, path => path.startsWith('/api/proxy?') && path.includes('catalog.json')
+  const view = await mountStore(nav, path => path === 'official-apps'
     ? registry.promise : undefined)
   try {
     assert.deepEqual(nav.reports, [])
-    await act(async () => registry.resolve(json({ schema: 1, apps: [] })))
+    await act(async () => registry.resolve(json({ items: OFFICIAL_ROWS })))
     await until(() => nav.reports.length > 0)
     assert.deepEqual(nav.opened, [])
     assert.equal(nav.reports.at(-1).detail, null)
@@ -434,14 +398,14 @@ test('Updates intent closes an owned detail and collection before showing Librar
 
 test('an app intent whose manifest is unavailable searches for the named app without a stranded detail', async () => {
   const nav = fakeNav({ tab: 'library', category: 'setup' })
-  const view = await mountStore(nav, path => path.startsWith('/api/proxy?') && path.includes('catalog.json')
-    ? json({ schema: 1, apps: [{
-      id: 'network-app', name: 'Network app',
-      manifest_url: 'https://example.test/network/mobius.json', raw_base: 'https://example.test/network/',
-    }] }) : undefined)
+  const view = await mountStore(nav, path => path.startsWith('/api/community/apps?')
+    ? json({ items: [{ ...communityRow, id: 'network-app', name: 'Network app', manifest: null }] }) : undefined)
   try {
     await until(() => nav.reports.at(-1)?.tab === 'library')
-    await view.intent('app:network-app')
+    // Discover loads the community listings.
+    await act(async () => view.dom.window.document.querySelector('#st-tab-apps').click())
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
+    await view.intent('app:community:network-app')
     await until(() => nav.reports.at(-1)?.query === 'Network app')
     assert.equal(selectedTab(view.dom), undefined)
     assert.deepEqual(nav.opened, [])
@@ -469,23 +433,23 @@ test('an app intent retargets an owned detail without replacing its Back entry',
 test('saved scalars are visible and reported before registry hydration', async () => {
   const registry = deferred()
   const nav = fakeNav({ tab: 'library', category: 'setup', query: 'voice' })
-  const view = await mountStore(nav, path => path.includes('catalog.json') ? registry.promise : undefined)
+  const view = await mountStore(nav, path => path === 'official-apps' ? registry.promise : undefined)
   try {
     assert.equal(selectedTab(view.dom), 'st-tab-library')
     assert.equal(nav.reports.at(-1)?.category, 'setup')
     assert.equal(nav.reports.at(-1)?.query, 'voice')
-  } finally { registry.resolve(json({ schema: 1, apps: [] })); await view.close() }
+  } finally { registry.resolve(json({ items: OFFICIAL_ROWS })); await view.close() }
 })
 
 test('owner tab selection cancels a destination waiting for the registry', async () => {
   const registry = deferred()
   const nav = fakeNav({ tab: 'library', category: 'setup', detail: 'gone' })
-  const view = await mountStore(nav, path => path.includes('catalog.json') ? registry.promise : undefined)
+  const view = await mountStore(nav, path => path === 'official-apps' ? registry.promise : undefined)
   try {
     // Publish lives under Library's Your apps.
     await act(async () => view.dom.window.document.querySelector('[data-library-tab="yours"]').click())
     await act(async () => view.dom.window.document.querySelector('.st-upload-btn').click())
-    await act(async () => registry.resolve(json({ schema: 1, apps: [] })))
+    await act(async () => registry.resolve(json({ items: OFFICIAL_ROWS })))
     await until(() => nav.reports.length > 0)
     assert.equal(selectedTab(view.dom), 'st-tab-library')
     assert.match(view.dom.window.document.querySelector('.st-publish-heading')?.textContent || '', /Publish an app/)
@@ -519,7 +483,7 @@ for (const restored of [false, true]) {
   test(`a ${restored ? 'restored detail' : 'shell app intent'} waits for installed identity, not registry hydration`, async () => {
     const registry = deferred(), apps = deferred()
     const nav = fakeNav(restored ? { tab: 'browse', detail: 'voice' } : undefined)
-    const view = await mountStore(nav, path => path.includes('catalog.json') ? registry.promise
+    const view = await mountStore(nav, path => path === 'official-apps' ? registry.promise
       : path === '/api/apps/' ? apps.promise : undefined)
     try {
       if (!restored) await view.intent('app:voice')
@@ -530,7 +494,7 @@ for (const restored of [false, true]) {
       assert.deepEqual(nav.opened, ['app-store-detail'])
       assert.ok(view.dom.window.document.querySelector('.st-detail-action-skeleton'),
         'restoration is not blocked by startup checks, but the stale action is not shown')
-    } finally { registry.resolve(json({ schema: 1, apps: [] })); apps.resolve(json([])); await view.close() }
+    } finally { registry.resolve(json({ items: OFFICIAL_ROWS })); apps.resolve(json([])); await view.close() }
   })
 }
 
@@ -539,14 +503,11 @@ test('an installed alias restores its current registry representative and report
   const view = await mountStore(nav, path => {
     if (path === '/api/apps/') return json([{
       id: 34, slug: 'linked', name: 'Linked App', version: '1.0.0',
-      manifest_url: 'https://example.test/linked#manifest-id=linked',
-      source_manifest: { id: 'linked', url: 'https://example.test/linked/mobius.json' },
+      manifest_url: 'https://raw.githubusercontent.com/mobius-os/app-linked/main#manifest-id=linked',
+      source_manifest: { id: 'linked', url: 'https://raw.githubusercontent.com/mobius-os/app-linked/main/mobius.json' },
     }])
-    if (path.includes('catalog.json')) return json({ schema: 1, apps: [{
-      id: 'linked', name: 'Linked App', manifest_url: 'https://example.test/linked/mobius.json',
-      raw_base: 'https://example.test/linked/',
-    }] })
-    if (path.startsWith('/api/proxy?') && path.includes('example.test')) return json({
+    if (path === 'official-apps') return json({ items: [...OFFICIAL_ROWS, officialRow({ id: 'linked', name: 'Linked App' })] })
+    if (path.startsWith('/api/proxy?') && path.includes('app-linked')) return json({
       id: 'linked', name: 'Linked App', version: '1.0.0',
     })
   })
@@ -567,12 +528,12 @@ test('a loaded community detail survives an unavailable identity endpoint withou
   let identityRequests = 0
   const nav = fakeNav({ tab: 'browse', category: 'all', detail: 'community:beyond-page-one' })
   const view = await mountStore(nav, path => {
-    if (path.includes('catalog.json')) return registry.promise
+    if (path === 'official-apps') return registry.promise
     if (path.startsWith('/api/community/apps?')) return json({ items: [communityRow] })
     if (path === '/api/community/apps/beyond-page-one') { identityRequests++; return json({}, 503) }
   })
   try {
-    await act(async () => registry.resolve(json({ schema: 1, apps: [] })))
+    await act(async () => registry.resolve(json({ items: OFFICIAL_ROWS })))
     await until(() => nav.reports.length > 0)
     assert.equal(identityRequests, 0)
     assert.equal(nav.reports.at(-1).detail, 'community:beyond-page-one')
@@ -636,13 +597,13 @@ test('a saved collection opens without waiting for registry or installed data', 
   const registry = deferred()
   const apps = deferred()
   const nav = fakeNav({ tab: 'browse', category: 'all', collection: 'picks' })
-  const view = await mountStore(nav, path => path.includes('catalog.json') ? registry.promise
+  const view = await mountStore(nav, path => path === 'official-apps' ? registry.promise
     : path === '/api/apps/' ? apps.promise : undefined)
   try {
     assert.deepEqual(nav.opened, ['app-store-collection'])
     assert.equal(nav.reports.at(-1)?.collection, 'picks')
   } finally {
-    registry.resolve(json({ schema: 1, apps: [] })); apps.resolve(json([]))
+    registry.resolve(json({ items: OFFICIAL_ROWS })); apps.resolve(json([]))
     await view.close()
   }
 })
@@ -789,7 +750,7 @@ test('a pointer interaction without its own navigation handler still cancels res
 test('superseding an intent that reuses an owner detail never closes the owner entry', async () => {
   const registry = deferred()
   const nav = fakeNav(undefined, { delayed: true })
-  const view = await mountStore(nav, path => path.includes('catalog.json') ? registry.promise : undefined)
+  const view = await mountStore(nav, path => path === 'official-apps' ? registry.promise : undefined)
   try {
     await until(() => view.dom.window.document.querySelector('[aria-label="Pages — open details"]'))
     await act(async () => view.dom.window.document.querySelector('[aria-label="Pages — open details"]').click())
@@ -800,11 +761,11 @@ test('superseding an intent that reuses an owner detail never closes the owner e
     assert.equal(ownerEntry.closed, false)
     await act(async () => ownerEntry.own())
     assert.equal(view.dom.window.document.querySelector('.st-dh-name')?.textContent, 'Notes')
-    await act(async () => registry.resolve(json({ schema: 1, apps: [] })))
+    await act(async () => registry.resolve(json({ items: OFFICIAL_ROWS })))
     await until(() => nav.reports.at(-1)?.detail === 'notes')
     assert.equal(ownerEntry.closed, false)
   } finally {
-    registry.resolve(json({ schema: 1, apps: [] }))
+    registry.resolve(json({ items: OFFICIAL_ROWS }))
     await view.close()
   }
 })
@@ -835,23 +796,15 @@ test('an installed-list failure preserves a saved installed alias until backgrou
 })
 
 for (const collection of [null, 'picks']) {
-  test(`a failed detail manifest ${collection ? 'leaves the collection visible' : 'preserves the saved place'}`, async () => {
-    const manifest = deferred()
-    let requested = false
+  test(`a listing without its details ${collection ? 'leaves the collection visible' : 'preserves the saved place'}`, async () => {
     // An entry with no category waits under More apps in the Apps tab.
-    const nav = fakeNav({ tab: 'apps', category: 'all', collection, detail: 'network-app' })
-    const view = await mountStore(nav, path => {
-      if (path.includes('catalog.json')) return json({ schema: 1, apps: [{
-        id: 'network-app', name: 'Network app', manifest_url: 'https://example.test/network/mobius.json',
-        raw_base: 'https://example.test/network/',
-      }] })
-      if (path.startsWith('/api/proxy?') && path.includes('example.test')) { requested = true; return manifest.promise }
-    })
+    const nav = fakeNav({ tab: 'apps', category: 'all', collection, detail: 'community:network-app' })
+    const view = await mountStore(nav, path => path.startsWith('/api/community/apps')
+      ? path.includes('?') ? json({ items: [{ ...communityRow, id: 'network-app', name: 'Network app', manifest: null }] }) : json({}, 503)
+      : undefined)
     try {
-      await until(() => requested)
-      await act(async () => manifest.resolve(json({}, 404)))
       await until(() => collection ? nav.reports.at(-1)?.collection === collection
-        : view.dom.window.document.querySelector('.st-card.is-error'))
+        : view.dom.window.document.querySelector('.st-card.is-loading-card'))
       if (collection) assert.equal(nav.reports.at(-1)?.collection, collection)
       else assert.deepEqual(nav.reports, [])
       assert.deepEqual(nav.opened, collection ? ['app-store-collection'] : [])
@@ -882,7 +835,7 @@ for (const row of [{ ...communityRow, manifest: null }, {}]) {
 test('a registry failure cannot establish that a saved target is missing', async () => {
   const registry = deferred()
   const nav = fakeNav({ tab: 'browse', category: 'all', detail: 'remote-target' })
-  const view = await mountStore(nav, path => path.includes('catalog.json') ? registry.promise : undefined)
+  const view = await mountStore(nav, path => path === 'official-apps' ? registry.promise : undefined)
   try {
     await act(async () => registry.resolve(json({}, 404)))
     assert.deepEqual(nav.reports, [])
@@ -908,60 +861,33 @@ test('opening an oversized community detail does not report a replacement bookma
 test('detail host Back cancels a waiting app intent', async () => {
   const registry = deferred()
   const nav = fakeNav({ tab: 'browse', detail: 'voice' })
-  const view = await mountStore(nav, path => path.includes('catalog.json') ? registry.promise : undefined)
+  const view = await mountStore(nav, path => path === 'official-apps' ? registry.promise : undefined)
   try {
     await until(() => nav.reports.at(-1)?.detail === 'voice')
     await view.intent('app:remote-target')
     await act(async () => nav.entries[0].callbacks.onBack())
     assert.equal(nav.reports.at(-1).detail, null)
-    await act(async () => registry.resolve(json({ schema: 1, apps: [{ id: 'remote-target', name: 'Remote',
-      manifest_url: 'https://example.test/remote/mobius.json', raw_base: 'https://example.test/remote/' }] })))
+    await act(async () => registry.resolve(json({ items: [...OFFICIAL_ROWS, officialRow({ id: 'remote-target', name: 'Remote' })] })))
     assert.deepEqual(nav.opened, ['app-store-detail'])
-  } finally { registry.resolve(json({ schema: 1, apps: [] })); await view.close() }
+  } finally { registry.resolve(json({ items: OFFICIAL_ROWS })); await view.close() }
 })
 
-// The bundled snapshot is only a first-paint placeholder for a listing that is
-// not installed: its live manifest replaces it in place, and until then (or
-// when the read fails) the version is labelled as cached.
+// The copy this device kept is only a first-paint placeholder: the registry's
+// answer replaces it in place, also on an open app page.
 const releaseMeta = dom => (dom.window.document.querySelector('.st-fine-version')?.textContent || '').replace(/^Version /, '')
 
-test('an uninstalled listing replaces its snapshot with the live manifest in place', async () => {
-  const { MANIFEST_SNAPSHOTS } = await import('../manifest-snapshots.js')
-  const kanban = deferred()
-  const nav = fakeNav({ tab: 'browse', category: 'all', detail: 'kanban' })
-  const view = await mountStore(nav, path => (
-    path.startsWith('/api/proxy?') && decodeURIComponent(path).includes('app-kanban')
-      ? kanban.promise
-      : undefined
-  ))
-  try {
-    await until(() => releaseMeta(view.dom).startsWith('v'), 'Kanban detail')
-    assert.equal(releaseMeta(view.dom), `v${MANIFEST_SNAPSHOTS.kanban.version} (cached)`)
-
-    kanban.resolve(json({ ...MANIFEST_SNAPSHOTS.kanban, version: '99.0.0' }))
-    await until(() => releaseMeta(view.dom) === 'v99.0.0', 'live Kanban manifest')
-    assert.equal(nav.opened.length, 1, 'the open detail page updates without reopening')
-  } finally {
-    kanban.resolve(json({}, 404))
-    await view.close()
-  }
-})
-
-test('a listing whose live manifest cannot be read keeps its snapshot labelled as cached', async () => {
-  const { MANIFEST_SNAPSHOTS } = await import('../manifest-snapshots.js')
-  let answered = false
-  const nav = fakeNav({ tab: 'browse', category: 'all', detail: 'kanban' })
-  const view = await mountStore(nav, path => {
-    if (!path.startsWith('/api/proxy?') || !decodeURIComponent(path).includes('app-kanban')) return undefined
-    answered = true
-    return json({}, 404)
-  })
-  try {
-    await until(() => answered && releaseMeta(view.dom).startsWith('v'), 'Kanban detail')
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
-    assert.equal(releaseMeta(view.dom), `v${MANIFEST_SNAPSHOTS.kanban.version} (cached)`)
-  } finally {
-    await view.close()
+test('an open official app page takes the registry\u2019s answer in place, and keeps the saved copy without one', async () => {
+  for (const answer of [json({ items: [officialRow({ ...officialManifest('kanban'), version: '99.0.0' })] }), json({}, 503)]) {
+    const registry = deferred()
+    const nav = fakeNav({ tab: 'browse', category: 'all', detail: 'kanban' })
+    const view = await mountStore(nav, path => path === 'official-apps' ? registry.promise : undefined)
+    try {
+      await until(() => releaseMeta(view.dom) === 'v1.0.0', 'the saved Kanban page')
+      const version = answer.ok ? 'v99.0.0' : 'v1.0.0'
+      await act(async () => { registry.resolve(answer); await new Promise(resolve => setTimeout(resolve, 30)) })
+      await until(() => releaseMeta(view.dom) === version, 'the Kanban page after the answer')
+      assert.equal(nav.opened.length, 1, 'the open app page updates without reopening')
+    } finally { await view.close() }
   }
 })
 
@@ -1105,8 +1031,8 @@ test('a personal collection adds installed apps and games together without losin
     { id: 'field-notes', name: 'Field Notes', category: 'productivity' },
     { id: 'rune-trail', name: 'Rune Trail', category: 'adventure' },
   ]
-  const url = id => `https://example.test/${id}/mobius.json`
-  const catalog = [...entries, { id: 'not-installed', name: 'Not Installed', category: 'action' }].map(game => ({ ...game, manifest_url: url(game.id), raw_base: `https://example.test/${game.id}/` }))
+  const url = id => `https://raw.githubusercontent.com/mobius-os/app-${id}/main/mobius.json`
+  const catalog = [...entries, { id: 'not-installed', name: 'Not Installed', category: 'action' }].map(officialRow)
   const installed = [routedInstalled[0], ...entries.map((game, i) => ({
     id: 21 + i, slug: game.id, name: game.name, version: '1.0.0',
     source_manifest: { id: game.id, url: url(game.id) },
@@ -1137,11 +1063,7 @@ test('a personal collection adds installed apps and games together without losin
   }
   const respond = path => {
     if (path === '/api/apps/') return json(installed)
-    if (path.includes('catalog.json')) return json({ schema: 1, apps: catalog })
-    if (path.startsWith('/api/proxy?')) {
-      const game = catalog.find(item => decodeURIComponent(path).includes(url(item.id)))
-      if (game) return json({ ...game, version: '1.0.0' })
-    }
+    if (path === 'official-apps') return json({ items: [...OFFICIAL_ROWS, ...catalog] })
     return undefined
   }
   const mountLibrary = () => mountStore(fakeNav({ tab: 'library', category: 'home' }), respond, storage)
@@ -1560,5 +1482,47 @@ test('host Back cancels a Library highlight that still awaits ownership', async 
     assert.equal(highlighted(doc), undefined)
     assert.equal(nav.reports.at(-1).tab, 'browse')
     assert.equal(nav.reports.at(-1).detail, null)
+  } finally { await view.close() }
+})
+
+test('without its server the Store shows the saved apps, and a first visit says so and tries again', async () => {
+  let down = true
+  const source = { id: 'news', url: 'https://raw.githubusercontent.com/mobius-os/app-news/main/mobius.json' }
+  const respond = path => {
+    if (path === '/api/apps/') return json([{ id: 5, name: 'News', version: '1.0.0', manifest_url: source.url, source_manifest: source }])
+    return down && (path === 'official-apps' || path.startsWith('/api/community/')) ? json({}, 503) : undefined
+  }
+  const saved = await mountStore(fakeNav({ tab: 'browse', category: 'all' }), respond)
+  try {
+    await until(() => saved.dom.window.document.querySelector('[aria-label="Notes — open details"]'), 'a saved app')
+  } finally { await saved.close() }
+
+  // Browsing hangs here instead of failing: the Store says so without waiting for it.
+  const hanging = path => (down && path.startsWith('/api/community/apps?') ? new Promise(() => {}) : respond(path))
+  const first = await mountStore(fakeNav({ tab: 'browse', category: 'all' }), hanging, undefined, { 'store:official-apps:v1': '[]' })
+  try {
+    const page = first.dom.window.document
+    // Also with an app installed: it is not passed off as one of the Store's picks.
+    await until(() => page.querySelector('.st-empty-title')?.textContent === 'The Store can’t be reached', 'the first visit to say why it is empty')
+    await first.intent('app:voice')
+    await until(() => /The Store can’t be reached. Check your connection and try again/.test(page.querySelector('.st-root').textContent), 'a link to say the same')
+    await act(async () => page.querySelector('#st-tab-library').click())
+    down = false
+    await act(async () => first.dom.window.dispatchEvent(new first.dom.window.Event('online')))
+    await act(async () => page.querySelector('#st-tab-browse').click())
+    await until(() => page.querySelector('[aria-label="Notes — open details"]'), 'our apps once the server answers')
+  } finally { await first.close() }
+})
+
+test('a link to the registry id of one of our own apps opens it', async () => {
+  const row = OFFICIAL_ROWS.find(item => item.manifest.id === 'notes')
+  // The catalog this Store holds does not have it yet.
+  const view = await mountStore(fakeNav({ tab: 'browse', category: 'all' }), path => {
+    if (path === 'official-apps') return json({ items: OFFICIAL_ROWS.filter(item => item !== row) })
+    if (path === `/api/community/apps/${row.id}`) return json(row)
+  }, undefined, { 'store:official-apps:v1': '[]' })
+  try {
+    await view.intent(`app:community:${row.id}`)
+    await until(() => view.dom.window.document.querySelector('.st-dh-name')?.textContent === 'Notes', 'its page')
   } finally { await view.close() }
 })

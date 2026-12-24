@@ -12,9 +12,9 @@ import { communityCatalogItems, creatorPictureUrl, creatorStorefront } from '../
 const here = dirname(fileURLToPath(import.meta.url))
 const buildDir = join(here, '.build-creator-storefront')
 const item = (id, kind = 'apps', publisher = 'maker') => ({
-  id, repository: `${publisher}/${id}`, category: kind === 'games' ? 'worlds' : 'create',
+  id, repository: `${publisher}/${id}`,
   publisher: { login: publisher }, community: {},
-  manifest: { id, name: id, version: '1.0.0', description: `${id} description`, store: { tagline: `${id} tagline` } },
+  manifest: { id, name: id, version: '1.0.0', description: `${id} description`, store: { tagline: `${id} tagline`, category: kind === 'games' ? 'worlds' : 'create' } },
 })
 
 test('creator portfolios contain only that creator, with real category summaries and no fictional biography', () => {

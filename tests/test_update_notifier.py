@@ -18,32 +18,69 @@ assert SPEC.loader is not None
 SPEC.loader.exec_module(notifier)
 
 
+OFFICIAL_APPS = "/api/community/apps?q=mobius-os&limit=100&offset=0"
+OFFICIAL_ROWS = {"items": [
+  {"id": "app_workout", "repository": "mobius-os/app-workout", "manifest": {"id": "workout", "previous_id": "gym"}},
+  {"id": "app_social", "repository": "mobius-os/app-social", "manifest": {"id": "social", "previous_id": "common"}},
+]}
+
+
+def official_candidate_urls(apps, listed=OFFICIAL_ROWS):
+  with mock.patch.object(notifier, "request", return_value=listed):
+    return notifier.official_candidate_urls(apps)
+
+
 class UpdateNotifierTests(unittest.TestCase):
-  def test_a_renamed_catalog_app_checks_its_current_listing(self):
+  def test_a_renamed_official_app_checks_its_current_listing(self):
     workout_url = "https://raw.githubusercontent.com/mobius-os/app-workout/main/mobius.json"
     social_url = "https://raw.githubusercontent.com/mobius-os/app-social/main/mobius.json"
     pinned_workout = "https://raw.githubusercontent.com/mobius-os/app-workout/" + "c" * 40 + "/mobius.json"
     moved_social = "https://raw.githubusercontent.com/hamzamerzic/app-social/main/mobius.json"
 
-    urls = notifier.catalog_candidate_urls([
+    urls = official_candidate_urls([
       {"id": 7, "manifest_url": pinned_workout, "source_manifest": {"id": "gym", "url": pinned_workout}},
       {"id": 8, "manifest_url": moved_social, "source_manifest": {"id": "common", "url": moved_social}},
     ])
 
     self.assertEqual(urls, {7: workout_url, 8: social_url})
 
-  def test_an_unrelated_install_sharing_a_catalog_manifest_id_keeps_its_own_source(self):
+  def test_an_app_installed_before_a_rename_is_found_while_the_registry_leaves_that_out(self):
+    old = "https://raw.githubusercontent.com/mobius-os/app-artifacts/main/mobius.json"
+    app = {"id": 6, "manifest_url": old, "source_manifest": {"id": "artifacts", "url": old}}
+    row = {"id": "app_pages", "repository": "mobius-os/app-pages", "manifest": {"id": "pages"}}
+
+    self.assertEqual(official_candidate_urls([app], [row]), {
+      6: "https://raw.githubusercontent.com/mobius-os/app-pages/main/mobius.json",
+    })
+
+  def test_an_unrelated_install_sharing_an_official_manifest_id_keeps_its_own_source(self):
     direct = "https://raw.githubusercontent.com/someone/lifting/main/mobius.json"
     app = {
       "id": 7, "manifest_url": direct, "package_id": "urn:uuid:someone-else",
       "source_manifest": {"id": "workout", "url": direct},
     }
 
-    self.assertEqual(notifier.catalog_candidate_urls([app]), {})
+    self.assertEqual(official_candidate_urls([app]), {})
     platform = FakeMoebius([app], {7: CURRENT}).run()
     self.assertIn("/api/apps/7/update-check", platform.paths)
 
-  def test_scheduled_check_uses_live_candidate_after_catalog_id_rename(self):
+  def test_only_our_own_repositories_name_an_official_update_source(self):
+    app = {"id": 7, "manifest_url": None, "package_id": "urn:uuid:notes", "source_manifest": {"id": "notes"}}
+    row = {"id": "app_notes", "repository": "mobius-os-fans/app-notes", "manifest": {"id": "notes", "package_id": "urn:uuid:notes"}}
+    self.assertEqual(official_candidate_urls([app], {"items": [row]}), {})
+    row["repository"] = "mobius-os/app-notes"
+    self.assertEqual(official_candidate_urls([app], {"items": [row]}), {
+      7: "https://raw.githubusercontent.com/mobius-os/app-notes/main/mobius.json",
+    })
+
+  def test_an_answer_of_another_shape_never_stops_the_daily_run(self):
+    app = {"id": 7, "manifest_url": None, "package_id": "urn:uuid:notes", "source_manifest": {"id": "notes"}}
+    row = {"id": "app_notes", "repository": "mobius-os/app-notes", "manifest": {"id": "notes", "package_id": "urn:uuid:notes"}}
+    self.assertEqual(list(official_candidate_urls([app], [row])), [7])
+    for answer in ("busy", {"items": "busy"}, {"items": [None, 3]}, None):
+      self.assertEqual(official_candidate_urls([app], answer), {})
+
+  def test_scheduled_check_uses_live_candidate_after_official_id_rename(self):
     workout_url = "https://raw.githubusercontent.com/mobius-os/app-workout/main/mobius.json"
     expected_query = urllib.parse.urlencode({"manifest_url": workout_url})
     paths = []
@@ -57,6 +94,8 @@ class UpdateNotifierTests(unittest.TestCase):
           "manifest_url": "https://raw.githubusercontent.com/mobius-os/app-workout/abc123/mobius.json",
           "source_manifest": {"id": "workout"},
         }]
+      if path == OFFICIAL_APPS:
+        return OFFICIAL_ROWS
       self.assertEqual(path, f"/api/apps/7/update-check?{expected_query}")
       return {"update_available": True, "upstream_version": "3.5.5"}
 
@@ -73,7 +112,7 @@ class UpdateNotifierTests(unittest.TestCase):
     self.assertEqual(present, {7, 39})
     self.assertEqual(
       paths,
-      ["/api/apps/", f"/api/apps/7/update-check?{expected_query}"],
+      ["/api/apps/", OFFICIAL_APPS, f"/api/apps/7/update-check?{expected_query}"],
     )
 
   def test_request_passes_socket_timeout_to_urlopen(self):
@@ -92,6 +131,8 @@ class UpdateNotifierTests(unittest.TestCase):
           {"id": 7, "name": "Slow", "manifest_url": "https://example.test/slow/mobius.json"},
           {"id": 8, "name": "Ready", "manifest_url": "https://example.test/ready/mobius.json"},
         ]
+      if path == OFFICIAL_APPS:
+        return {"items": []}
       timeouts[path] = socket_timeout
       if path.startswith("/api/apps/7/"):
         raise TimeoutError("timed out")
@@ -186,6 +227,8 @@ class FakeMoebius:
       if isinstance(answer, Exception):
         raise answer
       return answer
+    if path == OFFICIAL_APPS:
+      return OFFICIAL_ROWS
     if path.startswith("/api/community/apps?"):
       if isinstance(self.search, Exception):
         raise self.search

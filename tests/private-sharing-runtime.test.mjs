@@ -302,7 +302,6 @@ async function mountStore(env, platform) {
     if (/^\/api\/apps\/\d+\/update-check/.test(path) && platform?.updateCheck) return platform.updateCheck(path)
     if (path === '/api/apps/preview') return json(preview)
     if (path === '/api/apps/install') return json({ id: 30, slug: 'plant-diary', name: 'Plant Diary', version: '0.2.0', mode: 'install' })
-    if (path.startsWith('/api/proxy?') && decodeURIComponent(path).endsWith('/catalog.json')) return json({ schema: 1, apps: [] })
     return json({}, 404)
   }
   const { default: App } = await bundle('index.jsx', 'store')

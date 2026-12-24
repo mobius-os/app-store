@@ -5,7 +5,7 @@ import {
 } from '@openai/apps-sdk-ui/components/Icon'
 import { catalogCardDescription, catalogCategory, catalogPublisher as catalogPublisherName, needsYouReason, storeCategory, storeDisplayName } from '../domain.js'
 import { IconBox, installedIconUrl } from './IconBox.jsx'
-import { CatalogStoreImage, StoreImage } from './StoreImage.jsx'
+import { StoreImage } from './StoreImage.jsx'
 import { libraryStatusAria } from './LibraryStatus.jsx'
 import { SectionHead } from './StoreSections.jsx'
 import { useStoredList } from '../stored-list.js'
@@ -518,7 +518,7 @@ export function LibraryCollectionPage({ collection, items, lifecycleById, routeF
 }
 
 export function LibraryAppPage({
-  item, lifecycleById, routeFor, token, storeAppId, action, ownCollections, suggested, onBack, onOpenInstalled, onOpenRoute,
+  item, lifecycleById, routeFor, token, action, ownCollections, suggested, onBack, onOpenInstalled, onOpenRoute,
   onDetails, onUninstall, onToggleCollection, onCreateCollection, accessChange, shared = null, sourceRemoved = false,
 }) {
   // `shared`: an app someone shared privately ({ fromLogin, access });
@@ -534,8 +534,7 @@ export function LibraryAppPage({
   const opened = app?.last_opened_at
   const openedText = opened ? `${relativeDay(opened)}${relativeDay(opened).length < 10 ? `, ${clockTime(opened)}` : ''}` : 'Not yet'
   const category = storeCategory(catalogCategory(item))?.title || 'App'
-  const catalogListing = item.listing && typeof item.listing === 'object' ? item.listing : null
-  const listing = catalogListing || (item.manifest?.store && typeof item.manifest.store === 'object' ? item.manifest.store : null)
+  const listing = item.manifest?.store && typeof item.manifest.store === 'object' ? item.manifest.store : null
   const firstShot = Array.isArray(listing?.screenshots) ? listing.screenshots[0] : null
   const shotPath = typeof firstShot === 'string' ? firstShot : firstShot?.src
   const timeline = [
@@ -608,9 +607,7 @@ export function LibraryAppPage({
         <section className="st-sec" aria-labelledby="st-lib-app-preview">
           <SectionHead id="st-lib-app-preview" title="Preview" />
           <div className="st-lib-shot">
-            {catalogListing
-              ? <CatalogStoreImage storeAppId={storeAppId} path={shotPath} alt={`${name} screenshot`} />
-              : <StoreImage item={item} path={shotPath} token={token} alt={`${name} screenshot`} />}
+            <StoreImage item={item} path={shotPath} token={token} alt={`${name} screenshot`} />
           </div>
         </section>
       ) : null}

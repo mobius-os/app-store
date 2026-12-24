@@ -69,8 +69,8 @@ export function mergeSearchResults(literal, hits, listingFor) {
   const extra = []
   for (const hit of hits || []) {
     const item = listingFor(hit.id)
-    if (!item || seen.has(hit.id)) continue
-    seen.add(hit.id)
+    if (!item || seen.has(item.id)) continue
+    seen.add(item.id)
     extra.push(item)
   }
   return extra.length ? [...literal, ...extra] : literal
@@ -85,7 +85,7 @@ export function mergeSearchResults(literal, hits, listingFor) {
 export function readCommunityListing(token, id, signal) {
   if (!String(id).startsWith('community:')) return Promise.resolve(null)
   return loadCommunityApp(token, id.slice('community:'.length), { signal }).then(
-    row => communityCatalogItems([row]).find(item => item.id === id) || null,
+    row => communityCatalogItems([row])[0] || null,
     (error) => {
       if (error?.status === 404) return null
       throw error

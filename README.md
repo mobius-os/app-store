@@ -94,26 +94,27 @@ update itself + install any number of community apps.
 
 See Möbius ticket 061 for the bootstrap details.
 
-## The curated catalog
+## Where the apps come from
 
-The default catalog is a hardcoded list of `mobius-os/app-*` repos in
-`constants.js`. Browse renders immediately from generated manifest snapshots,
-then refreshes the live discovery index and each app manifest in the
-background. The remote `catalog.json` never embeds version-coupled manifests,
-so publishing an app release does not require an App Store catalog change.
-Install and update actions always send the live `manifest_url` to the backend,
-so a snapshot is never treated as install authority.
+Every app in the Store, ours and everyone else's, comes from the Store's server
+(`mobius.you`), which Möbius reaches through `/api/community/apps`. Nothing here
+lists apps by hand. A job on the server's side reads each `mobius-os/app-*`
+repository and lists it, so our own apps do not go through publishing.
 
-Browse cards use the catalog's concise discovery summary when available and
-fall back to the manifest description. Summaries are capped at 52 characters
-on a word boundary; the complete manifest description remains in app details.
-The categories, and the category of every community app, come from the Store's
-server with each page of apps. `STORE_CATEGORIES` in `constants.js` is only the
-copy shown before the first page arrives; `catalog.json` places official apps.
-Catalog entries can declare a curated `collection`: **Everyday**, **Create**,
-**Explore & learn**, **Play**, or **Build & run Möbius**. Entries without one
-fall back to their audience and categories, so new apps still land somewhere
-sensible.
+`domain.js` recognises our own apps by their verified repository
+(`officialItem`). They keep the short ids that links, saved apps and collections
+already use, and they install and update from their repository's `main` branch.
+The Store reads all of them in one request when it opens and keeps the answer on
+the device, so they show at once next time and stay browsable offline.
+
+What only the Store decides stays in its code: Our picks and the four apps the
+bundled Spotlight falls back to. The categories, and the category of every app,
+come from the server with each page of apps. `STORE_CATEGORIES` in
+`constants.js` is only the copy shown before the first page arrives.
+
+`catalog.json` is the list this Store used before. Older Stores and the welcome
+guide of older Möbius versions still read it, so the file stays until they are
+gone. Nothing in this version reads it.
 
 ### Package identity and moves
 
@@ -129,46 +130,33 @@ Existing installs update from the old source first, then the backend verifies
 that declaration before adopting the new repository. A fork that is meant to
 be a separate app gets a new package id.
 
-`previous_id`, `previous_manifest_url`, and catalog `previous_repositories`
-remain bounded migration aids for installs that predate package identities;
+`previous_id`, `previous_manifest_url`, and `PREVIOUS_REPOSITORIES` in
+`domain.js` remain bounded migration aids for installs that predate package identities;
 they are not the steady-state identity model.
 
-### Adding a new curated app
+### Adding one of our own apps
 
-1. Publish your app as `mobius-os/app-<id>` (public, MIT or
-   compatible). Repo must contain a valid `mobius.json` per
-   [the manifest spec](https://github.com/mobius-os/mobius-os.github.io/blob/main/spec/manifest.md).
-2. Add the entry to `CATALOG` in `constants.js` and `catalog.json`.
-3. Run `npm run refresh-catalog` to validate every live manifest and refresh
-   the baked first-paint snapshots. This never writes manifests into the remote
-   discovery index.
+Publish it as `mobius-os/app-<id>` (public, MIT or compatible) with a valid
+`mobius.json` per
+[the manifest spec](https://github.com/mobius-os/mobius-os.github.io/blob/main/spec/manifest.md).
+Its `store` section carries what the Store shows: tagline, description, category
+and pictures (see [LISTING_ART.md](LISTING_ART.md)). The job picks it up from
+there; this repository does not change.
 
-If you don't want PR-curation, that's fine too — anyone can install
-your app from a `mobius.json` URL using the **From URL** tab,
-no PR required.
+Anyone can also install an app from a `mobius.json` URL using the **From URL**
+tab, or publish their own from Library.
 
 ### Publishing an app update
 
-Shipping a new version of an app that's already in the catalog is
-just a repo push — you never touch this repo:
-
-1. Push your changes to the app repo (`mobius-os/app-<id>`).
-2. Optionally update the `version` in that repo's own `mobius.json`. It is a
-   human-facing release label, not an update authority.
+Push the change to the app's own repository. Optionally update the `version` in
+its `mobius.json`: it is a human-facing release label, not an update authority.
 
 Update detection is source-native: the backend compares each installed repo's
 actual source with its recorded upstream revision, preserving a clean merge
 base when local changes exist. A content change surfaces even when the version
 string does not move, while a local version bump cannot hide or manufacture an
 update. The detail view shows the short source revision and the last successful
-verification time. The snapshots keep first paint fast and resilient, and
-the detail view labels a version as cached until the live manifest replaces
-it; app installation and updating still resolve the live manifest URL at click
-time. A daily `Catalog snapshots` workflow runs `npm run check-catalog` and
-fails when the snapshots drift from the live manifests; refresh them with
-`npm run refresh-catalog`. Drift comes from app releases in other
-repositories, so it is reported on that schedule rather than failing unrelated
-pull requests here.
+verification time.
 
 ## Permissions
 
@@ -216,11 +204,10 @@ Installed apps. Existing setup, permission review, conflict resolution, and
 update controls remain authoritative; grouping does not bypass any action.
 
 Publisher labels come from each app's repository identity, not a community
-feedback submitter. Kanban's curated entry points only to
-mobius-os/app-kanban and retains its verified original publication date. The
-older community listing is not relabeled or merged across repository
-identities. This changes catalogue source metadata, not the community registry.
-Social retains its transferred-repository marker only until every known
+feedback submitter. A listing from another repository is never relabeled or
+merged into one of ours. Our own apps carry no publication date: the server's
+date is when the job first listed them, so they stay out of New arrivals and
+Recently updated. Social retains its transferred-repository marker only until every known
 installation uses the canonical mobius-os/app-social identity.
 
 Verification: contract/design/evidence reviewed at the owning catalogue seam;

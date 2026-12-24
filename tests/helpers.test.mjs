@@ -110,7 +110,7 @@ test('canonicalIdentityKey matches backend-style manifest identities', async () 
 })
 
 test('store artwork resolves only through the accepted manifest mapping', async () => {
-  const { catalogAssetFilename, catalogAssetUrl, storeAssetSource, storeAssetUrl } = await bundle()
+  const { storeAssetSource, storeAssetUrl } = await bundle()
   const imageSource = await readFile(join(root, '..', 'ui', 'StoreImage.jsx'), 'utf8')
   const manifest = {
     static_assets: {
@@ -157,71 +157,8 @@ test('store artwork resolves only through the accepted manifest mapping', async 
     ),
     '',
   )
-  assert.equal(catalogAssetFilename('voice-screen.png'), 'voice-screen.png')
-  assert.equal(catalogAssetFilename('../identity-screen.png'), '')
-  assert.equal(catalogAssetFilename('https://attacker.test/hero.png'), '')
-  assert.equal(catalogAssetUrl(39, 'voice-screen.png'), '/app-assets/by-id/39/previews/voice-screen.webp')
-  assert.equal(catalogAssetUrl(39, 'community-shot.png'), '/app-assets/by-id/39/previews/community-shot.png')
-  assert.equal(catalogAssetUrl(39, '../identity-screen.png'), '')
-  assert.equal(catalogAssetUrl('not-an-app', 'voice-screen.png'), '')
   assert.match(imageSource, /URL\.revokeObjectURL\(objectUrl\)/)
   assert.doesNotMatch(imageSource, /const resolvedImages = new Map/)
-})
-
-test('catalog listing artwork is bounded and sanitized before it reaches the UI', async () => {
-  const { fetchCatalog } = await bundle()
-  const oldFetch = globalThis.fetch
-  globalThis.fetch = async () => new Response(JSON.stringify({
-    schema: 1,
-    apps: [{
-      id: 'voice',
-      manifest_url: 'https://raw.example/apps/voice/mobius.json',
-      raw_base: 'https://raw.example/apps/voice/',
-      listing: {
-        hero: '../private.png',
-        tagline: '  A private voice   for your agent.  ',
-        screenshots: [
-          { src: 'voice-screen.png', alt: ' Voice screen ', label: ' Choose a voice ' },
-          { src: 'https://attacker.test/tracker.png', alt: 'Remote tracker' },
-          { src: '../identity-screen.png', alt: 'Private data' },
-        ],
-        featured: true,
-      },
-    }],
-  }), { status: 200, headers: { 'Content-Type': 'application/json' } })
-  try {
-    const { apps: [item] } = await fetchCatalog('https://raw.example/catalog.json', 'owner-token')
-    assert.deepEqual(item.listing, {
-      screenshots: [{
-        src: 'voice-screen.png',
-        alt: 'Voice screen',
-        label: 'Choose a voice',
-      }],
-      tagline: 'A private voice   for your agent.',
-      featured: true,
-    })
-  } finally {
-    globalThis.fetch = oldFetch
-  }
-})
-
-test('every curated listing asset is packaged by the App Store', async () => {
-  const manifest = JSON.parse(await readFile(new URL('../mobius.json', import.meta.url), 'utf8'))
-  const catalog = JSON.parse(await readFile(new URL('../catalog.json', import.meta.url), 'utf8'))
-  const referenced = new Set()
-  for (const item of catalog.apps) {
-    if (item.listing?.hero) referenced.add(item.listing.hero)
-    for (const shot of item.listing?.screenshots || []) referenced.add(shot.src)
-    for (const shot of item.listing?.packaged_screenshots || []) referenced.add(shot.src)
-  }
-  assert.equal(referenced.size, 23)
-  for (const filename of referenced) {
-    assert.equal(
-      manifest.static_assets[`previews/${filename.replace(/\.png$/, '.webp')}`],
-      `listing-assets/${filename.replace(/\.png$/, '.webp')}`,
-      `${filename} is missing from static_assets`,
-    )
-  }
 })
 
 // Installed Store builds read the live catalog's `screenshots` and only know
@@ -297,7 +234,7 @@ test('official catalog apps absorb verified feedback and omit colliding package 
   const { communityCatalogItems, mergeOfficialCommunityFeedback } = await bundle()
   const official = {
     id: 'voice',
-    repo: 'mobius-os/app-voice',
+    repository: 'mobius-os/app-voice',
     manifest_url: 'https://raw.githubusercontent.com/mobius-os/app-voice/main/mobius.json',
     manifest: { id: 'voice', author: 'mobius-os', name: 'Voice' },
   }
@@ -719,15 +656,6 @@ test('the centered Store header preserves the full desktop brand rail', async ()
   assert.match(source, /\.st-scroll\.is-browse > \* \{ max-width: var\(--st-rail\); \}/)
 })
 
-test('agent productivity apps share a dedicated discovery collection', async () => {
-  const catalog = JSON.parse(await readFile(join(root, '..', 'catalog.json'), 'utf8'))
-  for (const id of ['skills', 'tasks']) {
-    const entry = catalog.apps.find((item) => item.id === id)
-    assert.equal(entry.collection, 'productivity')
-    assert.ok(entry.categories.includes('productivity'))
-  }
-})
-
 test('publisher lifecycle records bind back to their local app', async () => {
   const { communityPublicationsByLocalApp } = await bundle()
   const states = communityPublicationsByLocalApp({ items: [{
@@ -804,22 +732,6 @@ test('catalog app intents preserve origin checks and resolve one safe action', a
   })
 })
 
-test('live catalog metadata preserves baked snapshots and appends new entries', async () => {
-  const { mergeCatalogEntries } = await bundle()
-  const bakedManifest = { id: 'notes', version: '1.2.3' }
-  const merged = mergeCatalogEntries([
-    { id: 'notes', summary: 'Old copy', manifest: bakedManifest },
-  ], [
-    { id: 'notes', summary: 'Fresh copy' },
-    { id: 'new-app', summary: 'New app' },
-  ])
-
-  assert.deepEqual(merged, [
-    { id: 'notes', summary: 'Fresh copy', manifest: bakedManifest },
-    { id: 'new-app', summary: 'New app' },
-  ])
-})
-
 test('openInstalledApp has one options contract for intent and fallback', async () => {
   const { openInstalledApp } = await import(pathToFileURL(join(root, '..', 'api.js')))
   const oldWindow = globalThis.window
@@ -877,6 +789,7 @@ test('published apps outside the catalog stay usable and updatable without false
 
   assert.deepEqual(otherInstalledCatalogItems([linked, curated], catalog), [{
     id: 'other-installed-34',
+    installed_app_id: 34,
     source_manifest: {
       id: 'linked-app',
       url: 'https://example.test/apps/linked/mobius.json',
@@ -1217,39 +1130,11 @@ test('otherInstalledCatalogItems can fall back to a stable installed identity ou
   }]
 
   assert.deepEqual(otherInstalledCatalogItems(installed, communityCatalog), [])
-  const [fallback] = otherInstalledCatalogItems(installed, [])
-  assert.equal(fallback.id, 'other-installed-119')
+  const [fallback, copy] = otherInstalledCatalogItems([...installed, { ...installed[0], id: 120 }], [])
+  assert.equal(fallback.id, 'social', 'one of ours keeps its listing id while no listing can be read')
+  assert.equal(copy.id, 'other-installed-120', 'and only one app can have it')
+  assert.equal(otherInstalledCatalogItems(installed, [{ id: 'notes' }])[0].id, 'other-installed-119', 'an app we do not list has none')
   assert.equal(findInstalled(installed, { ...fallback, manifest: { id: 'moved', package_id: 'changed' } }), installed[0])
-})
-
-test('installed catalog apps refresh their live manifest for update detection', async () => {
-  const { needsLiveManifestFirst } = await bundle()
-  const item = {
-    id: 'beat-machine',
-    manifest_url: 'https://raw.githubusercontent.com/mobius-os/app-beat-machine/main/mobius.json',
-    manifest: { id: 'beat-machine', version: '1.0.16' },
-  }
-  const installed = [{
-    id: 55,
-    manifest_url: 'https://raw.githubusercontent.com/mobius-os/app-beat-machine/main#manifest-id=beat-machine',
-    version: '1.0.14',
-  }]
-
-  assert.equal(needsLiveManifestFirst(item, installed), true)
-  assert.equal(needsLiveManifestFirst(item, []), false)
-  assert.equal(needsLiveManifestFirst({ ...item, manifest: null }, []), true)
-})
-
-test('only the bundled snapshot object counts as a cached manifest', async () => {
-  // Import the source modules directly: identity only holds within one module graph.
-  const { showsSnapshotManifest } = await import(pathToFileURL(join(root, '..', 'domain.js')))
-  const { MANIFEST_SNAPSHOTS } = await import(pathToFileURL(join(root, '..', 'manifest-snapshots.js')))
-  const snapshot = MANIFEST_SNAPSHOTS.voice
-  assert.equal(showsSnapshotManifest({ id: 'voice', manifest: snapshot }), true)
-  assert.equal(showsSnapshotManifest({ id: 'voice', manifest: { ...snapshot } }), false,
-    'a live read with identical content is no longer the placeholder')
-  assert.equal(showsSnapshotManifest({ id: 'voice', manifest: null }), false)
-  assert.equal(showsSnapshotManifest({ id: 'community:voice', manifest: snapshot }), false)
 })
 
 test('appIcon paints installed icons directly and keeps remote icons as discovery fallback', async () => {
@@ -1694,99 +1579,6 @@ test('loadInstalledApps throws on non-retryable app-list failures', async () => 
       /Installed apps could not be loaded \(401\)/,
     )
     assert.equal(calls, 1)
-  } finally {
-    globalThis.fetch = oldFetch
-  }
-})
-
-test('fetchCatalog retries transient failures and preserves app metadata', async () => {
-  const oldFetch = globalThis.fetch
-  let calls = 0
-  globalThis.fetch = async (_url, _opts) => {
-    calls += 1
-    if (calls === 1) {
-      return new Response('temporarily unavailable', { status: 503 })
-    }
-    return new Response(JSON.stringify({
-    schema: 1,
-    apps: [
-      {
-        id: 'notes',
-        audience: 'general',
-        collection: 'everyday',
-        summary: 'Capture notes without losing your train of thought.',
-        repo: 'mobius-os/app-notes',
-        manifest_url: 'https://raw.githubusercontent.com/mobius-os/app-notes/main/mobius.json',
-        raw_base: 'https://raw.githubusercontent.com/mobius-os/app-notes/main/',
-        categories: ['productivity', 'writing', 'writing'],
-        keywords: ['notes', 'markdown'],
-        capabilities: ['write markdown notes'],
-        setup: {
-          required: true,
-          scope: 'app',
-          label: 'Notes setup',
-          description: 'Configure notes.',
-          fields: ['theme'],
-        },
-      },
-      {
-        id: 'bad-snapshot',
-        manifest_url: 'https://raw.githubusercontent.com/mobius-os/app-bad/main/mobius.json',
-        raw_base: 'https://raw.githubusercontent.com/mobius-os/app-bad/main/',
-      },
-    ],
-    }), {
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-    })
-  }
-  try {
-    const { fetchCatalog } = await bundle()
-    const { apps: entries } = await fetchCatalog('https://example.test/catalog.json', 'tok', {
-      retries: 1,
-      retryDelayMs: 0,
-    })
-    assert.equal(calls, 2)
-    assert.equal(entries.length, 2)
-    assert.equal(entries[0].audience, 'general')
-    assert.equal(entries[0].collection, 'everyday')
-    assert.equal(entries[0].summary, 'Capture notes without losing your train of thought.')
-    assert.deepEqual(entries[0].categories, ['productivity', 'writing'])
-    assert.deepEqual(entries[0].keywords, ['notes', 'markdown'])
-    assert.deepEqual(entries[0].capabilities, ['write markdown notes'])
-    assert.deepEqual(entries[0].setup, {
-      required: true,
-      scope: 'app',
-      section: '',
-      label: 'Notes setup',
-      description: 'Configure notes.',
-      action: 'Open app',
-      fields: ['theme'],
-    })
-    assert.equal(Object.hasOwn(entries[0], 'manifest'), false)
-    assert.equal(Object.hasOwn(entries[1], 'manifest'), false)
-    assert.equal(Object.hasOwn(entries[1], 'audience'), false)
-    assert.equal(Object.hasOwn(entries[1], 'collection'), false)
-    assert.equal(Object.hasOwn(entries[1], 'summary'), false)
-  } finally {
-    globalThis.fetch = oldFetch
-  }
-})
-
-test('fetchCatalog rejects pre-schema and unknown registry shapes', async () => {
-  const oldFetch = globalThis.fetch
-  try {
-    const { fetchCatalog } = await bundle()
-    for (const body of [[], { apps: [] }, { schema: 2, apps: [] }]) {
-      globalThis.fetch = async () => new Response(JSON.stringify(body), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      })
-      await assert.rejects(
-        () => fetchCatalog('https://example.test/catalog.json', 'tok', { retries: 0 }),
-        /Catalog schema is unsupported/,
-      )
-    }
   } finally {
     globalThis.fetch = oldFetch
   }
@@ -2340,7 +2132,6 @@ test('filterCatalog puts a name match above a description match without dropping
 test('catalog cards prefer concise discovery copy and use stable browse collections', async () => {
   const {
     CARD_DESCRIPTION_LIMIT,
-    catalogAudience,
     catalogCardDescription,
     catalogCategory,
     catalogKind,
@@ -2360,21 +2151,17 @@ test('catalog cards prefer concise discovery copy and use stable browse collecti
   })
   assert.ok(truncated.length <= CARD_DESCRIPTION_LIMIT)
   assert.match(truncated, /…$/)
-  assert.equal(catalogAudience({ categories: ['system', 'agents'] }), 'developer')
-  assert.equal(catalogAudience({ categories: ['writing'] }), 'general')
-  // The curated catalog places official apps, the category the Store's server
-  // sends places a community app, then older free-form hints.
-  assert.equal(catalogCategory({ category: 'music', collection: 'play' }), 'music')
-  assert.equal(catalogCategory({ category: 'not-a-category', collection: 'play' }), 'action')
+  // The category the Store's server sends places a listed app; an installed
+  // app's older free-form hints place it otherwise.
+  assert.equal(catalogCategory({ manifest: { store: { category: 'music' } } }), 'music')
+  assert.equal(catalogCategory({ categories: ['games'] }), 'action')
   assert.equal(catalogCategory({ community: {}, manifest: { store: { category: 'worlds' } }, categories: ['agents'] }), 'worlds')
   assert.equal(catalogCategory({ community: {}, manifest: { store: { category: 'bogus' } }, categories: ['agents'] }), 'agent')
   assert.equal(catalogCategory({ community: { source_url: 'https://example.test/app' }, categories: ['Community'] }), '')
-  assert.equal(catalogCategory({ id: 'skills', collection: 'developer' }), 'productivity')
-  assert.equal(catalogCategory({ id: 'tasks', collection: 'developer' }), 'productivity')
   assert.equal(catalogCategory({ categories: ['reference'] }), 'explore')
-  assert.equal(catalogCategory({ audience: 'general', categories: ['development', 'system'] }), 'developer')
+  assert.equal(catalogCategory({ categories: ['development', 'system'] }), 'developer')
   assert.equal(catalogCategory({ community: {}, categories: ['agents'] }), 'agent')
-  assert.equal(catalogKind({ category: 'puzzle' }), 'games')
+  assert.equal(catalogKind({ manifest: { store: { category: 'puzzle' } } }), 'games')
   assert.equal(catalogKind({ categories: ['Community'] }), 'apps')
 })
 
@@ -2867,97 +2654,27 @@ test('STORE_VERSION stays in lockstep with mobius.json', async () => {
   assert.equal(STORE_VERSION, manifest.version)
 })
 
-test('offline contract preserves bundled browsing without claiming network actions', async () => {
+test('offline contract keeps saved official apps browsable without claiming network actions', async () => {
   const manifest = JSON.parse(await readFile(join(root, '..', 'mobius.json'), 'utf8'))
   assert.equal(manifest.offline_capable, true)
   assert.equal(manifest.offline.reads, true)
   assert.equal(manifest.offline.writes, 'none')
   assert.equal(manifest.offline.execution, 'partial')
-  assert.match(manifest.offline.reads_detail, /bundled catalog/i)
+  assert.match(manifest.offline.reads_detail, /Möbius's own apps stay browsable offline/)
 })
 
-// Browse must remain useful when the external proxy is slow or unavailable,
-// without coupling the live discovery index to every app release. The generated
-// fallback still carries first-paint manifests; install/update always resolves
-// the live manifest_url.
-test('catalog is a release-independent discovery index with a baked snapshot floor', async () => {
+// This Store reads its apps from the registry. Stores and welcome guides released
+// before that still read this file, so it stays as those versions need it.
+test('catalog.json still serves Stores released before the registry held our apps', async () => {
   const catalog = JSON.parse(await readFile(join(root, '..', 'catalog.json'), 'utf8'))
-  const constants = await readFile(join(root, '..', 'constants.js'), 'utf8')
-  const snapshots = await readFile(join(root, '..', 'manifest-snapshots.js'), 'utf8')
-  const refresh = await readFile(join(root, '..', 'scripts', 'refresh-manifest-snapshots.mjs'), 'utf8')
-  const collections = new Set(['productivity', 'everyday', 'create', 'explore', 'play', 'developer'])
-
-  assert.ok(Array.isArray(catalog.apps) && catalog.apps.length > 0)
+  assert.equal(catalog.schema, 1)
+  assert.ok(catalog.apps.length > 0)
   for (const entry of catalog.apps) {
-    assert.equal(entry.manifest, undefined,
-      `${entry.id}: live discovery entries must not carry release snapshots`)
     assert.match(entry.id, /^[a-z0-9-]+$/)
-    assert.ok(entry.name, `${entry.id}: discovery entries carry a name`)
-    assert.ok(entry.description, `${entry.id}: discovery entries carry a description`)
-    assert.ok(entry.summary, `${entry.id}: discovery entries carry a concise summary`)
-    assert.ok(entry.summary.length <= 52, `${entry.id}: summary stays within 52 characters`)
-    assert.ok(collections.has(entry.collection), `${entry.id}: discovery collection is known`)
+    assert.ok(entry.name && entry.description && entry.summary, entry.id)
     assert.match(entry.manifest_url, /^https:\/\//)
-    assert.match(entry.raw_base, /^https:\/\//)
-    assert.equal(new URL(entry.manifest_url).host, new URL(entry.raw_base).host,
-      `${entry.id}: raw_base must share manifest_url's host`)
+    assert.equal(new URL(entry.manifest_url).host, new URL(entry.raw_base).host, entry.id)
   }
-  assert.match(constants, /import CATALOG_REGISTRY from '.\/catalog\.json'/)
-  assert.match(constants, /CATALOG_REGISTRY\.apps\.map/)
-  assert.match(constants, /manifest: MANIFEST_SNAPSHOTS\[entry\.id\] \|\| null/)
-  assert.doesNotMatch(constants, /id:\s*'voice'/,
-    'catalog entries must not be copied into constants.js')
-  assert.match(snapshots, /export const MANIFEST_SNAPSHOTS = \{/)
-  assert.doesNotMatch(refresh, /entry\.manifest\s*=/)
-  assert.doesNotMatch(refresh, /writeFile\(catalogPath/)
-})
-
-test('catalog publication requires one complete baked snapshot per entry', async () => {
-  const catalog = JSON.parse(await readFile(join(root, '..', 'catalog.json'), 'utf8'))
-  const { MANIFEST_SNAPSHOTS } = await import(
-    pathToFileURL(join(root, '..', 'manifest-snapshots.js'))
-  )
-  const { assertCompleteCatalogSnapshots } = await import(
-    pathToFileURL(join(root, '..', 'scripts', 'catalog-snapshot-contract.mjs'))
-  )
-
-  assert.doesNotThrow(() => assertCompleteCatalogSnapshots(catalog, MANIFEST_SNAPSHOTS))
-
-  const missingVoice = { ...MANIFEST_SNAPSHOTS }
-  delete missingVoice.voice
-  assert.throws(
-    () => assertCompleteCatalogSnapshots(catalog, missingVoice),
-    /voice: snapshot is missing/,
-  )
-
-  assert.throws(
-    () => assertCompleteCatalogSnapshots(catalog, {
-      ...MANIFEST_SNAPSHOTS,
-      voice: { ...MANIFEST_SNAPSHOTS.voice, version: '' },
-    }),
-    /voice: snapshot is missing version/,
-  )
-})
-
-test('snapshot drift names each app whose live manifest moved', async () => {
-  const { catalogSnapshotDrift } = await import(
-    pathToFileURL(join(root, '..', 'scripts', 'catalog-snapshot-contract.mjs'))
-  )
-  const notes = { id: 'notes', version: '1.0.0', description: 'Notes.' }
-  const voice = { id: 'voice', version: '2.0.0', description: 'Voice.' }
-
-  assert.deepEqual(catalogSnapshotDrift({ notes, voice }, { notes: { ...notes }, voice }), [])
-  assert.deepEqual(
-    catalogSnapshotDrift(
-      { notes, voice },
-      { notes: { ...notes, version: '1.1.0', description: 'Better notes.' }, voice, kanban: voice },
-    ),
-    [
-      { id: 'kanban', fields: ['added'] },
-      { id: 'notes', fields: ['description', 'version'], from: '1.0.0', to: '1.1.0' },
-    ],
-  )
-  assert.deepEqual(catalogSnapshotDrift({ notes }, {}), [{ id: 'notes', fields: ['removed'] }])
 })
 
 test('app publication requires a complete source_files import tree', async () => {
@@ -3001,46 +2718,10 @@ test('app publication requires an executable scheduled job with a shebang', asyn
   }
 })
 
-test('Beat Machine discovery entry sells beat-making in one short promise', async () => {
-  const catalog = JSON.parse(await readFile(join(root, '..', 'catalog.json'), 'utf8'))
-  const entry = catalog.apps.find((item) => item.id === 'beat-machine')
-
-  assert.ok(entry, 'catalog contains Beat Machine')
-  assert.match(entry.summary, /make beats/i)
-  assert.match(entry.summary, /32 steps/i)
-  assert.ok(entry.summary.length <= 52)
-  assert.ok(entry.keywords.includes('sequencer'))
-  assert.ok(entry.capabilities.some((capability) => /32-step/.test(capability)))
-})
-
-test('Maps discovery entry exposes saved-map and skill capabilities', async () => {
-  const catalog = JSON.parse(await readFile(join(root, '..', 'catalog.json'), 'utf8'))
-  const entry = catalog.apps.find((item) => item.id === 'maps')
-
-  assert.ok(entry, 'catalog contains Maps')
-  assert.equal(entry.repo, 'mobius-os/app-maps')
-  assert.ok(entry.keywords.includes('geocoding'))
-  assert.ok(entry.capabilities.some((capability) => /source chats/.test(capability)))
-  assert.equal(entry.manifest, undefined)
-})
-
-test('Subagents discovery entry exposes guarded provider delegation', async () => {
-  const catalog = JSON.parse(await readFile(join(root, '..', 'catalog.json'), 'utf8'))
-  const entry = catalog.apps.find((item) => item.id === 'subagents')
-
-  assert.ok(entry, 'catalog contains Subagents')
-  assert.equal(entry.repo, 'mobius-os/app-subagents')
-  assert.equal(entry.collection, 'developer')
-  assert.ok(entry.keywords.includes('claude'))
-  assert.ok(entry.keywords.includes('codex'))
-  assert.ok(entry.capabilities.some((capability) => /guarded subagent delegation/.test(capability)))
-  assert.equal(entry.manifest, undefined)
-})
-
 test('community and curated channels merge to one row with curated placement', async () => {
   const { mergeOfficialCommunityFeedback, catalogCategory } = await import('../domain.js')
   const curated = [{
-    id: 'kanban', collection: 'everyday', category: 'productivity', manifest: { id: 'kanban' },
+    id: 'kanban', collection: 'official', manifest: { id: 'kanban', store: { category: 'productivity' } },
     manifest_url: 'https://raw.githubusercontent.com/hamzamerzic/app-kanban/main/mobius.json',
   }]
   const community = [{
@@ -3120,7 +2801,7 @@ test('an official app installed from its curated row sends a receipt for its com
     await import('../domain.js')
   const { recordCommunityInstall, loadCommunityApp } = await import('../api.js')
   const curated = [{
-    id: 'notes', collection: 'everyday', manifest: { id: 'notes' },
+    id: 'notes', collection: 'official', manifest: { id: 'notes' },
     manifest_url: 'https://raw.githubusercontent.com/octo/app-notes/main/mobius.json',
   }]
   const community = [{

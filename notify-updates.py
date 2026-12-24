@@ -40,35 +40,44 @@ UPDATE_CHECK_SOCKET_TIMEOUT_SECONDS = 120
 STORE_SELF_MANIFEST_URL = "https://raw.githubusercontent.com/mobius-os/app-store/main/mobius.json"
 
 
-def catalog_items():
-  """The curated catalog as the Library matches it against installed apps:
-  each listing with its baked manifest (manifest-snapshots.js)."""
+# Möbius's own apps, as the Library matches them against installed apps
+# (domain.js officialItem): listed in the registry like every app, and updated
+# from their main branch.
+OFFICIAL_REPOSITORY = re.compile(r"^mobius-os/[A-Za-z0-9_.-]+$", re.I)
+PREVIOUS_REPOSITORIES = {"social": ["hamzamerzic/app-social"]}
+# What the registry leaves out for now (domain.js listedManifest says when to delete it).
+OFFICIAL_FACTS = json.loads(Path(__file__).with_name("official-facts.json").read_text())
+
+
+def listed_rows(payload) -> list[dict]:
+  """The rows of a registry answer, whatever shape it came in."""
+  found = payload.get("items") if isinstance(payload, dict) else payload
+  return [row for row in found if isinstance(row, dict)] if isinstance(found, list) else []
+
+
+def official_items():
+  """Every official app's listing, or none when the registry can't be read:
+  an install that tracks a branch is then checked against its own source."""
   try:
-    payload = json.loads((Path(__file__).with_name("catalog.json")).read_text())
+    rows = listed_rows(request("GET", "/api/community/apps?q=mobius-os&limit=100&offset=0"))
   except (OSError, ValueError):
     return []
-  try:
-    snapshot_source = (Path(__file__).with_name("manifest-snapshots.js")).read_text()
-    marker = "export const MANIFEST_SNAPSHOTS = "
-    _, separator, snapshot_json = snapshot_source.partition(marker)
-    snapshots = json.loads(snapshot_json) if separator else {}
-  except (OSError, ValueError):
-    snapshots = {}
+  listed = {row.get("repository") for row in rows}
+  rows += [row for row in OFFICIAL_FACTS["not_listed"] if row["repository"] not in listed]
   items = []
-  for item in payload.get("apps", []) if isinstance(payload, dict) else []:
-    catalog_id = str(item.get("id") or "")
-    manifest = snapshots.get(catalog_id)
-    if catalog_id and item.get("manifest_url"):
+  for row in rows:
+    repository = str(row.get("repository") or "")
+    manifest = row.get("manifest") if isinstance(row.get("manifest"), dict) else {}
+    if OFFICIAL_REPOSITORY.match(repository) and manifest.get("id"):
       items.append({
-        "id": catalog_id,
-        "manifest_url": str(item["manifest_url"]),
-        "manifest": manifest if isinstance(manifest, dict) else {},
-        "previous_repositories": item.get("previous_repositories") or [],
+        "manifest_url": f"https://raw.githubusercontent.com/{repository}/main/mobius.json",
+        "manifest": {**OFFICIAL_FACTS["left_out"].get(repository, {}), **manifest},
+        "previous_repositories": PREVIOUS_REPOSITORIES.get(manifest["id"], []),
       })
   return items
 
 
-# Which installed app a catalog or registry listing is, by the same identities
+# Which installed app a registry listing is, by the same identities
 # as the Library (domain.js findInstalled): the immutable package id, the exact
 # installed source, the repository of a root manifest, then a declared rename
 # (previous_id with its previous_manifest_url, or a previous repository). A
@@ -152,10 +161,10 @@ def find_installed(apps, item):
   return None
 
 
-def catalog_candidate_urls(apps) -> dict[int, str]:
-  """The curated update source of each installed app a catalog listing is."""
+def official_candidate_urls(apps) -> dict[int, str]:
+  """The update source of each installed app that is one of Möbius's own."""
   urls = {}
-  for item in catalog_items():
+  for item in official_items():
     app = find_installed(apps, item)
     if app and int(app["id"]) not in urls:
       urls[int(app["id"])] = item["manifest_url"]
@@ -254,9 +263,7 @@ def community_candidate_url(app, listings, rows) -> str:
   if not repository or not manifest_id:
     return ""
   query = urllib.parse.urlencode({"q": manifest_id, "limit": "50", "offset": "0"})
-  payload = request("GET", f"/api/community/apps?{query}") or {}
-  found = payload if isinstance(payload, list) else payload.get("items") if isinstance(payload, dict) else []
-  for item in filter(None, map(community_item, found if isinstance(found, list) else [])):
+  for item in filter(None, map(community_item, listed_rows(request("GET", f"/api/community/apps?{query}")))):
     item_repository = item["repository"].lower() if REPOSITORY_NAME.match(item["repository"]) else (
       repository_identity(canonical_identity_key(item["manifest_url"], item["manifest"].get("id") or item["id"]))
     )
@@ -289,7 +296,7 @@ def check_installed_apps(listings=None):
   apps = request("GET", "/api/apps/") or []
   # The Library's own rows: every installed app with a source but the Store.
   rows = [app for app in apps if app.get("source_manifest") and int(app.get("id") or 0) != int(APP_ID)]
-  catalog_urls = catalog_candidate_urls(rows)
+  official_urls = official_candidate_urls(rows)
   candidates = [app for app in apps if app.get("manifest_url")]
 
   def probe(app):
@@ -304,7 +311,7 @@ def check_installed_apps(listings=None):
     try:
       candidate_url = (
         STORE_SELF_MANIFEST_URL if is_store
-        else catalog_urls.get(int(app["id"])) or community_candidate_url(app, listings, rows)
+        else official_urls.get(int(app["id"])) or community_candidate_url(app, listings, rows)
       )
     except (OSError, ValueError):
       candidate_url, release_known = "", False

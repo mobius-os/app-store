@@ -474,9 +474,6 @@ export const CSS = `
   background: color-mix(in srgb, var(--text) 5%, var(--surface));
   border: 1px solid color-mix(in srgb, var(--text) 22%, var(--border));
 }
-.st-card.is-error {
-  border: 1px dashed var(--border);
-}
 .st-card.is-catalog {
   display: grid;
   grid-template-columns: 52px minmax(0, 1fr);
@@ -737,24 +734,6 @@ export const CSS = `
   0%, 100% { opacity: 0.55; }
   50% { opacity: 0.95; }
 }
-.st-card-error-body {
-  font-size: var(--t-small); color: var(--muted); line-height: 1.4;
-  margin-top: 4px; margin-bottom: 12px;
-  text-align: center;
-}
-.st-card-retry {
-  padding: 6px 12px; border-radius: 8px;
-  border: 1px solid var(--border); background: transparent;
-  color: var(--text); font-size: var(--t-small); font-weight: 600;
-  cursor: pointer; font-family: var(--font);
-  min-height: 44px;
-  transition: background 150ms;
-  touch-action: manipulation; user-select: none;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .st-card-retry:active { opacity: 0.75; }
-}
-
 /* App-specific "From URL" tab. */
 .st-url-form {
   background: var(--surface); border: 1px solid var(--border);
@@ -847,28 +826,6 @@ export const CSS = `
 .st-hero-icon-letter { font-size: 34px; font-weight: 700; color: var(--text); }
 .st-hero-meta { font-size: var(--t-small); color: var(--muted); font-family: var(--mono, monospace); user-select: none; }
 .st-detail-desc { max-width: 72ch; font-size: var(--t-small); line-height: 1.55; color: var(--text); margin-bottom: 24px; }
-.st-detail-preview {
-  margin: 22px 0 28px;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  background: var(--surface);
-}
-.st-detail-preview img {
-  display: block;
-  width: 100%;
-  max-height: min(58vh, 560px);
-  aspect-ratio: 16 / 10;
-  object-fit: cover;
-  object-position: top center;
-}
-.st-detail-preview figcaption {
-  padding: 10px 13px;
-  color: var(--muted);
-  border-top: 1px solid var(--border);
-  font-size: var(--t-small);
-  font-weight: 600;
-}
 .st-permission-row {
   display: flex; gap: 12px;
   padding: 12px; background: var(--surface);
@@ -3375,7 +3332,7 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
 .st-detail-v2 { --part-head: clamp(220px, 24vw, 340px); }
 .st-part { margin-top: 28px; padding-top: 28px; border-top: 1px solid var(--border); }
 .st-part:not(.st-whats-new) { display: grid; grid-template-columns: var(--part-head) minmax(0, 1fr); gap: 0 32px; align-items: start; }
-.st-cover-shots + .st-part, .st-detail-preview + .st-part { margin-top: 44px; }
+.st-cover-shots + .st-part { margin-top: 44px; }
 .st-part > .st-sh { flex-direction: column; gap: 0; margin: 0; }
 .st-part > .st-sh .st-sh-tools:empty { display: none; }
 .st-part > .st-sh .st-sh-tools { height: auto; }

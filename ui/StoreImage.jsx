@@ -4,7 +4,7 @@ import { proxyUrl } from '../api.js'
 import { useNearView } from './nearView.js'
 
 const remoteImages = new Map()
-const CATALOG_ASSET_RE = /^[a-z0-9][a-z0-9._-]*\.(?:png|webp|jpe?g)$/i
+
 const EDITORIAL_ASSET_PATH_RE = /^\/v1\/community\/editorial\/assets\/[0-9a-f]{64}\.(?:png|webp|jpe?g|avif)$/
 
 function hostedEditorialAssetUrl(value) {
@@ -84,7 +84,8 @@ export function storeAssetUrls(item, logicalPath) {
       urls.push(`${item.local_asset_base}${source.slice('static/'.length)}`)
     }
   }
-  if (item?.raw_base) urls.push(`${item.raw_base}${source}`)
+  const base = item?.picture_base || item?.raw_base
+  if (base) urls.push(`${base}${source}`)
   const github = githubRawAssetUrl(item, source)
   if (github) urls.push(github)
   return urls
@@ -94,56 +95,10 @@ export function storeAssetUrl(item, logicalPath) {
   return storeAssetUrls(item, logicalPath)[0] || ''
 }
 
-export function catalogAssetFilename(value) {
-  const filename = String(value || '').trim()
-  return CATALOG_ASSET_RE.test(filename) ? filename : ''
-}
-
-// Catalogs (bundled and hosted) name curated artwork by its original .png
-// filename. This package ships those files re-encoded as WebP, so map the
-// known names to the packaged file; unknown names pass through unchanged.
-const PACKAGED_WEBP_ASSETS = new Set([
-  'artifacts-screen', 'beat-machine-hero', 'beat-machine-screen', 'connect-hero',
-  'connect-screen', 'connections-screen', 'cuberun-screen', 'habits-screen',
-  'integrations-suggestions-screen', 'maps-hero', 'maps-screen', 'news-screen',
-  'notes-screen', 'openrouter-home-screen', 'openrouter-models-screen',
-  'openrouter-picker-screen', 'openrouter-rankings-screen', 'skills-screen',
-  'tandem-screen', 'tasks-screen', 'voice-hero', 'voice-screen', 'workflows-screen',
-])
-
-export function isPackagedCatalogAsset(filename) {
-  const match = /^(.+)\.png$/i.exec(catalogAssetFilename(filename))
-  return !!match && PACKAGED_WEBP_ASSETS.has(match[1])
-}
-
 // Where the subject of a banner sits. Most keep it to the right, as Spotlight
 // expects; this one is centred. Narrow screens crop the sides to this point.
-const CATALOG_ART_FOCUS = { 'connect-hero.png': '57% 45%' }
-export function catalogArtFocus(filename) { return CATALOG_ART_FOCUS[filename] }
-
-export function packagedCatalogAssetName(filename) {
-  const match = /^(.+)\.png$/i.exec(filename)
-  return match && PACKAGED_WEBP_ASSETS.has(match[1]) ? `${match[1]}.webp` : filename
-}
-
-// A curated listing's gallery. `screenshots` is read by every Store build, so
-// it may only name art that older Store packages ship too; images added later
-// go in `packaged_screenshots`, which older builds ignore and this build shows
-// only when its own package carries the file.
-export function catalogListingScreenshots(listing) {
-  const shots = Array.isArray(listing?.screenshots) ? listing.screenshots : []
-  const packaged = Array.isArray(listing?.packaged_screenshots) ? listing.packaged_screenshots : []
-  return [
-    ...shots,
-    ...packaged.filter((shot) => isPackagedCatalogAsset(shot?.src)),
-  ]
-}
-
-export function catalogAssetUrl(storeAppId, filename) {
-  const id = Number(storeAppId)
-  const safeFilename = catalogAssetFilename(filename)
-  if (!Number.isInteger(id) || id <= 0 || !safeFilename) return ''
-  return `/app-assets/by-id/${id}/previews/${encodeURIComponent(packagedCatalogAssetName(safeFilename))}`
+export function artFocus(path) {
+  return String(path || '').endsWith('/connect-hero.webp') ? '57% 45%' : undefined
 }
 
 // The header sits on the top of an app page's cover. Its faintest text is the
@@ -223,23 +178,8 @@ export function headerInkOver(shown, copy, height) {
   } catch { return 'solid' }
 }
 
-// Curated official artwork belongs to the App Store package rather than the
-// app it depicts. Keeping this route separate from StoreImage means community
-// artwork remains bound to the exact app revision the owner reviews.
 function retrySource(url, retry) {
   return retry ? `${url}${url.includes('?') ? '&' : '?'}image_retry=${retry}` : url
-}
-
-export function CatalogStoreImage({ storeAppId, path, alt = '', className = '', loading = 'lazy', retry = 0, onLoad, onFailure }) {
-  const url = catalogAssetUrl(storeAppId, path)
-  const [failed, setFailed] = useState(false)
-
-  useEffect(() => setFailed(false), [url])
-  useEffect(() => { if (!url || failed) onFailure?.() }, [url, failed, onFailure])
-
-  if (!url || failed) return <span className={`${className} st-store-image-placeholder`} aria-hidden="true" />
-  return <img src={retrySource(url, retry)} alt={alt} className={className} loading={loading} decoding="async"
-    onLoad={onLoad} onError={() => setFailed(true)} />
 }
 
 export function StoreImage({ item, path, token, alt = '', className = '', loading = 'lazy', retry = 0, onLoad, onFailure }) {
