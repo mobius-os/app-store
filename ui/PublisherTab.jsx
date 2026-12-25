@@ -182,6 +182,8 @@ export function PublisherTab({
   contributeAvailable,
   onOpenContributions,
   publicationStates = {},
+  // Whether publicationStates is an answer yet, not just the start value.
+  publicationsRead = true,
   publicationListings = {},
   publicationStatesError,
   onRefreshPublicationStates,
@@ -1099,10 +1101,12 @@ export function PublisherTab({
         />
       ) : view !== 'choose' ? (
         <>
-          {showHomeOverview ? <div className="st-libbar"><p>{publishedOverview(published.length)}</p></div> : null}
+          {showHomeOverview && publicationsRead ? <div className="st-libbar"><p>{publishedOverview(published.length)}</p></div> : null}
           {published.length ? (
           <YourAppsList entries={published}
                         onOpen={(app) => { setOpenAppId(app.id); setView('app'); onNavigate?.() }} />
+        ) : !publicationsRead ? (
+          publicationStatesError ? null : <p className="st-lib-note" role="status">Loading your apps…</p>
         ) : (
           <div className="st-empty">
             <div className="st-empty-title">You haven’t published an app yet</div>
@@ -1110,7 +1114,7 @@ export function PublisherTab({
             <button type="button" className="st-btn st-btn-primary" data-focus-return="publish-first" onClick={() => setView('choose')}>Publish an app</button>
           </div>
           )}
-          {localApps.length ? (
+          {localApps.length && (publicationsRead || publicationStatesError) ? (
             <section className="st-pv-local" aria-labelledby="st-pv-local-title">
               <h2 id="st-pv-local-title">Not in the Store</h2>
               <p className="st-pv-hint">Share one privately with people you choose, or publish it.</p>

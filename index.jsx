@@ -556,6 +556,8 @@ export default function App({ appId, token }) {
   const [publication, setPublication] = useState(null)
   const [publicationError, setPublicationError] = useState('')
   const [publicationStates, setPublicationStates] = useState({})
+  // Until the first answer, an empty list says nothing about what is published.
+  const [publicationsRead, setPublicationsRead] = useState(false)
   const [publicationStatesError, setPublicationStatesError] = useState('')
   const [publisherHandle, setPublisherHandle] = useState('')
   // Public listing facts (ratings, release) per community app id; see
@@ -1085,6 +1087,7 @@ export default function App({ appId, token }) {
 
   const showPublications = useCallback((payload) => {
     setPublicationStates(communityPublicationsByLocalApp(payload))
+    setPublicationsRead(true)
     setPublisherHandle(publicationViewerHandle(payload))
     setPublicationStatesError('')
     refreshPublicationListings(payload?.items)
@@ -3772,7 +3775,7 @@ export default function App({ appId, token }) {
         <LibraryPanel active={showLibraryTabs ? libraryTab : null}>
         {yourAppsOpen && showLibraryTabs ? (
           <div className="st-libbar st-lib-yoursbar">
-            <p>{desktopPublishOverview ? publishedOverview(libraryPublished.length) : 'Apps you publish to the Store.'}</p>
+            <p>{desktopPublishOverview && publicationsRead ? publishedOverview(libraryPublished.length) : 'Apps you publish to the Store.'}</p>
             <button type="button" className="st-upload-btn" onClick={() => openYourApps('choose')} data-focus-return="publish">Publish an app</button>
           </div>
         ) : null}
@@ -3893,7 +3896,8 @@ export default function App({ appId, token }) {
                 allSet={libraryAllSet}
                 yours={libraryPublished.length
                   ? <YourAppsList entries={libraryPublished} onOpen={() => openYourApps('home')} />
-                  : <p className="st-lib-note">Nothing published yet. Apps you share with other Möbius owners appear here.</p>} />
+                  : <p className="st-lib-note">{publicationsRead ? 'Nothing published yet. Apps you share with other Möbius owners appear here.'
+                    : publicationStatesError ? 'Your published apps couldn’t be loaded.' : 'Loading your apps…'}</p>} />
             )) : null}
                   {showLibraryTabs && libraryTab === 'installed' ? (
                     <LibraryInstalledGrid items={libraryInstalledItems} lifecycleById={lifecycleById} routeFor={libraryRouteFor} token={token} onSelect={pickLibraryApp} />
@@ -4016,6 +4020,7 @@ export default function App({ appId, token }) {
             publication={publication}
             publicationError={publicationError}
             publicationStates={publicationStates}
+            publicationsRead={publicationsRead}
             publicationListings={publicationListings}
             publicationStatesError={publicationStatesError}
             onRefreshPublicationStates={refreshPublicationStates}
