@@ -1626,7 +1626,7 @@ export const CSS = `
 .st-mine-row .st-publish-icon { width: 52px !important; height: 52px !important; border-radius: 13px; }
 .st-mine-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .st-mine-copy strong { font-size: var(--t-body); font-weight: 600; line-height: 1.3; }
-.st-mine-facts { color: var(--muted); font-size: var(--t-small); line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-mine-facts { color: var(--muted); font-size: var(--t-small); line-height: 1.35; }
 .st-mine-status { color: var(--muted); font-size: var(--t-small); }
 .st-mine-facts .st-mine-status { font-size: var(--t-small); }
 .st-mine-status.is-accent { color: var(--st-link); }

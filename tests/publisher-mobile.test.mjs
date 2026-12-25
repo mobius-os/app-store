@@ -5,12 +5,13 @@ import test from 'node:test'
 const publisher = readFileSync(new URL('../ui/PublisherTab.jsx', import.meta.url), 'utf8')
 const theme = readFileSync(new URL('../theme.js', import.meta.url), 'utf8')
 
-test('Your apps rows match the other Library rows: icon, one line of facts, one action', () => {
+test('Your apps rows match the other Library rows: icon, facts, one action', () => {
   for (const row of ['\\.st-mine-row', '\\.st-libpane \\.st-card\\.is-list']) {
     assert.match(theme, new RegExp(`${row} \\{[^}]*grid-template-columns: 52px minmax\\(0, 1fr\\) auto`))
     assert.match(theme, new RegExp(`${row} \\{[^}]*min-height: 68px`))
   }
-  assert.match(theme, /\.st-mine-facts \{[^}]*white-space: nowrap/)
+  // A longer status must not push the installs and rating out of a narrow row.
+  assert.doesNotMatch(theme, /\.st-mine-facts \{[^}]*(?:nowrap|overflow: hidden)/)
 })
 
 test('phone publishing puts the release decision before the long listing details', () => {

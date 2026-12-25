@@ -447,7 +447,7 @@ export function PublisherTab({
     if (result?.repository_name) setLocalRepositoryName(result.repository_name)
   }
 
-  async function prepare(app) {
+  async function prepare(app, { editListing = false } = {}) {
     const requestId = previewGateRef.current.begin()
     reviewReturnRef.current = focusReturnOf(document.activeElement)
     onNavigate?.()
@@ -471,6 +471,7 @@ export function PublisherTab({
       const result = await onPreviewLocal?.(app.id)
       if (!previewGateRef.current.isCurrent(requestId)) return
       showPreview(app, result)
+      setEditing(editListing)
     } catch (error) {
       if (!previewGateRef.current.isCurrent(requestId)) return
       setPreviewError(error instanceof Error ? error.message : 'This listing could not be prepared.')
@@ -1081,6 +1082,7 @@ export function PublisherTab({
           state={openEntry.state}
           onBack={() => { setView('home'); setOpenAppId(null) }}
           onPublishUpdate={() => prepare(openEntry.app)}
+          onEditListing={() => prepare(openEntry.app, { editListing: true })}
           publishDisabled={!!publishingId || !signedIn || !githubReady}
           onLoadReviews={onLoadReviews}
           onViewInStore={onViewInStore}

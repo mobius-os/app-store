@@ -66,14 +66,15 @@ async function mountPublisher({ stored = {}, storage = true, read, keyboard = fa
     assert.ok(target, `${label} in: ${buttons().map(b => b.textContent.trim()).join(' | ')}`)
     await act(async () => { if (keyboard) target.focus(); target.click() })
   }
-  await act(async () => root.render(React.createElement(inLibrary(PublisherTab), {
+  const update = (next) => act(async () => root.render(React.createElement(inLibrary(PublisherTab), {
     installed: [app], identity: { linked: true }, viewer: { github: { connected: true, login: 'owner' } },
     onRefreshPublicationStates() {},
     onPreviewLocal: async () => readyPreview(),
     onPublishLocal: async (...args) => { calls.publish.push(args); return false },
     onRunCheck: async (...args) => { calls.checks.push(args); return true },
-    ...props,
+    ...props, ...next,
   })))
+  await update()
   async function consent() {
     await act(async () => doc.querySelector('.st-publish-consent input').click())
   }
@@ -81,7 +82,7 @@ async function mountPublisher({ stored = {}, storage = true, read, keyboard = fa
     await act(async () => root.unmount()); dom.window.close(); Object.assign(globalThis, old)
   }
   async function settle() { await act(async () => { await new Promise(resolve => setImmediate(resolve)) }) }
-  return { dom, doc, calls, click, button, consent, close, settle, text: () => doc.body.textContent }
+  return { dom, doc, calls, click, button, consent, close, settle, update, text: () => doc.body.textContent }
 }
 
 // Renders the Publish tab at one app's ready release panel.
@@ -123,6 +124,34 @@ test('Back from a listing review returns to Publish update on the published app 
     assert.equal(doc.activeElement, doc.querySelector('.st-listing-review'))
     await panel.click('Back')
     assert.equal(doc.activeElement, panel.button('Publish update'))
+  } finally {
+    await panel.close()
+  }
+})
+
+test('with nothing new to publish, the page offers a quiet Edit listing until the app changes', async () => {
+  const tree = '1'.repeat(40)
+  const states = accepted => ({ [app.id]: { id: 'pub-1', status: 'live', community_app_id: 'pocket-list', accepted_tree_sha: accepted } })
+  const panel = await mountPublisher({ props: {
+    publicationStates: states(tree),
+    publicationListings: { 'pocket-list': { status: 'ready', tree_sha: tree } },
+    onLoadReviews: async () => [],
+  } })
+  const { doc } = panel
+  try {
+    await act(async () => doc.querySelector('.st-mine-row').click())
+    assert.match(doc.querySelector('.st-mine-head').textContent, /Up to date/)
+    assert.ok(!panel.button('Publish update'), 'nothing to publish, so no publish button')
+    assert.match(panel.button('Edit listing').className, /st-btn-secondary/)
+    await panel.click('Edit listing')
+    await panel.settle()
+    assert.ok(doc.querySelector('.st-listing-work'), 'the editor opens, not the publish review')
+    assert.deepEqual(panel.calls.publish, [])
+    await panel.click('Back')
+
+    await panel.update({ publicationStates: states('2'.repeat(40)) })
+    assert.match(doc.querySelector('.st-mine-head').textContent, /Changes not published yet/)
+    assert.match(panel.button('Publish update').className, /st-btn-primary/)
   } finally {
     await panel.close()
   }
