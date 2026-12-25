@@ -111,8 +111,8 @@ export function UpdateAgentChooser({ token, title, onStart, onCancel }) {
 
 // Updating happens where the owner taps. One app updates in place: its button
 // fills, and only a request for more access asks first (UpdateButton in
-// LibraryActions.jsx, and UpdateNote). Update all plays on the Updates page, one app at a time
-// (UpdateFlow). Both only present the update batch (update-batch.js) and the
+// LibraryActions.jsx, and UpdateNote). Update all plays on the Updates page, every
+// app at once (UpdateFlow). Both only present the update batch (update-batch.js) and the
 // Store's own update; leaving the page never cancels server work.
 
 const accessOf = entry => entry.prepared?.capabilityReview?.preview
@@ -134,13 +134,7 @@ const isFixing = (entry, phase) => entry.status === 'conflict' && (!!entry.resol
 // What the page shows now: the step, and the app in the middle (if any).
 export function updateFlowStep({ entries = [], phase = 'review', error = '', batchId = null, applied = false }) {
   if (phase === 'checking') return { step: 'check', focus: null }
-  if (updateBatchBusy({ phase })) {
-    const included = entries.filter(takesPart)
-    const current = included.find(entry => entry.status === 'applying')
-      || included.find(entry => entry.status === 'queued' || entry.status === 'ready')
-      || included.at(-1)
-    return { step: 'go', focus: current?.item.id ?? null }
-  }
+  if (updateBatchBusy({ phase })) return { step: 'go', focus: null }
   // Waiting releases come first: a failed app that was checked again is asked
   // about and confirmed like any other, beside the ones already updated.
   const waiting = entries.some(entry => entry.status === 'ready' && entry.decision !== 'skipped')
@@ -159,71 +153,78 @@ export function updateFlowStep({ entries = [], phase = 'review', error = '', bat
 
 const reducedMotion = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
 
-// Apps finish on the server in any order, several at once, some in a second.
-// The page still gives every app its own turn: its icon fills all the way
-// before the next one starts, however fast or slow the work was.
-export const turnMs = count => Math.min(1400, Math.max(800, 12_000 / Math.max(count, 1)))
+// Every app starts filling at once and lands when its own update does. An
+// update that takes a second still gets this long, so it can be seen.
+export const FILL_MS = 1100
+const LAND_MS = 480
 const SETTLE_MS = 320
+// Where an icon creeps to while the server works, and how fast. Möbius runs a
+// few updates at a time, so one still in line fills too, only not as far.
+const CREEP = { queued: { to: 0.4, ms: 2200 }, applying: { to: 0.92, ms: 2800 } }
 
 function usePlay(entries, live) {
   const running = live.step === 'go'
   const included = entries.filter(takesPart)
-  // { shown: ids that had their turn, now: the id whose turn it is }
-  const [play, setPlay] = useState(null)
-  // Once nothing runs any more only finished apps still get their turn: the
+  // The ids whose icon came to rest, while the page plays.
+  const [landed, setLanded] = useState(null)
+  const has = entry => (landed ? landed.includes(entry.item.id) : isFinished(entry))
+  // Once nothing runs any more only finished apps still have to land: the
   // Store's own update waits behind a problem the owner has to see first.
-  const left = play ? included.filter(entry => !play.shown.includes(entry.item.id) && (running || isFinished(entry)))
+  const left = landed ? included.filter(entry => !has(entry) && (running || isFinished(entry)))
     : running && !reducedMotion() ? included : []
   useEffect(() => {
-    if (running && !play && !reducedMotion()) {
-      // Reopened halfway: what already finished is not played again.
-      setPlay({ shown: included.filter(isFinished).map(entry => entry.item.id), now: null })
-      return
-    }
-    if (!play || play.now != null) return
-    const next = left.find(isFinished) || left.find(entry => entry.status === 'applying') || left[0]
-    if (next) setPlay(current => ({ ...current, now: next.item.id }))
-    else if (!running) setPlay(null)
+    // Reopened halfway: what already finished does not fill again.
+    if (running && !landed && !reducedMotion()) setLanded(included.filter(isFinished).map(entry => entry.item.id))
+    else if (landed && !running && !left.length) setLanded(null)
   })
   return {
-    shown: play?.shown || null,
-    // While apps still wait for their turn the result waits with them.
-    step: play && (running || left.length) ? { step: 'go', focus: play.now ?? left[0]?.item.id ?? live.focus } : live,
+    moving: !!landed,
+    has,
+    // The result waits until every icon has landed.
+    step: landed && left.length ? { step: 'go', focus: null } : live,
     total: included.length,
+    done: included.filter(entry => entry.status === 'updated' && has(entry)).length,
+    waiting: included.filter(entry => !has(entry)),
     othersLeft: left.some(entry => !entry.store),
-    finishTurn: id => setPlay(current => (current?.now === id ? { shown: [...current.shown, id], now: null } : current)),
+    land: id => setLanded(current => (current && !current.includes(id) ? [...current, id] : current)),
   }
 }
 
-// Fills one icon from the bottom up. It takes a full turn even when the update
-// is already in, slows down while the server still works, and never jumps. One
-// that could not update empties again.
-function useTurn({ on, done, landed, ms, onEnd }) {
+// Fills one icon from the bottom up: it creeps on while the server works, never
+// jumps, and lands full once the update is in. One that failed empties again.
+function useFill({ on, status, onLand }) {
   const ref = useRef(null)
-  const doneRef = useRef(null)
-  doneRef.current = done ? { to: landed ? 1 : 0 } : null
-  const endRef = useRef(onEnd)
-  endRef.current = onEnd
+  const statusRef = useRef(status)
+  statusRef.current = status
+  const landRef = useRef(onLand)
+  landRef.current = onLand
   useEffect(() => {
     if (!on) return undefined
     const start = performance.now()
+    let last = start
+    let fill = 0
+    let landing = null
     let frame = 0
     let timer = 0
-    let finish = null
-    let fill = 0
     const tick = now => {
       const passed = Math.max(0, now - start)
-      if (doneRef.current && !finish) finish = { from: fill, at: passed, for: Math.max(ms - passed, 420), to: doneRef.current.to }
-      const part = finish ? Math.min(1, (passed - finish.at) / finish.for) : 0
-      fill = finish ? finish.from + (finish.to - finish.from) * part
-        : 0.88 * (1 - Math.exp(-passed / (ms * 1.5)))
+      if (!landing && FINISHED_ENTRY_STATUSES.includes(statusRef.current)) {
+        landing = { from: fill, at: passed, ms: Math.max(FILL_MS - passed, LAND_MS), to: statusRef.current === 'updated' ? 1 : 0 }
+      }
+      const part = landing ? Math.min(1, (passed - landing.at) / landing.ms) : 0
+      if (landing) fill = landing.from + (landing.to - landing.from) * (1 - (1 - part) ** 2)
+      else {
+        const { to, ms } = CREEP[statusRef.current] || CREEP.queued
+        fill += Math.max(0, to - fill) * (1 - Math.exp(-Math.max(0, now - last) / ms))
+      }
+      last = now
       ref.current?.style.setProperty('--fill', fill.toFixed(4))
       if (part < 1) frame = nextFrame(tick)
-      else timer = setTimeout(() => endRef.current(), SETTLE_MS)
+      else timer = setTimeout(() => landRef.current(), SETTLE_MS)
     }
     frame = nextFrame(tick)
     return () => { cancelFrame(frame); clearTimeout(timer) }
-  }, [on, ms])
+  }, [on])
   return ref
 }
 
@@ -232,24 +233,28 @@ const iconItemOf = entry => {
   return url ? { ...entry.item, installed_icon_url: url } : entry.item
 }
 
-// Where one icon sits: on an arch while everything waits together, or in a
-// row that moves past the middle while one app has the page.
+// The rows and columns that show `count` icons as large as the page allows.
+function iconGrid(count, phone) {
+  const [width, height, icon] = phone ? [350, 200, 132] : [620, 244, 156]
+  let best = null
+  for (let columns = 1; columns <= count; columns++) {
+    const lines = Math.ceil(count / columns)
+    const cell = Math.min(width / columns, height / lines)
+    const empty = columns * lines - count
+    if (!best || cell > best.cell || (cell === best.cell && empty < best.empty)) best = { columns, lines, cell, empty }
+  }
+  const scale = Math.min(count === 1 ? 0.9 : 0.8, best.cell * 0.8 / icon)
+  return { ...best, scale, pitch: scale * icon / 0.8 }
+}
+
+// Where one icon sits: in a grid while the apps have the page together, or in a
+// row beside the one app the page is about.
 function iconPlace({ index, count, offset, phone }) {
   if (offset === null) {
-    // Up to four stand large, side by side; more spread over an arch.
-    if (count <= 4) {
-      const scale = [0.9, 0.9, 0.7, 0.58, 0.46][count]
-      const from = index - (count - 1) / 2
-      return { x: from * scale * (phone ? 164 : 196), y: Math.abs(from) * (count > 2 ? 8 : 0), scale, opacity: 1 }
-    }
-    const reach = Math.min(Math.PI / 2, (count - 1) * 0.38)
-    const angle = Math.PI / 2 + (count === 1 ? 0 : reach * (1 - 2 * index / (count - 1)))
-    const spread = Math.min(1, 0.42 + count * 0.07)
-    return {
-      x: Math.cos(angle) * (phone ? 150 : 330) * spread,
-      y: (phone ? 62 : 78) - Math.sin(angle) * (phone ? 118 : 150) * Math.min(1, spread + 0.15),
-      scale: phone ? 0.34 : 0.42, opacity: 1,
-    }
+    const { columns, lines, scale, pitch } = iconGrid(Math.max(count, 1), phone)
+    const line = Math.floor(index / columns)
+    const inLine = line === lines - 1 ? count - columns * (lines - 1) : columns
+    return { x: (index % columns - (inLine - 1) / 2) * pitch, y: (line - (lines - 1) / 2) * pitch, scale, opacity: 1 }
   }
   const far = Math.abs(offset)
   if (!far) return { x: 0, y: 0, scale: 1, opacity: 1 }
@@ -286,9 +291,9 @@ function useTakeoff(id, index) {
   return ref
 }
 
-function FlowIcon({ entry, index, place, state, turn, onEnd, token }) {
+function FlowIcon({ entry, index, place, state, moving, onLand, token }) {
   const flight = useTakeoff(entry.item.id, index)
-  const ref = useTurn({ on: state === 'filling' && turn > 0, done: isFinished(entry), landed: entry.status === 'updated', ms: turn, onEnd })
+  const ref = useFill({ on: moving && state === 'filling', status: entry.status, onLand })
   // The list's small copy shows until the large icon has loaded.
   const small = installedIconUrl(entry.installedApp || entry.prepared?.installedApp)
   return (
@@ -303,15 +308,13 @@ function FlowIcon({ entry, index, place, state, turn, onEnd, token }) {
           <IconBox item={iconItemOf(entry)} size="flow" token={token} />
         </span>
       ))}
+      {state === 'landed' ? <span className="st-flow-tick"><Check width="62%" height="62%" /></span> : null}
     </span>
   )
 }
 
-function FlowIcons({ entries, step, focus, shown, onTurnEnd, token, phone }) {
-  const played = entry => (shown ? shown.includes(entry.item.id) : isFinished(entry))
-  const line = step === 'go'
-    ? entries.filter(takesPart)
-      .sort((a, b) => (shown ? order(a, shown, focus) - order(b, shown, focus) : 0))
+function FlowIcons({ entries, step, focus, play, token, phone }) {
+  const line = step === 'go' ? entries.filter(takesPart)
     : step === 'fixing' || step === 'problem' ? entries.filter(entry => ['conflict', 'failed', 'history_restart'].includes(entry.status))
       : entries
   const middle = focus == null ? -1 : line.findIndex(entry => entry.item.id === focus)
@@ -322,21 +325,29 @@ function FlowIcons({ entries, step, focus, shown, onTurnEnd, token, phone }) {
         const at = line.indexOf(entry)
         const place = iconPlace({ index: Math.max(at, 0), count: line.length, phone, offset: middle < 0 ? null : at - middle })
         const hidden = at < 0 || (lone && at !== middle)
-        const state = step !== 'go' ? 'full'
-          : entry.item.id === focus ? 'filling' : played(entry) && entry.status === 'updated' ? 'full' : 'empty'
+        const state = step !== 'go' || at < 0 ? 'full' : !play.has(entry) ? 'filling' : entry.status === 'updated' ? 'landed' : 'empty'
         return (
           <FlowIcon key={entry.item.id} entry={entry} index={index} token={token} state={state}
-            turn={shown ? turnMs(line.length) : 0} onEnd={() => onTurnEnd(entry.item.id)}
+            moving={play.moving} onLand={() => play.land(entry.item.id)}
             place={{ ...place, opacity: hidden ? 0 : entry.decision === 'skipped' ? 0.25 : place.opacity }} />
         )
       })}
     </div>
   )
 }
-// Apps that had their turn go left, in that order; the rest wait on the right.
-function order(entry, shown, focus) {
-  const at = shown.indexOf(entry.item.id)
-  return at >= 0 ? at : entry.item.id === focus ? 1e3 : 1e4
+
+// While the apps update, the page tells about one after another.
+const NEWS_MS = 3600
+function useNews(waiting, on) {
+  const [turn, setTurn] = useState(0)
+  useEffect(() => {
+    if (!on) return undefined
+    const timer = setInterval(() => setTurn(value => value + 1), NEWS_MS)
+    return () => clearInterval(timer)
+  }, [on])
+  const others = waiting.filter(entry => !entry.store)
+  const about = others.length ? others : waiting
+  return on && about.length ? about[turn % about.length] : null
 }
 
 const list = names => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`)
@@ -464,11 +475,12 @@ export function UpdateFlow({
   const rootRef = useRef(null)
   const titleRef = useRef(null)
   const hadFocusRef = useRef(false)
-  const current = entries.find(entry => entry.item.id === focus) || null
+  const news = useNews(play.waiting, step === 'go')
+  const current = entries.find(entry => entry.item.id === focus) || news
   const tone = useIconTone(current ? installedIconUrl(current.installedApp || current.prepared?.installedApp) : null)
-  // One change to read while its app updates. It stays put once the update has
-  // landed and nothing newer is left to compare with.
-  const notes = useChangeNotes({ entry: step === 'go' ? current : null, token })
+  // One change to read about each app. It stays put once the update has landed
+  // and nothing newer is left to compare with.
+  const notes = useChangeNotes({ entry: news, token })
   const noteRef = useRef({})
   if (current && notes?.items.length) noteRef.current[current.item.id] = notes.items[0]
   const skipped = entries.filter(entry => entry.decision === 'skipped')
@@ -480,7 +492,7 @@ export function UpdateFlow({
   const act = { fix: onFix, retry: onRetry, ask: entry => onAskAgent([entry]), history: onAcceptHistory }
 
   useEffect(() => { onTone?.(tone); return () => onTone?.(null) }, [tone, onTone])
-  // The Store's own update reloads this page, so it waits for the others' turns.
+  // The Store's own update reloads this page, so it waits for the others to land.
   useEffect(() => { onPlaying?.(play.othersLeft); return () => onPlaying?.(false) }, [play.othersLeft, onPlaying])
   useEffect(() => { setDetailsOpen(false) }, [step, focus])
   // Every app was skipped: there is nothing left to show.
@@ -536,12 +548,14 @@ export function UpdateFlow({
       }
     }
     if (step === 'go') {
-      const position = Math.min((play.shown ? play.shown.length : entries.filter(isFinished).length) + 1, play.total)
+      const storeLeft = play.waiting.some(entry => entry.store)
+      const change = noteRef.current[news?.item.id]
       return {
-        say: <Say titleRef={titleRef} title={current ? appName(current) : 'Starting…'}
-          note={error || (review.local || current?.store ? 'Keep the Store open until this finishes' : 'You can leave, it keeps going')}>
-          {play.total > 1 ? <p className="st-flow-count">{position} of {play.total}</p> : null}
-          <p className="is-why is-note">{current?.store ? 'The Store reloads by itself when this is done.' : noteRef.current[current?.item.id] || 'Updating to the new version.'}</p>
+        say: <Say titleRef={titleRef} title={play.total === 1 && news ? `Updating ${appName(news)}` : `Updating ${apps(play.total)}`}
+          note={error || (review.local || storeLeft ? 'Keep the Store open until this finishes' : 'You can leave, it keeps going')}>
+          {play.total > 1 ? <p className="st-flow-count">{play.done} of {play.total} done</p> : null}
+          <p key={news?.item.id} className="is-why is-note" aria-hidden="true">{news?.store ? 'The App Store goes last, then it reloads by itself.'
+            : !news ? 'Almost there.' : `${play.total > 1 ? `${appName(news)}: ` : ''}${change || 'Getting the new version'}`}</p>
         </Say>,
       }
     }
@@ -626,7 +640,7 @@ export function UpdateFlow({
   return (
     <section ref={rootRef} className="st-flow" data-step={step} aria-label="Updating apps"
       onClickCapture={() => { hadFocusRef.current = true }}>
-      <FlowIcons entries={entries} step={step} focus={focus} shown={play.shown} onTurnEnd={play.finishTurn} token={token} phone={phone} />
+      <FlowIcons entries={entries} step={step} focus={focus} play={play} token={token} phone={phone} />
       <div key={`${step === 'check' ? 'ready' : step}:${focus}`} className="st-flow-words" aria-live="polite">{say}{more}</div>
       {actions ? <div className="st-flow-actions">{actions}</div> : null}
     </section>

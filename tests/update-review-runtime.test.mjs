@@ -372,7 +372,7 @@ test('one problem offers the action that can get past it, and only the owner con
   }
 })
 
-test('running updates show one app at a time with its place in line, and offer nothing to press', async () => {
+test('running updates show every app at once with how many are done, and offer nothing to press', async () => {
   const { dom, restore } = useDom()
   const { UpdateFlow } = await modalModule()
   const doc = dom.window.document
@@ -384,9 +384,9 @@ test('running updates show one app at a time with its place in line, and offer n
       entry('five', 'failed', { error: 'boom', retryable: true })]
     await render({ phase: 'applying', batchId: 'b', entries })
     assert.equal(flowStep(doc), 'go')
-    assert.equal(flowOf(doc).querySelector('h2').textContent, 'two')
-    assert.match(flowText(doc), /3 of 4[\s\S]*You can leave, it keeps going/, 'a skipped app is not counted')
-    assert.equal(icon('filling'), 1)
+    assert.equal(flowOf(doc).querySelector('h2').textContent, 'Updating 4 apps')
+    assert.match(flowText(doc), /1 of 4 done[\s\S]*You can leave, it keeps going/, 'a skipped app is not counted, a failed one is not done')
+    assert.equal(icon('filling'), 2, 'one still in line fills like the one that runs')
     assert.equal(flowOf(doc).querySelectorAll('button').length, 0)
     await render({ phase: 'applying', local: true, entries })
     assert.match(flowText(doc), /Keep the Store open until this finishes/)
@@ -398,37 +398,34 @@ test('running updates show one app at a time with its place in line, and offer n
   }
 })
 
-test('every app gets its own full turn, one after another, however fast the server was', async () => {
+test('every app fills at once and lands with its own update, and the result waits for the last one', async () => {
   const { dom, restore } = useDom()
   dom.window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
-  const { UpdateFlow, turnMs } = await modalModule()
+  const { UpdateFlow, FILL_MS } = await modalModule()
   const doc = dom.window.document
   const root = createRoot(doc.getElementById('root'))
   const playing = []
+  const ids = ['one', 'two', 'three', 'store']
   const render = (phase, statuses) => act(async () => root.render(React.createElement(UpdateFlow, {
-    review: { phase, batchId: 'b', entries: Object.entries(statuses).map(([id, status]) => entry(id, status, { error: status === 'failed' ? 'boom' : '', store: id === 'store', retryable: true })) },
+    review: { phase, batchId: 'b', entries: ids.map((id, at) => entry(id, statuses[at], { error: statuses[at] === 'failed' ? 'boom' : '', store: id === 'store', retryable: true })) },
     onClose() {}, onConfirm() {}, onDecide() {}, onPlaying(value) { playing.push(value) },
   })))
-  const title = () => flowOf(doc).querySelector('h2').textContent
-  const filling = () => doc.querySelectorAll('.st-flow-icon[data-state="filling"]').length
-  const seen = []
-  const watchFor = async done => {
-    const start = Date.now()
-    while (!done() && Date.now() - start < 9000) {
-      if (seen.at(-1)?.[0] !== title()) seen.push([title(), Date.now()])
-      if (flowStep(doc) === 'go') assert.ok(filling() <= 1, 'never two at once')
-      await act(async () => { await wait(20) })
-    }
-  }
+  const pause = ms => act(async () => { await wait(ms) })
+  const states = () => [...doc.querySelectorAll('.st-flow-icon')].map(icon => icon.dataset.state)
+  const fills = () => [...doc.querySelectorAll('.st-flow-full')].map(layer => Number(layer.style.getPropertyValue('--fill')))
   try {
-    await render('applying', { one: 'applying', two: 'applying', three: 'applying', store: 'queued' })
-    // All three land at once; the page still plays them in turn.
-    await render('review', { one: 'updated', two: 'updated', three: 'failed', store: 'queued' })
-    assert.equal(flowStep(doc), 'go', 'the result waits for the turns')
+    await render('applying', ['applying', 'applying', 'queued', 'queued'])
+    await pause(200)
+    assert.deepEqual(states(), ['filling', 'filling', 'filling', 'filling'], 'none waits for another')
+    assert.ok(fills().every(fill => fill > 0), String(fills()))
+    await render('applying', ['applying', 'updated', 'applying', 'queued'])
+    await pause(FILL_MS + 700)
+    assert.deepEqual(states(), ['filling', 'landed', 'filling', 'filling'], 'the quick one lands first')
+    assert.match(flowText(doc), /1 of 4 done/)
+    await render('review', ['updated', 'updated', 'failed', 'queued'])
+    assert.equal(flowStep(doc), 'go', 'the result waits for the icons')
     assert.equal(playing.at(-1), true, 'and so does the Store\'s own update')
-    await watchFor(() => flowStep(doc) !== 'go')
-    assert.deepEqual(seen.map(([name]) => name).filter(name => ['one', 'two', 'three', 'store'].includes(name)), ['one', 'two', 'three'])
-    for (let i = 1; i < 3; i++) assert.ok(seen[i][1] - seen[i - 1][1] >= turnMs(4) - 60, `${seen[i - 1][0]} had its full turn`)
+    await pause(1400)
     assert.match(flowText(doc), /three didn’t update/, 'a problem is shown before the Store\'s own update, never stuck behind it')
     assert.equal(playing.at(-1), false)
   } finally {
@@ -562,7 +559,7 @@ test('the update page shows one step at a time', async () => {
   assert.equal(step({ entries: [entry('a'), asking('b', { decision: 'allowed' })] }).step, 'ready')
   assert.equal(step({ entries: [asking('b', { decision: 'skipped' })] }).step, 'none', 'nothing is left to update')
   assert.equal(step({ entries: [entry('a')], error: 'Refused' }).step, 'stopped')
-  assert.deepEqual(step({ phase: 'submitting', entries: [asking('s', { decision: 'skipped' }), entry('a')] }), { step: 'go', focus: 'a' })
+  assert.deepEqual(step({ phase: 'submitting', entries: [asking('s', { decision: 'skipped' }), entry('a')] }), { step: 'go', focus: null })
   assert.deepEqual(step({ batchId: 'b', entries: [entry('a', 'updated'), entry('b', 'failed')] }), { step: 'problem', focus: 'b' })
   assert.equal(step({ batchId: 'b', entries: [entry('a', 'updated'), entry('b')] }).step, 'ready', 'a release checked again is confirmed again')
   assert.equal(step({ batchId: 'b', entries: [entry('a', 'updated')], error: 'List not refreshed' }).step, 'done')
