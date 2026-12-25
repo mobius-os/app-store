@@ -92,7 +92,10 @@ async function mount(fetchApps, { official = OFFICIAL_ROWS, hidden = false, offi
         if (answer) return answer
       }
       if (community && path.startsWith('/api/community/apps?')) return json(community)
-      if (publications && path.startsWith('/api/community/publications?')) return json({ items: publications() })
+      if (publications && path.startsWith('/api/community/publications?')) {
+        const items = publications()
+        return items ? json({ items }) : json({ detail: 'The Store registry is unavailable.' }, 503)
+      }
       if (path === '/api/apps/uninstalled') { uninstalledReads.push(path); return json([]) }
       // The server batch owner, played by this fixture: it applies each
       // reviewed update through the same install fixture and reports the
@@ -203,11 +206,13 @@ test('Library home says a published app has something new once it changes, witho
   let accepted = listed
   let updatedAt = '2026-12-01T10:00:00Z'
   let reads = 0
+  let down = false
   const view = await mount(async path => (path === '/api/apps/'
     ? json(installed().map(app => ({ ...app, updated_at: updatedAt })))
     : json({ update_available: false })), {
     publications: () => {
       reads += 1
+      if (down) return null
       return [{ local_app_id: 'app:11:voice', status: 'live', community_app_id: 'app_voice', revision_id: 'rev_1', accepted_tree_sha: accepted }]
     },
     communityFetch: path => (path === '/api/community/apps/app_voice'
@@ -218,6 +223,7 @@ test('Library home says a published app has something new once it changes, witho
     await act(async () => doc.querySelector('#st-tab-library').click())
     const status = () => doc.querySelector('[aria-label="Your published apps"] .st-mine-status')?.textContent
     assert.equal(status(), 'Live · Up to date')
+    assert.equal(reads, 1, 'opening the Store reads the publications once')
     const settled = reads
     await view.message()
     assert.equal(reads, settled, 'an event that changed nothing reads nothing again')
@@ -226,6 +232,19 @@ test('Library home says a published app has something new once it changes, witho
     await view.message()
     assert.equal(status(), 'Live · Changes not published yet')
     assert.equal(reads, settled + 1)
+    accepted = listed
+    updatedAt = '2026-12-03T10:00:00Z'
+    await view.message()
+    assert.equal(status(), 'Live · Up to date')
+    // The app changes again, but the registry can't be reached to compare it.
+    down = true
+    updatedAt = '2026-12-04T10:00:00Z'
+    await view.message()
+    assert.equal(status(), 'Live', 'an old answer never says a changed app is up to date')
+    down = false
+    updatedAt = '2026-12-05T10:00:00Z'
+    await view.message()
+    assert.equal(status(), 'Live · Up to date')
   } finally { await view.close() }
 })
 

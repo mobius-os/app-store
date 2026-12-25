@@ -1099,15 +1099,25 @@ export default function App({ appId, token }) {
       const payload = await loadCommunityPublications(token)
       if (isNewest()) showPublications(payload)
     } catch (error) {
-      if (isNewest()) setPublicationStatesError(error?.message || 'Publication status is unavailable right now.')
+      if (!isNewest()) return
+      setPublicationStatesError(error?.message || 'Publication status is unavailable right now.')
+      // The app may have changed since the last answer, so nothing here can
+      // say it is up to date until a read succeeds again.
+      setPublicationStates(current => Object.fromEntries(Object.entries(current)
+        .map(([id, state]) => [id, { ...state, accepted_tree_sha: '' }])))
     }
   }, [token, newestRead, showPublications])
   // A new accepted version of a published app may leave something new to
   // publish. Library's home and Your apps both say so, so the read lives here.
   const publishedVersions = installed.filter(app => publicationStates[app.id])
     .map(app => `${app.id}:${app.updated_at || ''}`).join()
+  // The first versions seen came with the first read; only a change needs another.
+  const readVersionsRef = useRef('')
   useEffect(() => {
-    if (publishedVersions) void refreshPublicationStates()
+    if (!publishedVersions || readVersionsRef.current === publishedVersions) return
+    const changed = readVersionsRef.current !== ''
+    readVersionsRef.current = publishedVersions
+    if (changed) void refreshPublicationStates()
   }, [publishedVersions, refreshPublicationStates])
 
   // A failed read keeps the last known account; see mobiusAccountStatus.
