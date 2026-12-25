@@ -664,20 +664,21 @@ def follow_reviews(dry_run: bool) -> None:
   announced: set[str] = set()
   waiting: set[str] = set()
   looks = 0
-  while looks < (REVIEW_LOOKS if waiting else UNANSWERED_LOOKS):
+  while True:
     before = waiting
     try:
       waiting = notify_reviews(dry_run, announced)
       if not waiting:
         return
     except urllib.error.HTTPError as error:
-      if error.code < 500:  # an older Möbius, or the job's sign-in ran out
+      # An older Möbius, or the job's sign-in ran out. Too many requests passes.
+      if error.code < 500 and error.code != 429:
         return
     except (OSError, ValueError, KeyError):
       pass  # a look that failed says nothing about the review
-    if dry_run:
-      return
     looks = 0 if waiting - before else looks + 1
+    if dry_run or looks >= (REVIEW_LOOKS if waiting else UNANSWERED_LOOKS):
+      return
     time.sleep(REVIEW_LOOK_SECONDS)
 
 
