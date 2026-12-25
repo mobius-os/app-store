@@ -609,17 +609,22 @@ class CommunityUpdateSourceTests(unittest.TestCase):
 class ReviewNotifierTests(unittest.TestCase):
   """The creator hears once what the Store decided about each version."""
 
-  def run_job(self, reviews, storage, sent, *argv, unreachable=(), later=()):
+  def run_job(self, reviews, storage, sent, *argv, unreachable=(), unwritable=0, later=()):
     """`later` is what the Store answers after each wait."""
     answers = iter([reviews, *later])
-    self.waits = []
+    self.waits, failures = [], [None] * unwritable
 
     def request(method, path, body=None, socket_timeout=None):
       if path == "/api/community/publications?limit=100":
         reviews = next(answers, [])
+        if isinstance(reviews, Exception):
+          raise reviews
         return {"items": [{"local_app_id": f"app:{n}", "review": review} for n, review in enumerate(reviews)]}
       if path.endswith("/review-notifications.json"):
         if method == "PUT":
+          if failures:
+            failures.pop()
+            raise urllib.error.URLError("timed out")
           storage["reviews"] = body
         elif "reviews" not in storage:
           raise urllib.error.HTTPError(path, 404, "Not Found", {}, None)
@@ -671,12 +676,31 @@ class ReviewNotifierTests(unittest.TestCase):
     ])
     self.assertEqual(self.waits, [notifier.REVIEW_LOOK_SECONDS] * 2)
 
-  def test_the_wait_for_a_review_ends(self):
-    waiting = [self.review("in_review")]
-    self.run_job(waiting, {}, sent := [], later=[waiting] * 99)
-    self.assertEqual((sent, len(self.waits)), ([], notifier.REVIEW_LOOKS - 1))
-    self.run_job(waiting, {}, sent, "--dry-run", later=[waiting] * 99)
+  def test_the_wait_ends_an_hour_after_the_last_version(self):
+    first, second = self.review("in_review"), self.review("in_review", "2.0.0")
+    self.run_job([first], {}, sent := [], later=[[first]] * 9 + [[first, second]] * 99)
+    self.assertEqual((sent, len(self.waits)), ([], 10 + notifier.REVIEW_LOOKS))
+    self.run_job([first], {}, sent, "--dry-run", later=[[first]] * 99)
     self.assertEqual(self.waits, [])
+
+  def test_a_failed_look_does_not_end_the_wait_or_repeat_a_notice(self):
+    down, waiting, approved = urllib.error.URLError("timed out"), self.review("in_review", "2.0.0"), self.review("approved")
+    for unwritable in (0, 3):
+      storage, sent = {}, []
+      self.run_job([waiting], storage, sent, unwritable=unwritable, later=[down, [approved, waiting], [approved, waiting], down, [approved]])
+      self.assertEqual([push["title"] for push in sent], ["Pocket List 1.1.0 is live in the Store"])
+    # The first look finds nothing out, so there is nothing to wait for.
+    self.run_job(down, {}, sent := [], later=[[approved]])
+    self.assertEqual((sent, self.waits), ([], []))
+
+  def test_updates_are_checked_before_the_wait(self):
+    order = []
+    with mock.patch.object(notifier, "notify_updates", side_effect=lambda dry_run: order.append(len(self.waits))):
+      self.run_job([self.review("in_review")], {}, [], later=[[self.review("approved")]])
+    self.assertEqual((order, len(self.waits)), ([0], 1))
+    with mock.patch.object(notifier, "notify_updates", side_effect=urllib.error.URLError("timed out")):
+      self.run_job([self.review("in_review")], {}, sent := [], later=[[self.review("approved")]])
+    self.assertEqual(len(sent), 1)
 
   def test_going_back_to_a_version_or_a_failed_notice_repeats_nothing(self):
     storage, sent = {}, []

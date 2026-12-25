@@ -613,24 +613,12 @@ def already_notified(state_path):
   return {str(item) for item in remembered} if isinstance(remembered, list) else set()
 
 
-def notify_reviews(dry_run: bool) -> None:
+def notify_reviews(dry_run: bool, announced: set[str]) -> set[str]:
   """One push for each version of the owner's apps the Store approved or not.
-
-  The Store also starts this job when it publishes a version. Most reviews take
-  minutes, so it stays for up to an hour while one is running.
-  """
-  for look in range(REVIEW_LOOKS):
-    if look:
-      time.sleep(REVIEW_LOOK_SECONDS)
-    if not announce_reviews(dry_run) or dry_run:
-      return
-
-
-def announce_reviews(dry_run: bool) -> bool:
-  """Announce what was decided; whether a version still waits for its review."""
+  Answers the versions that still wait for their review."""
   items = (request("GET", "/api/community/publications?limit=100") or {}).get("items") or []
   reviews = [item.get("review") or {} for item in items]
-  waiting = any(review.get("status") == "in_review" for review in reviews)
+  waiting = {review["commit_sha"] for review in reviews if review.get("status") == "in_review"}
   decided = {
     f"{review['commit_sha']}:{review['status']}": review
     for review in reviews
@@ -642,7 +630,8 @@ def announce_reviews(dry_run: bool) -> bool:
   state_path = f"/api/storage/apps/{APP_ID}/store/{REVIEW_STATE}"
   notified = already_notified(state_path)
   if notified is None:
-    return waiting
+    raise OSError("the versions announced before can't be read")
+  notified |= announced
   target = f"/shell/?app={APP_ID}&intent=yours"
   for key in sorted(decided.keys() - notified):
     review = decided[key]
@@ -659,6 +648,7 @@ def announce_reviews(dry_run: bool) -> bool:
       print(json.dumps(payload, indent=2))
     else:
       request("POST", "/api/notifications/send", payload)
+      announced.add(key)
       notified.add(key)
       request("PUT", state_path, {"notified": sorted(notified)})
   return waiting
@@ -686,36 +676,32 @@ def notify_invites(dry_run: bool) -> None:
   request("PUT", state_path, {"notified": sorted(invite["id"] for invite in pending)})
 
 
-def main() -> int:
-  global APP_ID
-  parser = argparse.ArgumentParser()
-  parser.add_argument("app_id", nargs="?", default=APP_ID)
-  parser.add_argument("--dry-run", action="store_true")
-  args = parser.parse_args()
-  APP_ID = str(args.app_id or APP_ID)
-  if not TOKEN or not APP_ID:
-    return 0
-  for notify in (notify_invites, notify_reviews):
-    try:
-      notify(args.dry_run)
-    except (OSError, ValueError, urllib.error.HTTPError):
-      pass
+def look_at_reviews(dry_run: bool, announced: set[str], before: set[str]) -> set[str]:
+  """``notify_reviews``, where a look that failed says nothing new."""
   try:
-    generation, listings = claim_library_updates(args.dry_run)
+    return notify_reviews(dry_run, announced)
+  except (OSError, ValueError, KeyError, urllib.error.HTTPError):
+    return before
+
+
+def notify_updates(dry_run: bool) -> None:
+  """Check every installed app, and one push for each new set of updates."""
+  try:
+    generation, listings = claim_library_updates(dry_run)
   except (OSError, ValueError, urllib.error.HTTPError):
     generation, listings = None, {}
   try:
     present, checked = check_installed_apps(listings)
   except (OSError, ValueError, urllib.error.HTTPError):
-    return 0
+    return
   if generation is not None:
     try:
-      report_library_updates(generation, present, checked, args.dry_run)
+      report_library_updates(generation, present, checked, dry_run)
     except (OSError, ValueError, urllib.error.HTTPError):
       pass
   updates = available_updates(checked)
   if not updates:
-    return 0
+    return
   signature = hashlib.sha256(json.dumps(updates, sort_keys=True).encode()).hexdigest()
   state_path = f"/api/storage/apps/{APP_ID}/store/update-notification.json"
   try:
@@ -723,7 +709,7 @@ def main() -> int:
   except urllib.error.HTTPError as error:
     previous = {} if error.code == 404 else None
   if previous is None or previous.get("signature") == signature:
-    return 0
+    return
   count = len(updates)
   names = ", ".join(item["name"] for item in updates[:3])
   if count > 3:
@@ -746,11 +732,40 @@ def main() -> int:
       },
     ],
   }
-  if args.dry_run:
+  if dry_run:
     print(json.dumps(payload, indent=2))
-    return 0
+    return
   request("POST", "/api/notifications/send", payload)
   request("PUT", state_path, {"signature": signature, "updates": updates})
+
+
+def main() -> int:
+  global APP_ID
+  parser = argparse.ArgumentParser()
+  parser.add_argument("app_id", nargs="?", default=APP_ID)
+  parser.add_argument("--dry-run", action="store_true")
+  args = parser.parse_args()
+  APP_ID = str(args.app_id or APP_ID)
+  if not TOKEN or not APP_ID:
+    return 0
+  try:
+    notify_invites(args.dry_run)
+  except (OSError, ValueError, urllib.error.HTTPError):
+    pass
+  announced: set[str] = set()
+  waiting = look_at_reviews(args.dry_run, announced, set())
+  try:
+    notify_updates(args.dry_run)
+  except (OSError, ValueError, urllib.error.HTTPError):
+    pass
+  # The Store also starts this job when it publishes a version, and most reviews
+  # take minutes. So it stays while one is running, for an hour after the last
+  # version came in; a later decision is announced by the next run.
+  looks = 0
+  while waiting and looks < REVIEW_LOOKS and not args.dry_run:
+    time.sleep(REVIEW_LOOK_SECONDS)
+    before, waiting = waiting, look_at_reviews(False, announced, waiting)
+    looks = 0 if waiting - before else looks + 1
   return 0
 
 
