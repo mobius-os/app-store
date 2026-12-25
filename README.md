@@ -97,8 +97,9 @@ See Möbius ticket 061 for the bootstrap details.
 ## Where the apps come from
 
 Every app in the Store, ours and everyone else's, comes from the Store's server
-(`mobius.you`), which Möbius reaches through `/api/community/apps`. Nothing here
-lists apps by hand. A job on the server's side reads each `mobius-os/app-*`
+(`mobius.you`), which Möbius reaches through `/api/community/apps`. Only Atlas
+is listed by hand, in `unlisted-official-apps.json`, until the server accepts the
+license of its data. A job on the server's side reads each `mobius-os/app-*`
 repository and lists it, so our own apps do not go through publishing.
 
 `domain.js` recognises our own apps by their verified repository

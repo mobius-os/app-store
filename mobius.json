@@ -43,7 +43,7 @@
   "source_files": [
     "constants.js",
     "catalog.json",
-    "official-facts.json",
+    "unlisted-official-apps.json",
     "theme.js",
     "domain.js",
     "api.js",
