@@ -3111,7 +3111,7 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
   .st-facts { margin-top: 20px; }
 }
 
-/* Library's cover and the update flow run up behind the Store header, like an
+/* Library's cover runs up behind the Store header, like an
    app page, and behind the tabs, also where the shell keeps its own bar and
    the Store has none. The bar behind the header fades in once the page scrolls. */
 .st-overbar { height: calc(var(--st-head, 0px) + var(--st-strip) + 18px); }
@@ -3168,8 +3168,6 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
 .st-up-pill[data-kind="done"]:disabled, .st-up-pill:has(.st-fillp) { opacity: 1; cursor: default; }
 :is(.st-flow-main, .st-flow-quiet, .st-up-pill):disabled { opacity: .5; cursor: default; }
 .st-up-pill:is([data-kind="done"], [data-kind="busy"]):disabled { opacity: 1; }
-.st-flow-main:has(.st-fillp) { pointer-events: none; }
-.st-flow-main:disabled:has(.st-fillp) { opacity: 1; }
 :is(.st-flow-main, .st-flow-quiet, .st-up-pill):not(:disabled):active { transform: scale(.96); }
 :is(.st-flow-main, .st-flow-quiet, .st-up-pill, .st-flow-more, .st-lib-row-open, .st-lib-needsline):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (hover: hover) {
@@ -3222,9 +3220,10 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
 .st-lib-placehead h2 { flex: 1; margin: 0; font: 700 var(--t-heading)/1.25 var(--font); letter-spacing: -.02em; }
 
 /* Updates: a headline, one button, and rows that open to say what changed. */
-.st-up { padding-bottom: 24px; }
-.st-up-head { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin: 6px 0 12px; }
+.st-up { position: relative; padding-bottom: 24px; }
+.st-up-head { display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 36px; margin: 6px 0 12px; }
 .st-up-head h2 { margin: 0; font: 700 var(--t-heading)/1.25 var(--font); letter-spacing: -.02em; }
+.st-up-head p { max-width: 62ch; margin: 5px 0 0; color: var(--muted); font-size: var(--t-small); line-height: 1.45; }
 .st-up-list { grid-auto-flow: dense; }
 .st-up-item { display: contents; }
 .st-up-chevron { flex: none; margin-left: 3px; color: var(--muted); vertical-align: -2px; transition: transform .2s; }
@@ -3234,10 +3233,6 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
 .st-up-more :is(li, p) { max-width: 70ch; margin: 0; padding: 4px 0; color: var(--muted); font-size: var(--t-body); line-height: 1.45; }
 .st-up-more p { margin-bottom: 10px; }
 .st-up h3 { margin: 24px 0 0; font: 600 var(--t-body)/1.3 var(--font); }
-.st-up-fixing { margin-top: 8px; }
-.st-up-fixing + .st-up-head { margin-top: 28px; }
-.st-up-fixing h2 { margin: 6px 0 0; font: 700 var(--t-heading)/1.25 var(--font); letter-spacing: -.02em; }
-.st-up-fixing p { max-width: 62ch; margin: 5px 0 6px; color: var(--muted); font-size: var(--t-small); line-height: 1.45; }
 /* Möbius at work: one line at a time, with a soft light passing over it. */
 .st-lines { display: grid; min-width: 0; color: var(--muted); }
 .st-lines > [aria-hidden] {
@@ -3249,90 +3244,22 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
 @keyframes st-line-in { from { opacity: 0; transform: translateY(70%); } }
 @keyframes st-line-out { to { opacity: 0; transform: translateY(-70%); } }
 @keyframes st-line-light { from { background-position: 100% 0; } to { background-position: 0 0; } }
-.st-flow-say > .st-lines { justify-items: center; margin-top: 8px; font-size: var(--t-body); font-weight: 600; }
 .st-up-since { margin-left: 8px; color: var(--muted); font-size: var(--t-small); font-style: normal; font-weight: 400; font-variant-numeric: tabular-nums; }
 .st-up-note > b > i { margin-left: 8px; color: var(--muted); font-size: var(--t-small); font-style: normal; font-weight: 400; }
 .st-up-note > .st-lines { margin: 2px 0 6px; font-size: var(--t-small); font-weight: 600; }
-.st-up-fixing li { display: flex; align-items: center; gap: 14px; min-height: 74px; }
-.st-up-fixing .st-icon-wrap { width: 52px; height: 52px; flex: none; border-radius: 13px; }
 .st-lib-allset { padding: 60px 16px 70px; text-align: center; }
 .st-lib-allset h2 { margin: 14px 0 4px; font: 700 var(--t-title)/1.15 var(--font); letter-spacing: -.03em; }
 .st-lib-allset p { margin: 0; text-wrap: balance; color: var(--muted); font-size: var(--t-body); }
 
-/* Updating, on the page: icons above, one sentence and one button below. The
-   page takes a soft colour from the app it is talking about. */
-@property --flow-tone { syntax: "<color>"; inherits: true; initial-value: transparent; }
-.st-root > .st-scroll[data-cover="flow"] { position: relative; isolation: isolate; padding-top: calc(16px + var(--over)); }
-.st-scroll.is-library > .st-flow-wash {
-  position: absolute; z-index: -1; inset: 0 0 auto; max-width: none; height: min(640px, 100%); pointer-events: none; transition: --flow-tone .7s ease;
-  background: linear-gradient(
-    light-dark(color-mix(in srgb, var(--flow-tone) 30%, var(--bg)), color-mix(in srgb, var(--flow-tone) 62%, var(--bg))),
-    light-dark(color-mix(in srgb, var(--flow-tone) 14%, var(--bg)), color-mix(in srgb, var(--flow-tone) 34%, var(--bg))) 45%, var(--bg));
-}
-.st-flow { padding-bottom: 32px; }
-/* The icons take the room the words leave: every step fits the screen, and
-   everything in them scales with the space (--u is one design pixel). */
-.st-flow-icons { position: relative; height: 270px; margin-inline: -16px; overflow: hidden; container-type: size; }
-.st-flow-icon {
-  --u: min(1px, 100cqh / var(--flow-h, 270)); --s: calc(var(--u) * var(--flow-icon, 156));
-  position: absolute; left: 50%; top: 50%; width: var(--s); height: var(--s); margin: calc(var(--s) / -2);
-  transition: transform .65s cubic-bezier(.22, 1.2, .36, 1), opacity .45s;
-}
-.st-flow-icon > span { position: absolute; inset: 0; border-radius: 22%; background: center / contain no-repeat; }
-.st-root .st-flow-icon :is(.st-icon-wrap, .st-icon-img) { width: 100%; height: 100%; }
-.st-root .st-flow-icon .st-icon-wrap { border-radius: 22%; background: none; box-shadow: none; }
-.st-root .st-flow-icon .st-icon-loading { background: none; border-color: transparent; animation: none; }
-.st-flow-icon .st-icon-letter { font-size: var(--t-display); }
-.st-flow-empty { opacity: 0; filter: grayscale(1) brightness(.62); }
-.st-flow-icon:not([data-state="full"]) .st-flow-empty { opacity: .75; }
-.st-flow-icon[data-state="empty"] .st-flow-full { clip-path: inset(100% 0 0); }
-/* Every app at once (see useFill): each fills from the bottom up, then pops. */
-.st-flow-icon[data-state="filling"] .st-flow-full { clip-path: inset(calc((1 - var(--fill, 0)) * 100%) 0 0); }
-/* With Möbius: in full colour, breathing, while the others go on. */
-.st-flow-icon[data-state="fixing"] .st-flow-full { animation: st-flow-breathe 2.6s ease-in-out infinite; }
-.st-flow-icon[data-state="landed"] { animation: st-flow-pop .45s cubic-bezier(.3, 1.6, .5, 1); }
-.st-flow-icon > .st-flow-tick {
-  inset: auto -7% -7% auto; display: grid; place-items: center; width: 36%; height: 36%; border-radius: 50%;
-  background: var(--st-primary); color: var(--st-on-primary); animation: st-flow-tick .3s .1s cubic-bezier(.3, 1.6, .5, 1) both;
-}
-/* Room for the icons to fly in from the list. */
-.st-flow-icons:is(.is-check, .is-ready) { z-index: 2; overflow: visible; }
-.st-flow-more:disabled { opacity: 0; }
-@keyframes st-flow-tick { from { opacity: 0; scale: .3; } }
-@keyframes st-flow-breathe { 50% { opacity: .5; } }
-@keyframes st-flow-pop { 40% { scale: 1.12; } }
+/* What an update asks, with its buttons. */
 @keyframes st-flow-rise { from { opacity: 0; transform: translateY(10px); } }
-.st-flow-words { animation: st-flow-rise .35s ease both; }
-.st-flow-say { max-width: 520px; margin: 0 auto; text-align: center; }
-.st-flow-say h2 { margin: 0; font: 700 var(--t-title)/1.15 var(--font); letter-spacing: -.03em; text-wrap: balance; }
-.st-flow-say h2:focus { outline: none; }
-.st-flow-say > p { max-width: 42ch; margin: 10px auto 0; font-size: var(--t-body); line-height: 1.5; text-wrap: balance; }
-.st-flow-say > p.is-why { color: color-mix(in srgb, var(--text) 74%, transparent); }
-.st-flow-say > p.st-flow-count { margin-top: 6px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.st-flow-say > p.is-note { animation: st-flow-rise .35s ease both; display: -webkit-box; min-height: 3em; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.st-flow-say > small { display: block; margin-top: 12px; color: color-mix(in srgb, var(--text) 70%, transparent); font-size: var(--t-small); }
-.st-flow-mark { display: block; margin: 0 auto 8px; animation: st-flow-pop .5s ease; }
 .st-flow-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; margin-top: 22px; }
 .st-flow-more { min-height: 44px; padding: 0 12px; border: 0; border-radius: 8px; background: none; color: color-mix(in srgb, var(--text) 74%, transparent); font: 600 var(--t-small) var(--font); cursor: pointer; }
-.st-flow-more { margin-top: 4px; transition: opacity .3s; }
 .st-flow-access { max-width: 520px; margin: 12px auto 0; text-align: left; }
 .st-flow-access > * { margin: 0; }
 .st-root .st-flow-access :is(.st-capability-change, .st-capability-state, .st-capability-diff-row, .st-capability-full-access, .st-capability-full-access summary) { padding-inline: 0; border: 0; border-radius: 0; background: none; }
 .st-root .st-flow-access :is(.st-capability-change, .st-capability-state) { color: var(--muted); }
 .st-flow-access .st-capability-full-access > .st-capability-list { padding: 0; }
-.st-flow-details, .st-flow-problems { max-width: 620px; margin: 26px auto 0; }
-.st-flow-detail { display: flex; gap: 14px; padding: 14px 0; }
-.st-flow-detail > div { flex: 1; min-width: 0; }
-.st-flow-detail h3 { margin: 0 0 4px; font: 600 var(--t-body)/1.3 var(--font); }
-.st-flow-detail :is(p, li) { margin: 0; padding: 3px 0; color: var(--muted); font-size: var(--t-small); line-height: 1.45; }
-.st-flow-detail > div > ul { margin: 0; padding: 0; list-style: none; }
-.st-flow-detail summary { min-height: 44px; padding: 12px 0; color: var(--text); font: 600 var(--t-small) var(--font); cursor: pointer; }
-.st-flow-detail-icon { flex: none; width: 44px; height: 44px; }
-.st-root .st-flow-detail-icon .st-icon-wrap { width: 44px; height: 44px; border-radius: 11px; }
-.st-flow-problem { display: flex; align-items: center; gap: 14px; min-height: 74px; padding: 8px 0; }
-.st-flow-problem > span:nth-child(2) { flex: 1; min-width: 0; }
-.st-flow-problem b { display: block; font-weight: 600; }
-.st-flow-problem i { display: block; color: var(--muted); font-size: var(--t-small); font-style: normal; line-height: 1.4; }
 @media (max-width: 1000px) { .st-lib-rows, .st-up-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 680px) {
   .st-lib-rows, .st-up-list { grid-template-columns: minmax(0, 1fr); gap: 0; }
@@ -3340,22 +3267,9 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
   .st-lib-hero .st-cover:is(.is-art, .is-icon) { height: calc(326px + var(--over)); }
   .st-lib-hero .st-cover-icon { left: 50%; right: auto; top: calc(12px + var(--over)); width: 160px; height: 160px; transform: translateX(-50%); }
   .st-lib-hero-text { inset: auto 0 12px; }
-  .st-root > .st-scroll[data-cover="flow"] { padding-top: calc(8px + var(--over)); }
-  /* The step fills the screen between the tabs and the bottom bar, with its
-     buttons at the bottom, under the thumb. */
-  .st-root > .st-scroll[data-cover="flow"] { display: flex; flex-direction: column; padding-bottom: 0; }
-  .st-scroll[data-cover="flow"] > :has(> .st-flow), .st-flow { display: flex; flex-direction: column; flex: 1 0 auto; }
-  .st-flow { padding-bottom: 0; --flow-h: 220; --flow-icon: 132; }
-  .st-flow-icons { flex: 1 0 104px; height: auto; max-height: 270px; }
-  .st-flow:has(.st-flow-access, .st-flow-details, .st-flow-problems) .st-flow-icons { flex: none; height: 104px; }
-  .st-flow-words { flex: none; margin-bottom: auto; }
-  .st-flow > .st-flow-actions { position: sticky; bottom: 0; z-index: 3; margin: 14px 0 0; padding: 10px 0 18px; }
-  .st-flow:has(.st-flow-access, .st-flow-details, .st-flow-problems) > .st-flow-actions { margin-inline: -16px; padding-inline: 16px; background: linear-gradient(transparent, var(--bg) 34%); }
-  .st-flow-say > p { margin-top: 8px; line-height: 1.42; }
-  .st-flow-say > p.is-why { font-size: var(--t-small); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .st-flow-icon, .st-flow-full, .st-flow-tick, .st-flow-words, .st-flow-say > p.is-note, .st-flow-mark, .st-flow-wash, .st-up-more, .st-up-note, .st-lines > .is-now { transition: none !important; animation: none !important; }
+  .st-up-more, .st-up-note, .st-lines > .is-now { transition: none !important; animation: none !important; }
   .st-lines > .is-past { display: none; }
 }
 `

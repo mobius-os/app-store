@@ -122,6 +122,20 @@ export function historyRestartReviewed(entry) {
     && entry.prepared.capabilityReview?.preview?.capability_digest)
 }
 
+// One app's part of a review it may share with others: each app finishes, fails
+// or goes to Möbius on its own, whatever the rest still does. `lost`: nobody
+// knows yet whether the whole submission started.
+export function reviewOf(review, itemId, { lost = false } = {}) {
+  const entry = review?.entries.find(entry => entry.item.id === itemId)
+  if (!entry) return null
+  if (lost && entry.status === 'ready') return { ...review, phase: 'submitting', error: '', entries: [entry] }
+  const over = updateBatchBusy(review) && (FINISHED_ENTRY_STATUSES.includes(entry.status) || entry.status === 'history_restart')
+  if (!over) return { ...review, entries: [entry] }
+  // Möbius gets a second chance at a blocked one when the others are done.
+  const waits = entry.status === 'conflict' && !entry.resolver
+  return { ...review, phase: 'review', error: '', entries: [waits ? { ...entry, handing: true } : entry] }
+}
+
 export function batchProgress(entries = []) {
   return {
     finished: entries.filter(entry => FINISHED_ENTRY_STATUSES.includes(entry.status)).length,
@@ -159,7 +173,8 @@ export async function startFixes(ids, resolve) {
 function errorFields(error, fallback) {
   const errorCode = typeof error?.code === 'string' ? error.code : null
   return {
-    error: error?.message || fallback,
+    // A browser's own words for a lost connection say nothing to the owner.
+    error: error instanceof TypeError && !error.status ? 'The connection was lost.' : error?.message || fallback,
     errorCode,
     historyRestart: errorCode === HISTORY_RESTART_CODE ? historyRestartOf(error?.detail?.history_restart) : null,
     // No HTTP status means the request never got an answer: a network
@@ -340,6 +355,7 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
   }
   async function confirm() {
     if (!idle()) return
+    asked = true
     const approved = state.entries.filter(entry => entry.status === 'ready' && entry.decision !== 'skipped')
     // Wider access is never confirmed along with the rest: each has its own yes.
     if (!approved.length || approved.some(needsQuestion)) return
@@ -453,6 +469,12 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
     // A submission whose outcome is unknown (its answer was lost).
     get uncertain() { return uncertain },
     check, confirm,
+    // Takes one app out, to go on in a review of its own.
+    take(itemId) {
+      const taken = state.entries.filter(entry => entry.item.id === itemId)
+      emit({ entries: state.entries.filter(entry => entry.item.id !== itemId) })
+      return taken
+    },
     // The owner's answer to one app's access question: 'allowed' or
     // 'skipped'. A skipped app stays out of the confirmed batch. A new check
     // makes a new entry, so a changed release is asked about again.

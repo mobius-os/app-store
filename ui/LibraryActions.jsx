@@ -3,7 +3,8 @@ import { Check } from '@openai/apps-sdk-ui/components/Icon'
 import { ProgressFill } from './ProgressFill.jsx'
 
 // One app's Update, wherever the app is listed. `state` comes from
-// updateState (UpdateReviewModal.jsx), whose UpdateNote says the rest.
+// updateState (UpdateReviewModal.jsx), whose UpdateNote says the rest. Update
+// all fills every row's button at once.
 const DONE_MS = 2600
 
 // Möbius is on it: small talk in place of a spinner. The lines are for company
@@ -76,6 +77,7 @@ export function UpdateButton({ name, state, disabled = false, onUpdate, onSettle
     return () => clearTimeout(timer)
   }, [done])
   if (!state || state.kind === 'ask' || state.kind === 'fixing') return null
+  if (state.kind === 'warned') return <button type="button" className={`st-up-pill ${className}`} onClick={onSettled} aria-label={`Close the note about ${name}`}>OK</button>
   const busy = state.kind === 'busy'
   const label = state.kind === 'failed' ? state.label || 'Try again' : 'Update'
   return (

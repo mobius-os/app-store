@@ -14,7 +14,7 @@ import { listingHero } from './Spotlight.jsx'
 import { SectionHead } from './StoreSections.jsx'
 import { SharedAccessRemoved } from './PrivateInvites.jsx'
 import { FixChatButton, UpdateButton, WorkingLines, workingFor } from './LibraryActions.jsx'
-import { ASKING_TITLE, FIXING_TITLE, PAUSED_TITLE, UpdateNote, fixingReason, rememberIcons } from './UpdateReviewModal.jsx'
+import { ASKING_TITLE, FIXING_TITLE, PAUSED_TITLE, UpdateNote, fixTitle, fixingReason } from './UpdateReviewModal.jsx'
 import { sharedByText } from '../private-sharing.js'
 import { offersNewHistory } from '../update-batch.js'
 import { useGlide } from './glide.js'
@@ -207,7 +207,7 @@ export function LibraryHero({ item, lifecycleById, token, onInk, onTone, onOpen 
 }
 
 // `restart`: the app started its code over, so the update asks first.
-const UPDATE_SUBS = { busy: 'Updating', done: 'Up to date', fixing: FIXING_TITLE, ask: 'Asks for more access', restart: 'Needs your OK', failed: 'Didn’t update' }
+const UPDATE_SUBS = { busy: 'Updating', done: 'Up to date', warned: 'Up to date', fixing: FIXING_TITLE, ask: 'Asks for more access', restart: 'Needs your OK', failed: 'Didn’t update' }
 const updateSub = state => UPDATE_SUBS[state?.kind === 'ask' && offersNewHistory(state.entry) ? 'restart' : state?.kind]
 
 function AppRow({ item, lifecycleById, route, update, shared, token, onOpen, onPage, onUninstall }) {
@@ -215,7 +215,7 @@ function AppRow({ item, lifecycleById, route, update, shared, token, onOpen, onP
   const name = nameOf(item)
   const opened = relativeDay(app?.last_opened_at)
   const fix = update?.state.kind === 'fixing' ? update.fix : null
-  const status = fix?.asking ? ['needs', 'Needs your answer'] : fix?.paused ? [undefined, PAUSED_TITLE] : updateSub(update?.state) ? [['done', 'fixing'].includes(update.state.kind) ? undefined : 'update', updateSub(update.state)]
+  const status = fix?.asking ? ['needs', 'Needs your answer'] : fix?.paused ? [undefined, PAUSED_TITLE] : updateSub(update?.state) ? [['done', 'warned', 'fixing'].includes(update.state.kind) ? undefined : 'update', updateSub(update.state)]
     : update?.state.kind === 'ready' || route?.category === 'update' ? ['update', 'Update ready']
       : route?.category === 'needs' ? ['needs', needsYouReason(lifecycleById.get(item.id)) || 'Needs your attention']
       : null
@@ -292,34 +292,47 @@ export function LibraryHome({
 
 const changeCount = count => `${count} ${count === 1 ? 'change' : 'changes'}`
 
-// One waiting update: tapping the row says what changed, its button updates it
-// right here.
-function UpdateRow({ id, name, icon, version, changes, blocked, update, open, onToggle }) {
+// One update: tapping the row says what changed, its button updates it right
+// here, so the row itself stays as it is. An app Möbius has in hand keeps its
+// place and says what goes on.
+function UpdateRow({ id, name, icon, version, changes, blocked, update, open, onToggle, onCheck, checking }) {
   const items = changes?.items || []
-  const sub = updateSub(update?.state) || [items.length ? changeCount(items.length) : version ? `Version ${version}` : 'New version', shortDate(changes?.date)]
-    .filter(Boolean).join(' · ')
+  const { state } = update || {}
+  const fix = state?.kind === 'fixing' ? update.fix || {} : null
+  const working = fix && !fix.asking && !fix.paused
+  const sub = fix ? fix.asking ? 'Needs your answer' : fix.paused ? 'Not finished yet' : null
+    : state?.sub || (['busy', 'done'].includes(state?.kind) ? null : updateSub(state)) || [items.length ? changeCount(items.length) : version ? `Version ${version}` : 'New version', shortDate(changes?.date)]
+      .filter(Boolean).join(' · ')
   return (
     <div className="st-up-item" data-open={open || undefined}>
       <div className="st-up-row" data-library-item={id} data-glide={id} tabIndex={-1}>
         <button type="button" className="st-lib-row-open" aria-expanded={open} aria-controls={`st-up-${id}`} onClick={() => onToggle(id)}>
           {icon}
           <span className="st-lib-row-copy">
-            <span className="st-lib-row-name">{name}</span>
-            <span className="st-lib-row-sub">{sub}<ChevronRight className="st-up-chevron" width={14} height={14} aria-hidden="true" /></span>
+            <span className="st-lib-row-name">{name}{working && fix.at ? <i className="st-up-since">{workingFor(fix.at)}</i> : null}</span>
+            <span className="st-lib-row-sub" data-status={fix?.asking ? 'needs' : undefined}>
+              {working ? <WorkingLines /> : <>{sub}<ChevronRight className="st-up-chevron" width={14} height={14} aria-hidden="true" /></>}
+            </span>
           </span>
         </button>
         <UpdateButton name={name} {...update} />
-        <UpdateNote name={name} inRow {...update} />
+        {fix ? <FixChatButton name={name} fix={fix} onOpen={update.onOpenFix} /> : <UpdateNote name={name} inRow {...update} />}
       </div>
       {open ? (
         <div className="st-up-more" id={`st-up-${id}`}>
-          {blocked ? <p>You changed this app yourself, so Möbius will fit the update around your changes.</p> : null}
+          {fix ? <p>{fixingReason([fix])} Your version keeps working meanwhile.</p>
+            : blocked ? <p>You changed this app yourself, so Möbius will fit the update around your changes.</p> : null}
           {items.length ? (
             <ul>
               {items.slice(0, 3).map((text, index) => <li key={index}>{text}</li>)}
               {items.length > 3 ? <li>and {items.length - 3} more</li> : null}
             </ul>
-          ) : blocked ? null : <p>{changes ? 'The list of changes can’t be read right now.' : 'Reading what changed…'}</p>}
+          ) : blocked || fix ? null : <p>{changes ? 'The list of changes can’t be read right now.' : 'Reading what changed…'}</p>}
+          {onCheck && state?.kind === 'ready' && !blocked ? (
+            <button type="button" className="st-lib-go" disabled={checking} onClick={onCheck}>
+              {checking ? 'Opening a chat…' : 'Have an agent check it first'}<ChevronRight width={16} height={16} aria-hidden="true" />
+            </button>
+          ) : null}
         </div>
       ) : null}
     </div>
@@ -353,82 +366,77 @@ function useUpdateSource(item, lifecycle, check, update) {
   return kept.current
 }
 
-// Apps Möbius has in hand. What waits for the owner's answer comes before
-// everything else on the page; the rest works on below it.
-function FixingList({ id, title, text, rows, as: Heading, onOpenFix }) {
-  if (!rows.length) return null
-  return (
-    <section className="st-up-fixing" aria-labelledby={id}>
-      <Heading id={id}>{title}</Heading>
-      <p>{text}</p>
-      <ul className="st-up-list">
-        {rows.map(({ id: rowId, icon, name, fix }) => (
-          <li key={rowId} data-glide={rowId}>
-            {icon}
-            <span className="st-lib-row-copy">
-              <span className="st-lib-row-name">{name}{fix?.at && !fix.asking && !fix.paused ? <i className="st-up-since">{workingFor(fix.at)}</i> : null}</span>
-              <span className="st-lib-row-sub" data-status={fix?.asking ? 'needs' : undefined}>{fix?.asking ? 'Needs your answer' : fix?.paused ? 'Not finished yet' : <WorkingLines />}</span>
-            </span>
-            <FixChatButton name={name} fix={fix} onOpen={onOpenFix} />
-          </li>
-        ))}
-      </ul>
-    </section>
-  )
+// What the page is about right now, from what each row is doing.
+function updatesHeading(updates) {
+  const of = (...kinds) => updates.filter(update => kinds.includes(update?.state.kind))
+  const apps = count => `${count} ${count === 1 ? 'app' : 'apps'}`
+  const busy = of('busy').length
+  const ready = of('ready', 'failed').length
+  if (busy && !of('ready').length) return { title: `Updating ${apps(busy)}` }
+  if (ready) return { title: `${ready} ${ready === 1 ? 'update' : 'updates'} ready`, all: ready }
+  const asks = of('ask').length
+  if (asks) return { title: `${apps(asks)} ${asks === 1 ? 'needs' : 'need'} your answer` }
+  const fixes = of('fixing').map(update => update.fix)
+  if (!fixes.length) return { title: 'You’re all set' }
+  const one = fixes.find(fix => fix?.asking) || fixes.find(fix => !fix?.paused) || fixes[0]
+  return { title: fixTitle(one), text: one?.asking ? 'Your version keeps working meanwhile.'
+    : one?.paused ? 'Open the chat when you want Möbius to go on. Your version keeps working meanwhile.'
+      : `${fixingReason(fixes)} If it has a question, it waits in the chat.` }
 }
 
 export function LibraryUpdates({
-  items, lifecycleById, updateChecks, updateFor, self = null, selfUpdate = null, fixing = [], appId, token, count, disabled = false, openId = null,
-  onUpdateAll, batches, onOpenBatch, onOpenFix, allSet,
+  items, lifecycleById, updateChecks, updateFor, self = null, selfUpdate = null, appId, token, disabled = false, openId = null,
+  onUpdateAll, lost = null, onResend, onCheck, checkingId = null, allSet,
 }) {
   const [open, setOpen] = useState(openId)
   const glideRef = useGlide()
   useEffect(() => { if (openId) setOpen(openId) }, [openId])
   const toggle = id => setOpen(current => (current === id ? null : id))
   const checkOf = item => updateChecks?.[lifecycleById.get(item.id)?.installedApp?.id]
-  const widens = item => checkOf(item)?.accessChange === 'widens' || !!updateFor(item)?.asks
+  // Known before anything starts, so no row changes places while it updates.
+  const widens = item => checkOf(item)?.accessChange === 'widens'
   const selfWidens = self?.accessChange === 'widens'
-  const unknown = batches.filter(batch => batch.phase === 'unknown')
+  const rows = items.map(item => ({ item, update: updateFor(item) }))
+  const updates = [...(self ? [selfUpdate] : []), ...rows.map(row => row.update)]
+  // One question at a time; the next one opens once this one is answered.
+  const asking = updates.find(update => update?.state.kind === 'ask')
+  const turn = update => (update && update !== asking && update.state.kind === 'ask' ? { ...update, waits: true } : update)
   const group = asksMore => {
-    const rows = items.filter(item => widens(item) === asksMore)
+    const own = rows.filter(row => widens(row.item) === asksMore)
+      // A question Möbius has comes first: only the owner can move it on.
+      .sort((a, b) => Number(!!b.update?.fix?.asking) - Number(!!a.update?.fix?.asking))
     const store = self && selfWidens === asksMore
-    if (!rows.length && !store) return null
+    if (!own.length && !store) return null
     return (
       <div className="st-up-list">
         {store ? <UpdateRow id="store" name="App Store" version={self.releaseName} blocked={self.kind === 'conflict'}
           changes={self.notes.status === 'loading' ? null : { items: self.notes.items, date: self.notes.releasedAt }}
           icon={<IconBox item={{ name: 'App Store', installed_icon_url: `/api/apps/${appId}/icon?size=128` }} token={token} />}
-          open={open === 'store'} onToggle={toggle} update={selfUpdate} /> : null}
-        {rows.map(item => <AppUpdateRow key={item.id} item={item} lifecycleById={lifecycleById} check={checkOf(item)} update={updateFor(item)}
-          token={token} open={open === item.id} onToggle={toggle} />)}
+          open={open === 'store'} onToggle={toggle} update={turn(selfUpdate)} /> : null}
+        {own.map(({ item, update }) => <AppUpdateRow key={item.id} item={item} lifecycleById={lifecycleById} check={checkOf(item)} update={turn(update)}
+          token={token} open={open === item.id} onToggle={toggle} onCheck={() => onCheck(item)} checking={checkingId === item.id} />)}
       </div>
     )
   }
   const more = group(true)
   const moreCount = items.filter(widens).length + (selfWidens ? 1 : 0)
-  const rows = items.length + (self ? 1 : 0)
-  // With nothing else waiting, this is what the page is about.
-  const Heading = rows ? 'h3' : 'h2'
-  const asking = fixing.filter(row => row.fix?.asking)
-  const paused = fixing.filter(row => row.fix?.paused)
-  const working = fixing.filter(row => !row.fix?.asking && !row.fix?.paused)
+  const { title, text, all = 0 } = updatesHeading(updates)
   return (
     <div ref={glideRef} className="st-libpane st-up">
-      {unknown.map(batch => (
-        <button key={batch.id} type="button" className="st-lib-go" onClick={() => onOpenBatch(batch.id)}>
-          Check whether your last update started<ChevronRight width={16} height={16} aria-hidden="true" />
+      {lost ? (
+        <button type="button" className="st-lib-go" onClick={() => onResend(lost)}>
+          Your last updates may not have started. Try again<ChevronRight width={16} height={16} aria-hidden="true" />
         </button>
-      ))}
-      <FixingList id="st-up-asking" as="h2" title={ASKING_TITLE} rows={asking} onOpenFix={onOpenFix}
-        text={`It has a question about ${asking.length === 1 ? 'this update' : 'these updates'}. Your ${asking.length === 1 ? 'version keeps' : 'versions keep'} working meanwhile.`} />
-      {rows ? (
+      ) : null}
+      {updates.length ? (
         <>
           <div className="st-up-head">
             <div>
-              <h2>{count ? `${count} ${count === 1 ? 'update' : 'updates'} ready` : 'You’re all set'}</h2>
+              <h2 aria-live="polite">{title}</h2>
+              {text ? <p>{text}</p> : null}
             </div>
-            {count > 1 ? <button type="button" className="st-flow-main" disabled={disabled} data-focus-return="library-update-all"
-              aria-label={`Update all ${count} apps`} onClick={event => { rememberIcons(event.currentTarget.closest('.st-up')); onUpdateAll(event) }}>Update all</button> : null}
+            {all > 1 ? <button type="button" className="st-flow-main" disabled={disabled} data-focus-return="library-update-all"
+              aria-label={`Update all ${all} apps`} onClick={onUpdateAll}>Update all</button> : null}
           </div>
           {group(false)}
           {more ? (
@@ -438,11 +446,7 @@ export function LibraryUpdates({
             </section>
           ) : null}
         </>
-      ) : fixing.length ? null : <LibraryAllSet {...allSet} />}
-      <FixingList id="st-up-paused" as={Heading} title={PAUSED_TITLE} rows={paused} onOpenFix={onOpenFix}
-        text={`Open the chat when you want Möbius to go on. Your ${paused.length === 1 ? 'version keeps' : 'versions keep'} working meanwhile.`} />
-      <FixingList id="st-up-fixing" as={Heading} title={FIXING_TITLE} rows={working} onOpenFix={onOpenFix}
-        text={`${fixingReason(working.map(row => row.fix))} If it has a question, it waits in the chat.`} />
+      ) : <LibraryAllSet {...allSet} />}
     </div>
   )
 }
@@ -519,7 +523,7 @@ export function LibraryCollectionPage({ collection, items, lifecycleById, routeF
 }
 
 const PAGE_UPDATE = {
-  ready: 'Update ready', busy: 'Getting the new version', done: 'Up to date', failed: 'Update ready', fixing: FIXING_TITLE,
+  ready: 'Update ready', busy: 'Getting the new version', done: 'Up to date', warned: 'Up to date', failed: 'Update ready', fixing: FIXING_TITLE,
 }
 
 // An app's own page updates it in place, with what is new underneath.

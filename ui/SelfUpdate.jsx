@@ -9,9 +9,9 @@ import { HISTORY_RESTART_CODE } from '../update-batch.js'
 // candidate commit, compare it with this app's recorded upstream source, and
 // install that exact commit. The version remains a human label only.
 //
-// Library treats it like any other app: a row in Updates that counts toward Update all, and one icon in UpdateFlow, where
-// its access is asked about and its update confirmed. It installs last,
-// because installing it reloads the Store. `fixing`: Möbius is already fitting
+// Library treats it like any other app: a row in Updates that counts toward
+// Update all and asks about its access in place. It installs last, because
+// installing it reloads the Store. `fixing`: Möbius is already fitting
 // it around the owner's changes; `onFixing` reports that it started,
 // `onCheck` every answer read about it.
 export function useSelfUpdate({ appId, token, libraryUpdates = null, readLibraryNotes = false, fixing = false, onFixing, onCheck }) {
@@ -141,7 +141,7 @@ export function useSelfUpdate({ appId, token, libraryUpdates = null, readLibrary
     }
   }
 
-  // Installs exactly the candidate the owner reviewed in UpdateFlow.
+  // Installs exactly the candidate that was checked for the owner.
   const install = async ({ acceptHistoryRestart = false } = {}) => {
     if (kind !== 'update' || reviewUnavailable || accessRowsMissing || !['idle', 'error'].includes(phase)) return
     if (historyRestart && !acceptHistoryRestart) return
@@ -209,7 +209,7 @@ export function useSelfUpdate({ appId, token, libraryUpdates = null, readLibrary
   }
 }
 
-// The Store's update as one more app in UpdateFlow. `step` is the owner's
+// The Store's update as one more entry of an update review. `step` is the owner's
 // progress through it: { decision, confirmed, newHistory }. `newHistory`: they
 // accepted a release that started its code over.
 export function selfUpdateEntry(self, appId, step) {
@@ -222,7 +222,6 @@ export function selfUpdateEntry(self, appId, step) {
       preview: { ...self.review?.candidate, upstream_version: self.releaseName },
       capabilityReview: self.review,
     },
-    notes: { items: self.notes.items, date: self.notes.releasedAt },
     decision: step.decision,
     // The update check may know of wider access the preview does not show.
     widens: self.accessChange === 'widens',
@@ -240,19 +239,10 @@ export function selfUpdateEntry(self, appId, step) {
   return { ...entry, status: step.confirmed ? 'queued' : 'ready' }
 }
 
-// Whether something about one app is still to be read here: a question, a
-// result, or that Möbius is working on it. The Store's own update reloads this
-// page, so it waits for these.
-export const waitsForOwner = entry => entry.decision !== 'skipped'
-  && (entry.status !== 'updated' || !!entry.warnings?.length)
-
-// One review for UpdateFlow out of the server batch and the Store's own step.
-export function withSelfUpdate(review, self, appId, step) {
-  if (!step) return review
-  const base = review || { phase: 'review', entries: [], error: '' }
+// The Store's own step as a review, which its row shows like any other app's.
+export function selfReview(self, appId, step) {
+  if (!step) return null
   const entry = selfUpdateEntry(self, appId, step)
-  const phase = base.phase !== 'review' ? base.phase
-    : entry.status === 'checking' ? 'checking'
-      : entry.status === 'applying' || (entry.status === 'queued' && !base.error && !base.entries.some(waitsForOwner)) ? 'applying' : 'review'
-  return { ...base, phase, entries: [...base.entries, entry] }
+  const phase = entry.status === 'checking' ? 'checking' : ['queued', 'applying'].includes(entry.status) ? 'applying' : 'review'
+  return { phase, entries: [entry], error: '' }
 }

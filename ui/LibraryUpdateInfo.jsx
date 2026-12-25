@@ -50,14 +50,6 @@ export function useSourceChanges({ manifestUrl, since, revision, token }) {
   return read?.key === key ? read : null
 }
 
-// The same, for one app inside a running update. The Store's own update
-// already read its notes.
-export function useChangeNotes({ entry, token }) {
-  const source = entry?.source
-  const read = useSourceChanges({ manifestUrl: source?.manifestUrl, since: source?.since, revision: source?.revision, token })
-  return entry?.notes || read
-}
-
 // Updates Möbius is fixing in the background, by installed app id:
 // { chatId, at }, with `failure` for one that failed rather than met the
 // owner's changes. The Store keeps them, so a row still says so after a reload;
