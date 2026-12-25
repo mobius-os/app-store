@@ -192,7 +192,9 @@ export function useSelfUpdate({ appId, token, libraryUpdates = null, readLibrary
   const reset = () => { if (phase === 'error') { setPhase('idle'); setMsg('') } }
 
   return {
-    kind, phase, msg, review, fixing,
+    kind, phase, msg, review,
+    // From the tap on, not from when the chat answers.
+    fixing: fixing || phase === 'resolving',
     // A pending conflict belongs to its receipt's version, which can be older
     // than the newest published release.
     releaseName: needsResolution ? updateCheck.upstreamVersion : releaseName,
@@ -238,10 +240,10 @@ export function selfUpdateEntry(self, appId, step) {
   return { ...entry, status: step.confirmed ? 'queued' : 'ready' }
 }
 
-// Whether one app's result or question is still for the owner to read here.
-// The Store's own update reloads this page, so it waits for these.
+// Whether something about one app is still to be read here: a question, a
+// result, or that Möbius is working on it. The Store's own update reloads this
+// page, so it waits for these.
 export const waitsForOwner = entry => entry.decision !== 'skipped'
-  && !(entry.status === 'conflict' && entry.resolver)
   && (entry.status !== 'updated' || !!entry.warnings?.length)
 
 // One review for UpdateFlow out of the server batch and the Store's own step.
@@ -250,7 +252,6 @@ export function withSelfUpdate(review, self, appId, step) {
   const base = review || { phase: 'review', entries: [], error: '' }
   const entry = selfUpdateEntry(self, appId, step)
   const phase = base.phase !== 'review' ? base.phase
-    : self.phase === 'resolving' ? 'resolving'
     : entry.status === 'checking' ? 'checking'
       : entry.status === 'applying' || (entry.status === 'queued' && !base.error && !base.entries.some(waitsForOwner)) ? 'applying' : 'review'
   return { ...base, phase, entries: [...base.entries, entry] }

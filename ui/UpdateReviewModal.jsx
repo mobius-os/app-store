@@ -127,7 +127,7 @@ const accessDiffers = entry => {
 const takesPart = entry => entry.decision !== 'skipped' && entry.status !== 'history_restart'
 const isFinished = entry => FINISHED_ENTRY_STATUSES.includes(entry.status)
 // Blocked by the owner's own changes, or failed, and Möbius is already on it.
-const isFixing = (entry, phase) => (entry.status === 'conflict' && (!!entry.resolver || phase === 'resolving'))
+const isFixing = entry => (entry.status === 'conflict' && (!!entry.resolver || !!entry.handing))
   || (entry.status === 'failed' && !!entry.fix?.failure)
 
 // What the page shows now: the step, and the app in the middle (if any).
@@ -138,8 +138,8 @@ export function updateFlowStep({ entries = [], phase = 'review', error = '', bat
   // about and confirmed like any other, beside the ones already updated.
   const waiting = entries.some(entry => entry.status === 'ready' && entry.decision !== 'skipped')
   const results = entries.some(entry => entry.status === 'updated') || applied || (!!batchId && !waiting)
-  const fixing = entries.filter(entry => isFixing(entry, phase))
-  const problems = entries.filter(entry => ['failed', 'history_restart', 'conflict'].includes(entry.status) && !isFixing(entry, phase))
+  const fixing = entries.filter(entry => isFixing(entry))
+  const problems = entries.filter(entry => ['failed', 'history_restart', 'conflict'].includes(entry.status) && !isFixing(entry))
   // A question comes before "Try again", which would send its app along.
   const question = entries.find(needsQuestion)
   if (question) return { step: 'ask', focus: question.item.id }
@@ -499,7 +499,7 @@ export function UpdateFlow({
   const skipped = entries.filter(entry => entry.decision === 'skipped')
   const ready = entries.filter(entry => entry.status === 'ready' && entry.decision !== 'skipped')
   const updated = entries.filter(entry => entry.status === 'updated')
-  const fixing = entries.filter(entry => isFixing(entry, phase))
+  const fixing = entries.filter(entry => isFixing(entry))
   const problems = entries.filter(entry => (entry.status === 'conflict' || entry.status === 'failed' || entry.status === 'history_restart') && !fixing.includes(entry))
   const locked = phase !== 'review' || agentReviewing
   const act = { fix: onFix, retry: onRetry, ask: entry => onAskAgent([entry]), history: onAcceptHistory }
@@ -674,10 +674,9 @@ export function UpdateFlow({
 // What one app's update is doing: 'ready' | 'busy' | 'ask' | 'done' | 'fixing'
 // | 'failed', or null when there is nothing to show. `review` is its own
 // update batch, `stage` a server batch it is part of.
-export function updateState({ review = null, stage = null, fixing = false, starting = false, ready = false }) {
+export function updateState({ review = null, stage = null, fixing = false, ready = false }) {
   const entry = review?.entries?.[0] || null
-  if (starting) return { kind: 'busy', label: 'Starting' }
-  if (review && (['checking', 'submitting', 'applying', 'resolving'].includes(review.phase))) return { kind: 'busy', label: 'Updating' }
+  if (review && ['checking', 'submitting', 'applying'].includes(review.phase)) return { kind: 'busy', label: 'Updating' }
   if (entry?.status === 'updated') return { kind: 'done' }
   if (fixing || (entry && isFixing(entry))) return { kind: 'fixing' }
   if (entry && review.error) return { kind: 'failed', text: review.error }

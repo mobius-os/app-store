@@ -1087,7 +1087,9 @@ for (const refused of ['at the check', 'by the server']) {
       await press(doc, mainButton(doc).querySelector('.st-fillp-hold')?.textContent || mainButton(doc).textContent, () => wait(60))
       tried = true
       assert.equal(flowStep(doc), 'problem')
-      await press(doc, 'Let Möbius fix it', () => wait(60))
+      await press(doc, 'Let Möbius fix it', () => {})
+      assert.equal(flowStep(doc), 'fixing', 'the tap is answered at once')
+      await act(() => wait(60))
       const started = chats.length
       assert.ok(started > 0)
       assert.equal(flowStep(doc), 'fixing', 'the page does not offer the same fix twice')
@@ -1624,6 +1626,39 @@ test('the App Store waits while another app still needs the owner', async () => 
     assert.equal(installs.length, 0, 'reloading the Store now would hide what went wrong')
     await press(doc, 'Later', () => wait(60))
     assert.equal(installs.length, 1, 'the confirmed Store update follows once that is settled')
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+test('the App Store never reloads over an app Möbius is working on; it follows when that page is closed', async () => {
+  const { dom, restore } = useDom()
+  const installs = [], asks = []
+  const answer = { resolve: null }
+  const base = storeRoutes({ installs, voice: true, fail: () => ({ status: 'conflict' }) })
+  let root
+  try {
+    root = await mountApp(dom, async (path, options) => {
+      if (path === '/api/apps/conflict-resolver-batch') {
+        asks.push(JSON.parse(options.body).app_ids)
+        await new Promise(resolve => { answer.resolve = resolve })
+        return json({ chat_id: 'resolver-chat' })
+      }
+      if (asks.length && /^\/api\/apps\/11\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'needs_resolution' })
+      return base(path, options)
+    })
+    const doc = dom.window.document
+    await act(async () => { doc.querySelector('button[aria-label="Update all 2 apps"]').click(); await wait(30) })
+    await press(doc, 'Update 2 apps', () => wait(60))
+    assert.deepEqual(asks, [[11]])
+    assert.match(flowText(doc), /Möbius is working on it/, 'said before its chat has even started')
+    await act(async () => { answer.resolve(); await wait(60) })
+    assert.match(flowText(doc), /The App Store updates when you close this/)
+    assert.equal(installs.length, 0)
+    await press(doc, 'Done', () => wait(60))
+    assert.equal(installs.length, 1)
   } finally {
     if (root) await act(async () => root.unmount())
     restore()

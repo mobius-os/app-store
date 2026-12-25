@@ -774,8 +774,19 @@ export default function App({ appId, token }) {
   // Watching happens beside the Store; a question is answered, and paused work
   // resumed, in the chat itself.
   const openFix = fix => openChat(fix.chatId, { preview: !fix.asking && !fix.paused })
-  // Per installed app id: 'starting', or why Möbius could not start.
+  // Per installed app id, while Möbius is being asked: { failure } for one that
+  // failed rather than met the owner's changes. `error`: why it could not start.
   const [fixStarts, setFixStarts] = useState({})
+  // What every place shows: an app is Möbius's from the moment it is handed
+  // over, not from when its chat answers.
+  const shownFixes = useMemo(() => {
+    const starting = {}
+    for (const [id, start] of Object.entries(fixStarts)) if (!start.error) starting[id] = { ...start, starting: true }
+    for (const review of [updateTransaction, ...Object.values(spots)]) for (const entry of review?.entries || []) {
+      if (entry.handing) starting[entry.prepared.installedApp.id] = { starting: true }
+    }
+    return { ...fixes.active, ...starting }
+  }, [fixes.active, fixStarts, updateTransaction, spots])
   const [agentReviewingUpdate, setAgentReviewingUpdate] = useState(false)
   const [updateAgentRequest, setUpdateAgentRequest] = useState(null)
   const chooseUpdateAgent = (title, run) => setUpdateAgentRequest({ title, run })
@@ -1761,11 +1772,11 @@ export default function App({ appId, token }) {
   // Möbius fits blocked updates around the owner's own changes in the
   // background: no chat opens, and the app keeps working meanwhile.
   const fixUpdates = async (appIds) => {
-    const ids = appIds.map(Number).filter(id => fixStarts[id] !== 'starting')
+    const ids = appIds.map(Number).filter(id => !fixStarts[id] || fixStarts[id].error)
     if (!ids.length) return { started: new Map(), failed: new Map() }
-    setFixStarts(prev => ({ ...prev, ...Object.fromEntries(ids.map(id => [id, 'starting'])) }))
+    setFixStarts(prev => ({ ...prev, ...Object.fromEntries(ids.map(id => [id, {}])) }))
     const result = await startFixes(ids, resolveConflicts)
-    setFixStarts(prev => ({ ...Object.fromEntries(Object.entries(prev).filter(([id]) => !ids.includes(Number(id)))), ...Object.fromEntries(result.failed) }))
+    setFixStarts(prev => ({ ...Object.fromEntries(Object.entries(prev).filter(([id]) => !ids.includes(Number(id)))), ...Object.fromEntries([...result.failed].map(([id, error]) => [id, { error }])) }))
     return result
   }
   const resolveConflicts = async (ids) => {
@@ -2305,7 +2316,7 @@ export default function App({ appId, token }) {
     if (batch && !batch.state.batchId) batch.dispose()
     setSpots(prev => withoutKey(prev, itemId))
   }
-  const spotBusy = itemId => ['checking', 'submitting', 'applying', 'resolving'].includes(spotsRef.current.get(itemId)?.state.phase)
+  const spotBusy = itemId => ['checking', 'submitting', 'applying'].includes(spotsRef.current.get(itemId)?.state.phase)
   const updateHere = async (item) => {
     if (busy || installedLoadError || spotBusy(item.id)) return
     // The last tap may have reached the server although its answer was lost:
@@ -2462,6 +2473,7 @@ export default function App({ appId, token }) {
     const installedApp = item && findInstalled(installed, item)
     if (!installedApp || !error || agentErrorItemId || fixes.active[installedApp.id]) return
     setAgentErrorItemId(item.id)
+    setFixStarts(prev => ({ ...prev, [installedApp.id]: { failure: true } }))
     try {
       const chat = await createAppChat(`Fix the ${item.manifest?.name || item.id} update`, token, { ownerVisible: true, archiveOnGoalComplete: true, scope: updateFixScope(installedApp.id) })
       await seedChatMessage(chat.id, `/goal ${buildUpdateFailureMessage({ item, installedApp, preview, error })}`, token)
@@ -2471,6 +2483,7 @@ export default function App({ appId, token }) {
     } catch (askError) {
       setToast({ kind: 'error', message: askError.message || 'Möbius could not start on this update.' })
     } finally {
+      setFixStarts(prev => withoutKey(prev, installedApp.id))
       setAgentErrorItemId(null)
     }
   }
@@ -2658,12 +2671,12 @@ export default function App({ appId, token }) {
         systemSetupReady,
       })
       // While Möbius fixes its update, the app is an ordinary installed app.
-      byId.set(item.id, ['conflict', 'update', 'rejected'].includes(state.key) && fixes.active[state.installedApp?.id] ? {
-        ...state, key: 'fixing', statusLabel: fixTitle(fixes.active[state.installedApp?.id]), actionLabel: 'Open', actionKind: 'open', cardVariant: 'installed', hasUpdate: false,
+      byId.set(item.id, ['conflict', 'update', 'rejected'].includes(state.key) && shownFixes[state.installedApp?.id] ? {
+        ...state, key: 'fixing', statusLabel: fixTitle(shownFixes[state.installedApp?.id]), actionLabel: 'Open', actionKind: 'open', cardVariant: 'installed', hasUpdate: false,
       } : state)
     }
     return byId
-  }, [displayCatalog, installed, updateChecks, installedLoadError, setupCompletions, systemSetupReady, fixes.active])
+  }, [displayCatalog, installed, updateChecks, installedLoadError, setupCompletions, systemSetupReady, shownFixes])
 
   // The Store's own update: a Library row, counted in Update all.
   const selfUpdate = useSelfUpdate({
@@ -2852,17 +2865,17 @@ export default function App({ appId, token }) {
   const selfHeld = !!selfStep?.confirmed && !updateTransaction && runningBatches.length > 0
   const FIX_STOPPED = 'Möbius stopped before the update was finished'
   // An app that failed its check has no prepared release to name it.
-  const fixOf = entry => fixes.active[(entry.installedApp || entry.prepared?.installedApp)?.id] || null
+  const fixOf = entry => shownFixes[(entry.installedApp || entry.prepared?.installedApp)?.id] || null
   // Its own result still says Möbius took over, but that work has ended
   // without the update: the app is offered again.
-  const fixStopped = entry => entry.status === 'conflict' && !!entry.resolver && !fixOf(entry)
+  const fixStopped = entry => entry.status === 'conflict' && !!entry.resolver && !entry.handing && !fixOf(entry)
   const plainFlow = withSelfUpdate(updateFlowReview, selfUpdate, appId, selfStep?.here || selfHeld ? null : selfStep)
   const updateFlow = plainFlow && {
     ...plainFlow, entries: plainFlow.entries.map(entry => (fixStopped(entry) ? { ...entry, resolver: null, error: entry.error || FIX_STOPPED } : { ...entry, fix: fixOf(entry) })),
   }
   const updatesDisabled = busy || !!installedLoadError || !!updateFlow || checkingAllUpdates
   const selfSpot = selfStep?.here ? withSelfUpdate(null, selfUpdate, appId, selfStep) : null
-  const selfBusy = !!selfStep?.here && ['checking', 'applying', 'resolving'].includes(selfSpot.phase)
+  const selfBusy = !!selfStep?.here && ['checking', 'applying'].includes(selfSpot.phase)
   const selfReady = selfUpdate.kind === 'update' || selfUpdate.kind === 'conflict'
   // One app's update, for the button and note that run it in place.
   const updateFor = item => {
@@ -2873,11 +2886,11 @@ export default function App({ appId, token }) {
     const review = spot && !(spot.phase === 'review' && spot.entries.some(fixStopped)) ? spot : null
     const start = fixStarts[app.id]
     const blocked = lifecycle.key === 'conflict'
-    const state = start && start !== 'starting' && !review ? { kind: 'failed', text: start, label: 'Try again' } : updateState({
-      review, stage: updateStages[item.id], fixing: lifecycle.key === 'fixing', starting: start === 'starting', ready: blocked || lifecycle.key === 'update',
+    const state = start?.error && !review ? { kind: 'failed', text: start.error, label: 'Try again' } : updateState({
+      review, stage: updateStages[item.id], fixing: lifecycle.key === 'fixing', ready: blocked || lifecycle.key === 'update',
     })
     return state && {
-      state, fix: fixes.active[app.id] || null, onOpenFix: openFix, disabled: updatesDisabled || (state.act === 'ask' && agentErrorItemId === item.id), asks: !!review?.entries.some(entry => entry.decision || needsQuestion(entry)),
+      state, fix: shownFixes[app.id] || null, onOpenFix: openFix, disabled: updatesDisabled || (state.act === 'ask' && agentErrorItemId === item.id), asks: !!review?.entries.some(entry => entry.decision || needsQuestion(entry)),
       onUpdate: () => {
         if (state.act === 'ask') return handleAskAgentAboutError(item, state.text, review.entries[0].prepared?.preview || null)
         return blocked ? fixUpdates([app.id]) : updateHere(item)
@@ -2897,7 +2910,7 @@ export default function App({ appId, token }) {
   }
   const selfUpdateHere = selfReady || selfSpot ? {
     state: selfUpdate.kind === 'conflict' && selfUpdate.msg ? { kind: 'failed', text: selfUpdate.msg, label: 'Try again' }
-      : updateState({ review: selfSpot, fixing: selfUpdate.fixing, starting: selfUpdate.phase === 'resolving', stage: selfHeld ? 'queued' : null, ready: selfReady }),
+      : updateState({ review: selfSpot, fixing: selfUpdate.fixing, stage: selfHeld ? 'queued' : null, ready: selfReady }),
     disabled: updatesDisabled,
     onUpdate: () => {
       if (selfUpdate.kind === 'conflict') return selfUpdate.resolve()
@@ -3110,10 +3123,10 @@ export default function App({ appId, token }) {
     }).filter(entry => entry.route)
   }, [listedAttention, lifecycleById, libraryRouteFor, token])
   const fixingRows = [
-    ...(selfUpdate.kind === 'conflict' && selfUpdate.fixing ? [{ id: 'store', name: 'App Store', fix: fixes.active[appId], icon: <IconBox item={{ name: 'App Store', installed_icon_url: `/api/apps/${appId}/icon?size=64` }} token={token} /> }] : []),
+    ...(selfUpdate.kind === 'conflict' && selfUpdate.fixing ? [{ id: 'store', name: 'App Store', fix: shownFixes[appId], icon: <IconBox item={{ name: 'App Store', installed_icon_url: `/api/apps/${appId}/icon?size=64` }} token={token} /> }] : []),
     ...displayCatalog.filter(item => lifecycleById.get(item.id)?.key === 'fixing').map(item => ({
       id: item.id, appId: lifecycleById.get(item.id).installedApp.id, name: storeDisplayName(item.manifest?.name || item.id),
-      fix: fixes.active[lifecycleById.get(item.id).installedApp.id],
+      fix: shownFixes[lifecycleById.get(item.id).installedApp.id],
       icon: <IconBox item={{ ...item, installed_icon_url: installedIconUrl(lifecycleById.get(item.id).installedApp) }} token={token} />,
     })),
   ]

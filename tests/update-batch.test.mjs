@@ -225,6 +225,50 @@ test('an update the owner asked for goes straight on to Möbius when their chang
   assert.deepEqual(status(batch), ['updated', 'updated', 'updated'], 'done as soon as Möbius finishes')
 })
 
+test('Möbius starts on a blocked app while the others still update, and running news never undoes it', async () => {
+  const answer = gate(), asks = []
+  let push
+  const { batch } = harness({
+    submit: async payload => snapshot(payload.id, ['applying', 'applying', 'queued'], 'applying'),
+    read: async id => snapshot(id, ['applying', 'applying', 'queued'], 'applying'),
+    watch: (id, onSnapshot, { signal }) => new Promise(resolve => { push = onSnapshot; signal.addEventListener('abort', resolve) }),
+    resolve: async ids => { asks.push(ids); await answer.promise; return { chat_id: 'chat' } },
+  })
+  await batch.check(items(3)); await batch.confirm(); await tick()
+  push(snapshot('key-1', ['applying', 'conflict', 'queued'], 'applying'))
+  assert.deepEqual(asks, [[2]])
+  assert.equal(batch.state.phase, 'applying', 'the others go on')
+  assert.equal(batch.state.entries[1].handing, true, 'and the page can say so before the chat answers')
+  answer.resolve(); await tick()
+  push(snapshot('key-1', ['updated', 'conflict', 'applying'], 'applying'))
+  assert.equal(batch.state.entries[1].resolver.chat_id, 'chat')
+  batch.reconcile({ 2: { available: false, pendingUpdateState: 'none' } })
+  push(snapshot('key-1', ['updated', 'conflict', 'applying'], 'applying'))
+  assert.deepEqual(status(batch), ['updated', 'updated', 'applying'], 'finished work stays finished')
+  push(snapshot('key-1', ['updated', 'conflict', 'updated']))
+  await tick()
+  assert.deepEqual([status(batch), asks.length], [['updated', 'updated', 'updated'], 1])
+  batch.dispose()
+})
+
+test('a blocked app Möbius could not start on is tried once more when the others are done', async () => {
+  const asks = []
+  let push
+  const { batch } = harness({
+    submit: async payload => snapshot(payload.id, ['conflict', 'applying'], 'applying'),
+    read: async id => snapshot(id, ['conflict', 'applying'], 'applying'),
+    watch: (id, onSnapshot, { signal }) => new Promise(resolve => { push = onSnapshot; signal.addEventListener('abort', resolve) }),
+    resolve: async ids => { asks.push(ids); throw new Error('Möbius is busy') },
+  })
+  await batch.check(items(2)); await batch.confirm(); await tick()
+  push(snapshot('key-1', ['conflict', 'applying'], 'applying')); await tick()
+  assert.deepEqual(asks, [[1]], 'not again with every bit of news')
+  push(snapshot('key-1', ['conflict', 'updated'])); await tick()
+  assert.deepEqual(asks, [[1], [1]])
+  assert.equal(batch.state.entries[0].error, 'Möbius is busy')
+  batch.dispose()
+})
+
 test('skipping the last app that asks lets Möbius start on the blocked ones', async () => {
   const { batch, submitted, resolved } = harness({ prepare: async item => (item.id === 3
     ? { ...prepared(item), preview: { ...prepared(item).preview, pending_update_state: 'needs_resolution' } } : prepared(item)) })

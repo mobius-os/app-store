@@ -195,6 +195,14 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
   let watchedId = null
   const snapshots = new Map()
   let uncertain = false
+  // Blocked apps on their way to Möbius, the chats it started for them here,
+  // and the ones it already finished. The server's running snapshots say none
+  // of this, so they never take it back.
+  const handing = new Set()
+  const handed = new Map()
+  const landed = new Set()
+  // Asked once while the batch still runs; its end is the second chance.
+  const tried = new Set()
   const emit = patch => {
     state = { ...state, ...patch }
     if (!disposed) onChange?.(state)
@@ -222,19 +230,21 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
     const known = new Map(state.entries.map(entry => [appId(entry), entry]))
     const rows = snapshot.entries.map(row => {
       const prior = known.get(row.app_id)
+      const blocked = row.status === 'conflict'
       return {
         ...(prior || {}),
         item: prior?.item || { id: row.app_id, name: row.name || `App ${row.app_id}` },
         prepared: prior?.prepared || { installedApp: { id: row.app_id } },
-        status: row.status,
-        error: row.error,
+        status: blocked && landed.has(row.app_id) ? 'updated' : row.status,
+        error: row.error || (blocked && prior?.status === 'conflict' ? prior.error : '') || '',
         errorCode: row.error_code,
         retryable: row.retryable,
         historyRestart: row.history_restart,
         warnings: row.warnings,
         version: row.version,
         durationMs: row.duration_ms,
-        resolver: row.resolver_chat_id ? { chat_id: row.resolver_chat_id } : null,
+        handing: blocked && handing.has(row.app_id),
+        resolver: row.resolver_chat_id ? { chat_id: row.resolver_chat_id } : (blocked && handed.get(row.app_id)) || null,
       }
     })
     const returned = new Set(rows.map(appId))
@@ -249,8 +259,10 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
         if (!disposed) emit({ error: 'Update results are kept, but the app list could not be refreshed. Reopen Store to refresh it.' })
       }
       void Promise.resolve().then(refresh).then(result => { if (!result) refreshFailed() }).catch(refreshFailed)
-      void fixBlocked()
+      tried.clear()
     }
+    // Möbius starts on a blocked app right away; the others keep updating.
+    void fixBlocked()
   }
   async function watchBatch(id) {
     if ((watchedId === id && !watchController?.signal.aborted) || disposed) return
@@ -292,6 +304,7 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
     checkController = new AbortController()
     const { signal } = checkController
     const ids = new Set(items.map(item => item.id))
+    for (const entry of state.entries) if (ids.has(entry.item.id)) for (const known of [handed, landed, tried]) known.delete(appId(entry))
     const retained = state.entries.filter(entry => !ids.has(entry.item.id))
     const seen = new Set(retained.map(appId))
     emit({ phase: 'checking', error: '', batchId: null, runningBatchId: null, applied: false, entries: [...retained, ...items.map(item => ({ item, status: 'checking' }))] })
@@ -412,17 +425,28 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
     await Promise.resolve().then(refresh).then(result => { if (!result) refreshFailed() }).catch(refreshFailed)
   }
   async function fix(ids, { again = false } = {}) {
-    if (!idle()) return
+    if (disposed) return
     const blocked = state.entries.filter(entry => entry.status === 'conflict' && (again || !entry.resolver) && ids.includes(appId(entry)))
+      .map(appId).filter(id => !handing.has(id))
     if (!blocked.length) return
-    emit({ phase: 'resolving' })
-    const { started, failed } = await startFixes(blocked.map(appId), resolve)
-    for (const [id, resolver] of started) replace(id, { resolver, error: '' })
-    for (const [id, error] of failed) replace(id, { error })
-    emit({ phase: 'review' })
+    for (const id of blocked) {
+      handing.add(id)
+      tried.add(id)
+      replace(id, { handing: true, error: '' })
+    }
+    const { started, failed } = await startFixes(blocked, resolve)
+    for (const id of blocked) {
+      handing.delete(id)
+      if (started.has(id)) handed.set(id, started.get(id))
+      const entry = state.entries.find(row => appId(row) === id)
+      if (entry?.status !== 'conflict') continue
+      replace(id, started.has(id) ? { handing: false, resolver: started.get(id), error: '' } : { handing: false, error: failed.get(id) })
+    }
+    // The batch ended while the first try was still being answered.
+    if (failed.size && idle()) void fixBlocked()
   }
   function fixBlocked() {
-    return asked ? fix(state.entries.filter(entry => entry.status === 'conflict').map(appId)) : undefined
+    return asked ? fix(state.entries.filter(entry => entry.status === 'conflict').map(appId).filter(id => !tried.has(id))) : undefined
   }
   return {
     get state() { return state },
@@ -511,11 +535,12 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
     // A fix finishes on its own. The shared update check is the authority on
     // whether that app is now current.
     reconcile(checks) {
-      if (!idle()) return
+      if (disposed) return
       emit({ entries: state.entries.map(entry => {
         const check = checks?.[appId(entry)]
-        return entry.status === 'conflict' && check?.available === false && check.pendingUpdateState === 'none'
-          ? { ...entry, status: 'updated', error: '' } : entry
+        if (entry.status !== 'conflict' || check?.available !== false || check.pendingUpdateState !== 'none') return entry
+        landed.add(appId(entry))
+        return { ...entry, status: 'updated', error: '' }
       }) })
     },
     dispose() { disposed = true; checkController?.abort(); watchController?.abort() },
