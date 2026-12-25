@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Notify once per distinct set of available App Store updates, once per new
+"""Notify about new App Store updates at most once a day, once per new
 private-app invite, and once when the Store approved or rejected a version the
 owner published. Each run also records what it found for the Library and sets
 the Store's sidebar pill to the number of updates ready, the same count as the
@@ -705,7 +705,11 @@ def notify_invites(dry_run: bool) -> None:
 
 
 def notify_updates(dry_run: bool) -> None:
-  """Check every installed app, and one push for each new set of updates."""
+  """Check every installed app, and one push for a new set of updates.
+
+  At most one a day: the Store also starts this job after publishing, and a
+  set that changed since the morning can wait for the next daily run.
+  """
   try:
     generation, listings = claim_library_updates(dry_run)
   except (OSError, ValueError, urllib.error.HTTPError):
@@ -728,7 +732,8 @@ def notify_updates(dry_run: bool) -> None:
     previous = request("GET", state_path) or {}
   except urllib.error.HTTPError as error:
     previous = {} if error.code == 404 else None
-  if previous is None or previous.get("signature") == signature:
+  today = time.strftime("%Y-%m-%d")
+  if previous is None or previous.get("signature") == signature or previous.get("day") == today:
     return
   count = len(updates)
   names = ", ".join(item["name"] for item in updates[:3])
@@ -756,7 +761,7 @@ def notify_updates(dry_run: bool) -> None:
     print(json.dumps(payload, indent=2))
     return
   request("POST", "/api/notifications/send", payload)
-  request("PUT", state_path, {"signature": signature, "updates": updates})
+  request("PUT", state_path, {"signature": signature, "updates": updates, "day": today})
 
 
 def main() -> int:
