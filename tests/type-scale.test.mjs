@@ -32,3 +32,10 @@ test('names, titles and headings each have one weight, line height and spacing',
   assert.deepEqual(strays, [])
   assert.doesNotMatch(css, /text-transform: uppercase/)
 })
+
+// An unclosed comment runs to the end of the next one and takes every rule in
+// between with it, without an error anywhere.
+test('no comment swallows style rules', () => {
+  const swallowed = [...CSS.matchAll(/\/\*[\s\S]*?\*\//g)].map(([comment]) => comment).filter(comment => /\{[^{}]*:[^{}]*;[^{}]*\}/.test(comment))
+  assert.deepEqual(swallowed.map(comment => comment.slice(0, 80)), [])
+})

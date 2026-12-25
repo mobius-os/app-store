@@ -14,7 +14,7 @@ import { listingHero } from './Spotlight.jsx'
 import { SectionHead } from './StoreSections.jsx'
 import { SharedAccessRemoved } from './PrivateInvites.jsx'
 import { FixChatButton, UpdateButton, WorkingLines, workingFor } from './LibraryActions.jsx'
-import { ASKING_TITLE, FIXING_TITLE, PAUSED_TEXT, PAUSED_TITLE, UpdateNote, fixTitle, fixingReason } from './UpdateReviewModal.jsx'
+import { ASKING_TITLE, FIXING_TITLE, PAUSED_TITLE, UpdateNote, fixTitle, fixingReason } from './UpdateReviewModal.jsx'
 import { sharedByText } from '../private-sharing.js'
 import { offersNewHistory } from '../update-batch.js'
 import { useGlide } from './glide.js'
@@ -320,7 +320,7 @@ function UpdateRow({ id, name, icon, version, changes, blocked, update, open, on
       </div>
       {open ? (
         <div className="st-up-more" id={`st-up-${id}`}>
-          {fix ? <p>{fix.paused ? PAUSED_TEXT : `${fixingReason([fix])} Your version keeps working meanwhile.`}</p>
+          {fix ? <p>{fix.paused ? 'This update isn’t finished.' : fixingReason([fix])} Your version keeps working meanwhile.</p>
             : blocked ? <p>You changed this app yourself, so Möbius will fit the update around your changes.</p> : null}
           {items.length ? (
             <ul>

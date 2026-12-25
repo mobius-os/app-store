@@ -2725,14 +2725,13 @@ button.st-dh-dev:hover { text-decoration: underline; }
   100% { opacity: 0; }
 }
 
-/* ===== Library ======================================================.st-lib-mark.is-needs { color: var(--muted); flex: none; }
+/* ===== Library ========================================================= */
 
 .st-lib-home, .st-lib-collection, .st-lib-app { padding-bottom: 24px; }
 .st-lib-sec { margin-top: 26px; }
 .st-lib-sec:first-child { margin-top: 4px; }
 .st-lib-sech { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .st-lib-sech h2 { margin: 0; font: 700 var(--t-heading)/1.25 var(--font); letter-spacing: -.02em; }
-.st-lib-count { color: var(--muted); font-size: var(--t-small); }
 
 .st-lib-needs { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 14px; overflow: hidden; background: var(--surface); }
 .st-lib-need-name { font-weight: 600; font-size: var(--t-body); }
@@ -2769,9 +2768,6 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
 .st-lib-input { flex: 1 1 140px; min-width: 0; min-height: 44px; padding: 0 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); color: var(--text); font: var(--t-small) var(--font); }
 .st-lib-input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-.st-lib-yours-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
-.st-lib-yours-row p { flex: 1 1 220px; margin: 0; color: var(--muted); font-size: var(--t-small); }
-.st-lib-yours-row .st-btn svg { color: var(--st-link); }
 
 .st-lib-note { color: var(--muted); font-size: var(--t-small); margin: 6px 0 0; }
 .st-lib-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 18px 14px; margin-top: 18px; }
