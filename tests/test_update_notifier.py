@@ -609,9 +609,14 @@ class CommunityUpdateSourceTests(unittest.TestCase):
 class ReviewNotifierTests(unittest.TestCase):
   """The creator hears once what the Store decided about each version."""
 
-  def run_job(self, reviews, storage, sent, *argv, unreachable=()):
+  def run_job(self, reviews, storage, sent, *argv, unreachable=(), later=()):
+    """`later` is what the Store answers after each wait."""
+    answers = iter([reviews, *later])
+    self.waits = []
+
     def request(method, path, body=None, socket_timeout=None):
       if path == "/api/community/publications?limit=100":
+        reviews = next(answers, [])
         return {"items": [{"local_app_id": f"app:{n}", "review": review} for n, review in enumerate(reviews)]}
       if path.endswith("/review-notifications.json"):
         if method == "PUT":
@@ -632,7 +637,7 @@ class ReviewNotifierTests(unittest.TestCase):
       notifier, "claim_library_updates", return_value=(None, {}),
     ), mock.patch.object(notifier, "request", side_effect=request), mock.patch.object(
       notifier.sys, "argv", ["notify-updates.py", "39", *argv],
-    ):
+    ), mock.patch.object(notifier.time, "sleep", side_effect=self.waits.append):
       self.assertEqual(notifier.main(), 0)
 
   def review(self, status, version="1.1.0", note=""):
@@ -656,6 +661,22 @@ class ReviewNotifierTests(unittest.TestCase):
     for _ in range(2):
       self.run_job([self.review("approved", "1.2.0")], storage, sent)
     self.assertEqual([push["title"] for push in sent[1:]], ["Pocket List 1.2.0 is live in the Store"])
+
+  def test_a_review_that_is_running_is_announced_once_it_ends(self):
+    storage, sent, waiting = {}, [], self.review("in_review")
+    other = self.review("approved", "1.0.0")
+    self.run_job([waiting, other], storage, sent, later=[[waiting, other], [self.review("approved"), other]])
+    self.assertEqual([push["title"] for push in sent], [
+      "Pocket List 1.0.0 is live in the Store", "Pocket List 1.1.0 is live in the Store",
+    ])
+    self.assertEqual(self.waits, [notifier.REVIEW_LOOK_SECONDS] * 2)
+
+  def test_the_wait_for_a_review_ends(self):
+    waiting = [self.review("in_review")]
+    self.run_job(waiting, {}, sent := [], later=[waiting] * 99)
+    self.assertEqual((sent, len(self.waits)), ([], notifier.REVIEW_LOOKS - 1))
+    self.run_job(waiting, {}, sent, "--dry-run", later=[waiting] * 99)
+    self.assertEqual(self.waits, [])
 
   def test_going_back_to_a_version_or_a_failed_notice_repeats_nothing(self):
     storage, sent = {}, []

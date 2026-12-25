@@ -23,6 +23,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -551,6 +552,7 @@ def recorded_listings(state):
 
 INVITE_STATE = "invite-notifications.json"
 REVIEW_STATE = "review-notifications.json"
+REVIEW_LOOKS, REVIEW_LOOK_SECONDS = 40, 90
 
 
 def pending_invites():
@@ -612,9 +614,23 @@ def already_notified(state_path):
 
 
 def notify_reviews(dry_run: bool) -> None:
-  """One push for each version of the owner's apps the Store approved or not."""
+  """One push for each version of the owner's apps the Store approved or not.
+
+  The Store also starts this job when it publishes a version. Most reviews take
+  minutes, so it stays for up to an hour while one is running.
+  """
+  for look in range(REVIEW_LOOKS):
+    if look:
+      time.sleep(REVIEW_LOOK_SECONDS)
+    if not announce_reviews(dry_run) or dry_run:
+      return
+
+
+def announce_reviews(dry_run: bool) -> bool:
+  """Announce what was decided; whether a version still waits for its review."""
   items = (request("GET", "/api/community/publications?limit=100") or {}).get("items") or []
   reviews = [item.get("review") or {} for item in items]
+  waiting = any(review.get("status") == "in_review" for review in reviews)
   decided = {
     f"{review['commit_sha']}:{review['status']}": review
     for review in reviews
@@ -622,11 +638,11 @@ def notify_reviews(dry_run: bool) -> None:
     and {"commit_sha", "name", "version", "note"} <= review.keys()
   }
   if not decided:
-    return
+    return waiting
   state_path = f"/api/storage/apps/{APP_ID}/store/{REVIEW_STATE}"
   notified = already_notified(state_path)
-  if notified is None or not decided.keys() - notified:
-    return
+  if notified is None:
+    return waiting
   target = f"/shell/?app={APP_ID}&intent=yours"
   for key in sorted(decided.keys() - notified):
     review = decided[key]
@@ -645,6 +661,7 @@ def notify_reviews(dry_run: bool) -> None:
       request("POST", "/api/notifications/send", payload)
       notified.add(key)
       request("PUT", state_path, {"notified": sorted(notified)})
+  return waiting
 
 
 def notify_invites(dry_run: bool) -> None:
