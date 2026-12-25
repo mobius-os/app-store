@@ -897,6 +897,51 @@ test('the chat fixing an update can be watched beside the Store, and its questio
   }
 })
 
+test('a paused fix sends the owner to its chat instead of claiming to work', async () => {
+  const { dom, restore } = useDom()
+  Object.defineProperty(dom.window.document, 'visibilityState', { value: 'visible', configurable: true })
+  const chats = []
+  dom.window.addEventListener('message', event => { if (event.data?.type === 'moebius:open-chat') chats.push(event.data) })
+  const says = (handoff, flags = {}) => ({ chat_id: 'fix-chat', handoff, running: false, awaiting_owner: false, needs_owner: false, ...flags })
+  let resolver = says('automatic')
+  let root
+  try {
+    root = await mountApp(dom, async path => {
+      if (path === '/api/apps/') return json([voiceRow])
+      if (path === '/api/apps/update-batches') return json({ batches: [] })
+      if (/^\/api\/apps\/11\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'needs_resolution', resolver })
+      return null
+    })
+    const doc = dom.window.document
+    const look = async next => {
+      resolver = next
+      await act(async () => { dom.window.dispatchEvent(new dom.window.Event('focus')); await wait(20) })
+      return doc.querySelector('.st-up').textContent
+    }
+    assert.match(doc.querySelector('.st-up').textContent, /Möbius is working on it/, 'it goes on by itself')
+    // Out of usage, stopped for good, or a question the owner set aside.
+    for (const paused of [says('recovery'), says('none'), says('owner_input', { awaiting_owner: true })]) {
+      assert.match(await look(says('working', { running: true })), /Möbius is working on it/)
+      const text = await look(paused)
+      assert.match(text, /Möbius is paused[\s\S]*Voice/)
+      assert.doesNotMatch(text, /working on it|needs your answer|ready/i)
+      assert.equal(doc.querySelector('.st-lines'), null)
+    }
+    await act(async () => doc.querySelector('button[aria-label="Open the chat about Voice"]').click())
+    await act(async () => { await wait(20) })
+    assert.deepEqual(chats, [{ type: 'moebius:open-chat', chatId: 'fix-chat' }])
+    await openLibrary(doc, 'home')
+    assert.ok(!doc.querySelector('.st-lib-needsline'), 'a question set aside does not ask again')
+    assert.match(spotText(doc, 'voice'), /Möbius is paused[\s\S]*Open chat/)
+    await openLibrary(doc, 'update')
+    assert.match(await look(says('owner_input', { awaiting_owner: true, needs_owner: true })), /Möbius needs your answer/)
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
 test('a fix is trusted for an hour, and for as long as Möbius works on it or waits for the owner', async () => {
   try {
     const { currentFixes } = await bundle(join('ui', 'LibraryUpdateInfo.jsx'), 'fixes')

@@ -54,7 +54,7 @@ export function FixChatButton({ name, fix, onOpen, className = 'st-up-pill' }) {
   if (!fix?.chatId) return null
   return (
     <button type="button" className={className} onClick={() => onOpen(fix)}
-      aria-label={fix.asking ? `Answer Möbius about ${name}` : `See the chat about ${name}`}>{fix.asking ? 'Answer' : 'See chat'}</button>
+      aria-label={fix.asking ? `Answer Möbius about ${name}` : `${fix.paused ? 'Open' : 'See'} the chat about ${name}`}>{fix.asking ? 'Answer' : fix.paused ? 'Open chat' : 'See chat'}</button>
   )
 }
 

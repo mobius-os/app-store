@@ -66,7 +66,8 @@ export function useChangeNotes({ entry, token }) {
 // if it is still running and starts it again if it stopped. One known to be
 // working, or to wait for the owner's answer (`asking`), stays however long it
 // takes. `live` is what Möbius says about a blocked update's chat right now,
-// by app id: { chatId, running, asking }.
+// by app id: { chatId, running, asking, paused }. A `paused` one waits until the
+// owner opens its chat; offering the update again could not move it.
 const FIXES_KEY = 'update-fixes.json'
 const FIX_TRUST_MS = 60 * 60 * 1000
 const FIX_CHECK_MS = 20_000
@@ -76,7 +77,7 @@ export function currentFixes(kept, live = {}, now = Date.now()) {
   for (const id of new Set([...Object.keys(kept), ...Object.keys(live)])) {
     const fix = kept[id]?.chatId ? kept[id] : null
     const chat = live[id]
-    if (chat?.running || chat?.asking) active[id] = { ...(fix?.chatId === chat.chatId ? fix : { chatId: chat.chatId }), asking: chat.asking }
+    if (chat?.running || chat?.asking || chat?.paused) active[id] = { ...(fix?.chatId === chat.chatId ? fix : { chatId: chat.chatId }), asking: chat.asking, ...(chat.paused ? { paused: true } : {}) }
     else if (fix && ((fix.asking && !chat) || now - fix.at < FIX_TRUST_MS)) active[id] = { ...fix, asking: !chat && !!fix.asking }
   }
   return active

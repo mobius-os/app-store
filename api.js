@@ -520,6 +520,16 @@ export async function loadInstalledApps(token, opts = {}) {
 // and notify-updates.py's socket inactivity timeout; neither is a total deadline.
 export const UPDATE_CHECK_DEADLINE_MS = 120_000
 
+// The chat fitting a blocked update. A Möbius without `handoff` says less.
+function resolverState({ chat_id: chatId, handoff, running, awaiting_owner: awaiting, needs_owner: needs }) {
+  // `handoff` says what moves the chat next. "automatic" goes on by itself;
+  // anything else that neither runs nor asks waits until the owner opens it:
+  // paused at a limit, a question set aside, or ended without the update.
+  const working = handoff ? ['working', 'automatic'].includes(handoff) : !!running
+  const asking = !!(needs ?? awaiting)
+  return { chatId, running: working, asking, paused: !!handoff && !working && !asking }
+}
+
 // GET /api/apps/{id}/update-check — the backend's git-native "does the app
 // repo's actual content differ from the recorded upstream?" probe. It is
 // authoritative over the client-side semver compare precisely because it
@@ -569,7 +579,7 @@ export async function fetchUpdateCheck(appId, token, candidateManifestUrl = '') 
       // The chat fitting a blocked update, live now. A Möbius that predates it
       // says nothing.
       ...(typeof body?.resolver?.chat_id === 'string' ? {
-        resolver: { chatId: body.resolver.chat_id, running: !!body.resolver.running, asking: !!body.resolver.awaiting_owner },
+        resolver: resolverState(body.resolver),
       } : {}),
     }
   } catch {

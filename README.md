@@ -47,7 +47,8 @@ An update the owner's own changes block keeps the current app live, and Möbius
 starts fitting it around those changes in a background chat. This only follows
 an update the owner asked for; reopening an older batch never starts work.
 **See chat** opens that chat beside the Store, and when it has a question the
-Store says so first, with **Answer** (from the update check's `resolver`; on a
+Store says so first, with **Answer**. If it is paused until the owner opens it,
+the Store says that and offers **Open chat** (from the update check's `resolver`; on a
 Möbius that does not send it, the Store says only that the update is being
 fixed). A failure the platform marks `retryable` offers **Try again** (a fresh
 check, then a new confirmation); a permanent one offers to let Möbius fix it.

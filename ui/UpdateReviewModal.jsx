@@ -396,6 +396,11 @@ export function fixingReason(fixes, subject = '') {
 }
 // It stopped at something only the owner can decide.
 export const ASKING_TITLE = 'Möbius needs your answer'
+// Its chat waits until the owner opens it: paused at a limit, a question they
+// set aside, or stopped before the update was finished.
+export const PAUSED_TITLE = 'Möbius is paused'
+export const PAUSED_TEXT = 'This update isn’t finished. Open the chat when you want Möbius to go on. Your version keeps working meanwhile.'
+export const fixTitle = fix => (fix?.asking ? ASKING_TITLE : fix?.paused ? PAUSED_TITLE : FIXING_TITLE)
 export const ASKING_TEXT = 'It has a question about this update and waits for you. Your version keeps working meanwhile.'
 
 // The publisher rewrote the app's history, so its new version cannot be
@@ -600,7 +605,7 @@ export function UpdateFlow({
               return (
                 <div key={entry.item.id} className="st-flow-problem">
                   <span className="st-flow-detail-icon"><IconBox item={iconItemOf(entry)} token={token} /></span>
-                  <span><b>{appName(entry)}</b><i>{problem ? problem.kind === 'history' ? problem.text : sentence(entry.error || 'This update could not be completed') : entry.fix?.asking ? ASKING_TITLE : FIXING_TITLE}</i></span>
+                  <span><b>{appName(entry)}</b><i>{problem ? problem.kind === 'history' ? problem.text : sentence(entry.error || 'This update could not be completed') : fixTitle(entry.fix)}</i></span>
                   {problem ? <button type="button" className="st-up-pill" disabled={locked} onClick={() => act[problem.kind](entry)}
                     aria-label={`${problem.label}: ${appName(entry)}`}>{problem.short || (problem.kind === 'ask' ? 'Fix' : 'Try again')}</button> : <FixChatButton name={appName(entry)} fix={entry.fix} onOpen={onOpenFix} />}
                 </div>
@@ -618,6 +623,14 @@ export function UpdateFlow({
           say: <Say titleRef={titleRef} title={ASKING_TITLE} note={rest}><p>It has a question about the {appName(asking)} update and waits for you.</p>
             <p className="is-why">Your {fixing.length === 1 ? 'version keeps' : 'versions keep'} working meanwhile.</p></Say>,
           actions: <><Quiet onClick={onClose}>Later</Quiet><Main onClick={() => onOpenFix(asking.fix)}>Answer</Main></>,
+        }
+      }
+      const paused = fixing.find(entry => entry.fix?.paused)
+      if (paused) {
+        return {
+          say: <Say titleRef={titleRef} title={PAUSED_TITLE} note={rest}><p>The {appName(paused)} update isn’t finished. Open the chat when you want Möbius to go on.</p>
+            <p className="is-why">Your {fixing.length === 1 ? 'version keeps' : 'versions keep'} working meanwhile.</p></Say>,
+          actions: <><Quiet onClick={onClose}>Later</Quiet><Main onClick={() => onOpenFix(paused.fix)}>Open chat</Main></>,
         }
       }
       const chat = fixing.find(entry => entry.fix?.chatId)?.fix
@@ -708,11 +721,12 @@ export function UpdateNote({ name, state, fix = null, inRow = false, disabled = 
       </div>
     )
   }
+  const still = fix?.asking || fix?.paused
   if (state?.kind === 'fixing') return (
     <div className="st-up-note is-fixing" role="status">
-      <b>{fix?.asking ? ASKING_TITLE : FIXING_TITLE}{fix?.at && !fix.asking ? <i>{workingFor(fix.at)}</i> : null}</b>
-      {fix?.asking ? null : <WorkingLines />}
-      <p>{fix?.asking ? ASKING_TEXT : `${fixingReason([fix])} Your version keeps working until it’s done.`}</p>
+      <b>{fixTitle(fix)}{fix?.at && !still ? <i>{workingFor(fix.at)}</i> : null}</b>
+      {still ? null : <WorkingLines />}
+      <p>{fix?.asking ? ASKING_TEXT : fix?.paused ? PAUSED_TEXT : `${fixingReason([fix])} Your version keeps working until it’s done.`}</p>
       {fix?.chatId ? <div className="st-flow-actions"><FixChatButton name={name} fix={fix} onOpen={onOpenFix} className="st-flow-quiet" /></div> : null}
     </div>
   )

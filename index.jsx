@@ -161,7 +161,7 @@ import { selfUpdateEntry, useSelfUpdate, waitsForOwner, withSelfUpdate } from '.
 import { confirmsWithoutRelease, createLibraryUpdates } from './library-updates.js'
 import { useFixWatch, useFixes } from './ui/LibraryUpdateInfo.jsx'
 import { UninstallConfirmModal } from './ui/UninstallConfirmModal.jsx'
-import { FIXING_TITLE, UpdateFlow, UpdateAgentChooser, updateState } from './ui/UpdateReviewModal.jsx'
+import { UpdateFlow, UpdateAgentChooser, fixTitle, updateState } from './ui/UpdateReviewModal.jsx'
 import { useCompactMenuLayout, useMobiusBars, usePhoneLayout } from './ui/phoneChrome.js'
 import { ChevronLeft, Compass, Grid, Search, Stack, X } from '@openai/apps-sdk-ui/components/Icon'
 import { CategoryIcon, Gamepad } from './ui/CategoryBrowse.jsx'
@@ -371,7 +371,7 @@ function sameUpdateCheck(left, right) {
     left.candidateRejected?.message === right.candidateRejected?.message &&
     left.checkedAt === right.checkedAt &&
     left.sourceAccess === right.sourceAccess &&
-    ['chatId', 'running', 'asking'].every(key => left.resolver?.[key] === right.resolver?.[key])
+    ['chatId', 'running', 'asking', 'paused'].every(key => left.resolver?.[key] === right.resolver?.[key])
 }
 
 function knownPendingUpdateState(check) {
@@ -771,8 +771,9 @@ export default function App({ appId, token }) {
     ...Object.entries(updateChecks).map(([id, check]) => [id, check?.resolver]), [appId, selfFixChat],
   ].filter(([, chat]) => chat)), [updateChecks, selfFixChat, appId])
   const fixes = useFixes(batchFixes, fixChats)
-  // Watching happens beside the Store; a question is answered in the chat.
-  const openFix = fix => openChat(fix.chatId, { preview: !fix.asking })
+  // Watching happens beside the Store; a question is answered, and paused work
+  // resumed, in the chat itself.
+  const openFix = fix => openChat(fix.chatId, { preview: !fix.asking && !fix.paused })
   // Per installed app id: 'starting', or why Möbius could not start.
   const [fixStarts, setFixStarts] = useState({})
   const [agentReviewingUpdate, setAgentReviewingUpdate] = useState(false)
@@ -2658,7 +2659,7 @@ export default function App({ appId, token }) {
       })
       // While Möbius fixes its update, the app is an ordinary installed app.
       byId.set(item.id, ['conflict', 'update', 'rejected'].includes(state.key) && fixes.active[state.installedApp?.id] ? {
-        ...state, key: 'fixing', statusLabel: FIXING_TITLE, actionLabel: 'Open', actionKind: 'open', cardVariant: 'installed', hasUpdate: false,
+        ...state, key: 'fixing', statusLabel: fixTitle(fixes.active[state.installedApp?.id]), actionLabel: 'Open', actionKind: 'open', cardVariant: 'installed', hasUpdate: false,
       } : state)
     }
     return byId

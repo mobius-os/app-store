@@ -14,7 +14,7 @@ import { listingHero } from './Spotlight.jsx'
 import { SectionHead } from './StoreSections.jsx'
 import { SharedAccessRemoved } from './PrivateInvites.jsx'
 import { FixChatButton, UpdateButton, WorkingLines, workingFor } from './LibraryActions.jsx'
-import { ASKING_TITLE, FIXING_TITLE, UpdateNote, fixingReason, rememberIcons } from './UpdateReviewModal.jsx'
+import { ASKING_TITLE, FIXING_TITLE, PAUSED_TITLE, UpdateNote, fixingReason, rememberIcons } from './UpdateReviewModal.jsx'
 import { sharedByText } from '../private-sharing.js'
 import { offersNewHistory } from '../update-batch.js'
 
@@ -214,7 +214,7 @@ function AppRow({ item, lifecycleById, route, update, shared, token, onOpen, onP
   const name = nameOf(item)
   const opened = relativeDay(app?.last_opened_at)
   const fix = update?.state.kind === 'fixing' ? update.fix : null
-  const status = fix?.asking ? ['needs', 'Needs your answer'] : updateSub(update?.state) ? [['done', 'fixing'].includes(update.state.kind) ? undefined : 'update', updateSub(update.state)]
+  const status = fix?.asking ? ['needs', 'Needs your answer'] : fix?.paused ? [undefined, PAUSED_TITLE] : updateSub(update?.state) ? [['done', 'fixing'].includes(update.state.kind) ? undefined : 'update', updateSub(update.state)]
     : update?.state.kind === 'ready' || route?.category === 'update' ? ['update', 'Update ready']
       : route?.category === 'needs' ? ['needs', needsYouReason(lifecycleById.get(item.id)) || 'Needs your attention']
       : null
@@ -226,13 +226,13 @@ function AppRow({ item, lifecycleById, route, update, shared, token, onOpen, onP
         <IconBox item={iconItem(item, app)} token={token} />
         <span className="st-lib-row-copy">
           <span className="st-lib-row-name">{name}</span>
-          <span className="st-lib-row-sub" data-status={status?.[0]}>{update?.state.kind === 'fixing' && !fix?.asking ? <WorkingLines intro={FIXING_TITLE} /> : sub}</span>
+          <span className="st-lib-row-sub" data-status={status?.[0]}>{update?.state.kind === 'fixing' && !fix?.asking && !fix?.paused ? <WorkingLines intro={FIXING_TITLE} /> : sub}</span>
         </span>
       </button>
       {update ? <UpdateButton name={name} {...update} /> : null}
-      {fix?.asking ? <FixChatButton name={name} fix={fix} onOpen={update.onOpenFix} /> : null}
+      {fix?.asking || fix?.paused ? <FixChatButton name={name} fix={fix} onOpen={update.onOpenFix} /> : null}
       <RowMenu name={name} focusReturn={`more:${item.id}`} items={[
-        ...(fix?.chatId && !fix.asking ? [{ label: 'See chat', ariaLabel: `See the chat about ${name}`, run: () => update.onOpenFix(fix) }] : []),
+        ...(fix?.chatId && !fix.asking && !fix.paused ? [{ label: 'See chat', ariaLabel: `See the chat about ${name}`, run: () => update.onOpenFix(fix) }] : []),
         { label: 'App page', ariaLabel: `${name} page in Library`, run: () => onPage(item) },
         ...(onUninstall ? [{ label: 'Uninstall', ariaLabel: `Uninstall ${name}`, run: () => onUninstall(app), danger: true }] : []),
       ]} />
@@ -365,8 +365,8 @@ function FixingList({ id, title, text, rows, as: Heading, onOpenFix }) {
           <li key={rowId}>
             {icon}
             <span className="st-lib-row-copy">
-              <span className="st-lib-row-name">{name}{fix?.at && !fix.asking ? <i className="st-up-since">{workingFor(fix.at)}</i> : null}</span>
-              <span className="st-lib-row-sub" data-status={fix?.asking ? 'needs' : undefined}>{fix?.asking ? 'Needs your answer' : <WorkingLines />}</span>
+              <span className="st-lib-row-name">{name}{fix?.at && !fix.asking && !fix.paused ? <i className="st-up-since">{workingFor(fix.at)}</i> : null}</span>
+              <span className="st-lib-row-sub" data-status={fix?.asking ? 'needs' : undefined}>{fix?.asking ? 'Needs your answer' : fix?.paused ? 'Not finished yet' : <WorkingLines />}</span>
             </span>
             <FixChatButton name={name} fix={fix} onOpen={onOpenFix} />
           </li>
@@ -408,7 +408,8 @@ export function LibraryUpdates({
   // With nothing else waiting, this is what the page is about.
   const Heading = rows ? 'h3' : 'h2'
   const asking = fixing.filter(row => row.fix?.asking)
-  const working = fixing.filter(row => !row.fix?.asking)
+  const paused = fixing.filter(row => row.fix?.paused)
+  const working = fixing.filter(row => !row.fix?.asking && !row.fix?.paused)
   return (
     <div className="st-libpane st-up">
       {unknown.map(batch => (
@@ -436,6 +437,8 @@ export function LibraryUpdates({
           ) : null}
         </>
       ) : fixing.length ? null : <LibraryAllSet {...allSet} />}
+      <FixingList id="st-up-paused" as={Heading} title={PAUSED_TITLE} rows={paused} onOpenFix={onOpenFix}
+        text={`Open the chat when you want Möbius to go on. Your ${paused.length === 1 ? 'version keeps' : 'versions keep'} working meanwhile.`} />
       <FixingList id="st-up-fixing" as={Heading} title={FIXING_TITLE} rows={working} onOpenFix={onOpenFix}
         text={`${fixingReason(working.map(row => row.fix))} If it has a question, it waits in the chat.`} />
     </div>
