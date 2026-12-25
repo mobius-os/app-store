@@ -976,6 +976,39 @@ test('a fix that stopped without finishing offers the update again', async () =>
   }
 })
 
+test('a fix that stopped while its results are still open can be started again there', async () => {
+  const { dom, restore } = useDom()
+  Object.defineProperty(dom.window.document, 'visibilityState', { value: 'visible', configurable: true })
+  const realNow = Date.now
+  const fixes = []
+  let root
+  try {
+    root = await mountApp(dom, async (path, options) => {
+      if (path === '/api/apps/') return json([voiceRow, memoryRow])
+      if (path === '/api/apps/update-batches') return json({ batches: [] })
+      const id = Number(path.match(/^\/api\/apps\/(11|12)\//)?.[1])
+      if (id && path.includes('/update-check')) return json({ update_available: true, pending_update_state: 'needs_resolution' })
+      if (id && path.includes('/update-candidate-preview')) return json({ ...candidate(id), pending_update_state: 'needs_resolution' })
+      if (path === '/api/apps/conflict-resolver-batch') { fixes.push(JSON.parse(options.body).app_ids); return json({ chat_id: 'resolver-chat' }) }
+      return null
+    })
+    const doc = dom.window.document
+    await act(async () => { doc.querySelector('button[aria-label^="Update all"]').click(); await wait(60) })
+    assert.equal(flowStep(doc), 'fixing')
+    Date.now = () => realNow() + 2 * 3600_000
+    await act(async () => { dom.window.dispatchEvent(new dom.window.Event('focus')); await wait(20) })
+    assert.equal(flowStep(doc), 'problem')
+    assert.match(flowText(doc), /Möbius stopped before the update was finished/)
+    await press(doc, 'Try again: Voice', () => wait(40))
+    assert.deepEqual(fixes, [[12, 11], [11]])
+  } finally {
+    Date.now = realNow
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
 for (const refused of ['at the check', 'by the server']) {
   test(`Möbius fixes an update refused ${refused} once, and says so without blaming the owner’s changes`, async () => {
     const { dom, restore } = useDom()
