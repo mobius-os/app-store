@@ -120,6 +120,7 @@ import {
   loadUpdateCandidatePreview,
   findPublishedSource,
   publishLocalAppToGithub,
+  announceReviewWhenDecided,
   publishEditorialSpotlight,
   registerCommunityRevision,
   saveCommunityReview,
@@ -1219,6 +1220,7 @@ export default function App({ appId, token }) {
     try {
       const result = await registerCommunityRevision(token, release)
       const listed = result?.app || result
+      if (listed?.status === 'in_review') void announceReviewWhenDecided(token, appId)
       setPublication({
         ...listed,
         name: listed?.manifest?.name || release.repository,
@@ -1237,7 +1239,7 @@ export default function App({ appId, token }) {
     } finally {
       setPublishingId(null)
     }
-  }, [publishingId, refreshCommunity, refreshPublicationStates, token])
+  }, [appId, publishingId, refreshCommunity, refreshPublicationStates, token])
 
   const handlePublishLocal = useCallback(async (localAppId, repositoryName, reviewedCommit = '') => {
     if (publishingId) return false
@@ -1247,6 +1249,7 @@ export default function App({ appId, token }) {
     try {
       const result = await publishLocalAppToGithub(token, localAppId, repositoryName)
       const listed = result?.app || result
+      if (listed?.status === 'in_review') void announceReviewWhenDecided(token, appId)
       setPublication({
         ...listed,
         name: listed?.manifest?.name || repositoryName,
@@ -1266,7 +1269,7 @@ export default function App({ appId, token }) {
     } finally {
       setPublishingId(null)
     }
-  }, [githubIdentity, publishingId, refreshCommunity, refreshPublicationStates, token])
+  }, [appId, githubIdentity, publishingId, refreshCommunity, refreshPublicationStates, token])
 
   const updateCommunityFeedback = useCallback((communityId, updater) => {
     const updateItem = (item) => {

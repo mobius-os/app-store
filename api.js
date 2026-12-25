@@ -379,6 +379,12 @@ export async function publishLocalAppToGithub(token, appId, repositoryName) {
   return { ...payload, published_commit: String(published).toLowerCase() }
 }
 
+// The Store's own job stays until the review is decided and then tells the
+// creator. Without this the notice comes with its next daily run.
+export function announceReviewWhenDecided(token, storeAppId) {
+  return fetch(`/api/apps/${storeAppId}/run-job`, { method: 'POST', headers: communityHeaders(token) }).catch(() => {})
+}
+
 // Looks on GitHub for the accepted version under this repository name, for a
 // publish whose answer was lost. It sends no source: `{ found, publication }`.
 export async function findPublishedSource(token, appId, repositoryName) {
