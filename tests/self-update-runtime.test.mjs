@@ -34,9 +34,8 @@ const json = (value, status = 200) => new Response(JSON.stringify(value), {
   status, headers: { 'content-type': 'application/json' },
 })
 
-async function mount(fetchImpl, props = {}, { mobius } = {}) {
+async function mount(fetchImpl, props = {}) {
   const dom = new JSDOM('<div id="root"></div>', { url: 'https://store.test/' })
-  if (mobius) dom.window.mobius = mobius
   const old = {
     window: globalThis.window,
     document: globalThis.document,
@@ -49,31 +48,29 @@ async function mount(fetchImpl, props = {}, { mobius } = {}) {
     document: dom.window.document,
     HTMLElement: dom.window.HTMLElement,
     IS_REACT_ACT_ENVIRONMENT: true,
-    fetch: (url, options) => {
-      if (url === '/api/models') return Promise.resolve(json({ providers: { codex: [{ id: 'test', label: 'Test agent' }] } }))
-      if (url === '/api/owner/model-prefs') return Promise.resolve(json({ selected_agent: { provider: 'codex', model: 'test' } }))
-      if (url === '/api/auth/providers/status') return Promise.resolve(json({ codex: { configured: true } }))
-      return fetchImpl(url, options)
-    },
+    fetch: fetchImpl,
   })
-  dom.window.HTMLDialogElement.prototype.showModal = function () { this.open = true }
-  dom.window.HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new dom.window.Event('close')) }
   const root = createRoot(dom.window.document.getElementById('root'))
-  const { useSelfUpdate, SelfUpdateRow, SelfUpdateSheet } = await selfUpdateModule()
-  // The Store mounts one shared state behind the Library row and the update
-  // sheet at its root.
+  const { useSelfUpdate, selfUpdateEntry, selfReview } = await selfUpdateModule()
+  // The Store mounts one shared state behind the Updates row and the update
+  // page; `self` is that state as last rendered.
+  const live = {}
   function Harness() {
-    const self = useSelfUpdate({ appId: 1, token: 'test-token', ...props })
-    return React.createElement('div', null,
-      React.createElement(SelfUpdateRow, { self, appId: 1 }),
-      React.createElement(SelfUpdateSheet, { self, appId: 1 }))
+    const [fixing, setFixing] = React.useState(false)
+    live.self = useSelfUpdate({ appId: 1, token: 'test-token', fixing, onFixing: () => setFixing(true), ...props })
+    if (live.self.kind !== 'conflict') return null
+    return React.createElement('div', { className: 'store-conflict' }, live.self.releaseName, fixing ? 'Möbius is working on it'
+      : React.createElement('button', { 'aria-label': 'Update App Store', onClick: live.self.resolve }, 'Update'))
   }
   await act(async () => root.render(React.createElement(Harness)))
   return {
     dom,
-    // `within` narrows the search, e.g. to the sheet's own Update button.
-    async click(label, within = 'body') {
-      const button = [...dom.window.document.querySelectorAll(`${within} button`)]
+    get self() { return live.self },
+    // The Store's update as its row shows it.
+    entry: (step = {}) => selfUpdateEntry(live.self, 1, step),
+    review: step => selfReview(live.self, 1, step),
+    async click(label) {
+      const button = [...dom.window.document.querySelectorAll('body button')]
         .find(node => node.textContent === label || node.getAttribute('aria-label') === label)
       assert.ok(button, `button ${label} is visible`)
       await act(async () => button.click())
@@ -87,7 +84,7 @@ async function mount(fetchImpl, props = {}, { mobius } = {}) {
   }
 }
 
-test('an existing self-update conflict offers the agent even when preview fails', async () => {
+test('an existing self-update conflict is fixed in the background, even when preview fails', async () => {
   const requests = []
   const posted = []
   const view = await mount(async (url, options = {}) => {
@@ -101,23 +98,19 @@ test('an existing self-update conflict offers the agent even when preview fails'
   })
   view.dom.window.postMessage = message => posted.push(message)
   try {
-    assert.match(view.dom.window.document.body.textContent, /Fix with agent/)
-    assert.doesNotMatch(view.dom.window.document.body.textContent, /Retry/)
-    await view.click('Fix with agent')
-    await view.click('Start agent')
+    await view.click('Update App Store')
     const resolverCalls = requests.filter(request => request.url.includes('/conflict-resolver-chat'))
     assert.equal(resolverCalls.length, 1)
-    assert.deepEqual(JSON.parse(resolverCalls[0].options.body), { resolution_policy: 'preserve_local', agent: { provider: 'codex', model: 'test' } })
-    assert.equal(posted[0].chatId, 'resolver-chat')
-    await view.click('Open agent')
-    assert.equal(requests.filter(request => request.url.includes('/conflict-resolver-chat')).length, 1)
-    assert.equal(posted.length, 2)
+    assert.deepEqual(JSON.parse(resolverCalls[0].options.body), { resolution_policy: 'preserve_local' }, 'the background agent is the owner default')
+    assert.equal(posted.length, 0, 'no chat opens')
+    assert.match(view.dom.window.document.body.textContent, /Möbius is working on it/)
+    assert.equal(view.dom.window.document.querySelector('.store-conflict button'), null, 'nothing is left to press')
   } finally {
     await view.close()
   }
 })
 
-test('a new self-update conflict switches from Update to the agent, not Retry', async () => {
+test('a conflict during the Store update goes straight to Möbius, without a second tap', async () => {
   let installs = 0
   let resolvers = 0
   const view = await mount(async (url) => {
@@ -141,13 +134,10 @@ test('a new self-update conflict switches from Update to the agent, not Retry', 
     throw new Error(`Unexpected request: ${url}`)
   })
   try {
-    await view.click('Update App Store')
-    await view.click('Update App Store', '.st-selfupd-sheet')
-    assert.match(view.dom.window.document.body.textContent, /Fix with agent/)
-    assert.doesNotMatch(view.dom.window.document.body.textContent, /Retry/)
-    assert.equal(installs, 1)
-    await view.click('Fix with agent')
-    await view.click('Start agent')
+    assert.equal(view.dom.window.document.querySelector('.store-conflict'), null, 'an ordinary update is not a conflict')
+    await act(async () => view.self.install())
+    assert.equal(view.entry({ confirmed: true }).status, 'conflict')
+    assert.match(view.dom.window.document.body.textContent, /Möbius is working on it/)
     assert.equal(resolvers, 1)
     assert.equal(installs, 1)
   } finally {
@@ -155,7 +145,7 @@ test('a new self-update conflict switches from Update to the agent, not Retry', 
   }
 })
 
-test('a transient unknown check keeps the agent offer until resolution is confirmed', async () => {
+test('a transient unknown check keeps the Update offer until resolution is confirmed', async () => {
   let checks = 0
   const view = await mount(async (url) => {
     if (String(url).includes('/update-candidate-preview')) return json({ detail: 'offline' }, 503)
@@ -168,11 +158,11 @@ test('a transient unknown check keeps the agent offer until resolution is confir
     throw new Error(`Unexpected request: ${url}`)
   })
   try {
-    assert.match(view.dom.window.document.body.textContent, /Fix with agent/)
+    assert.ok(view.dom.window.document.querySelector('button[aria-label="Update App Store"]'))
     await act(async () => view.dom.window.dispatchEvent(new view.dom.window.Event('focus')))
-    assert.match(view.dom.window.document.body.textContent, /Fix with agent/)
+    assert.ok(view.dom.window.document.querySelector('button[aria-label="Update App Store"]'))
     await act(async () => view.dom.window.dispatchEvent(new view.dom.window.Event('focus')))
-    assert.equal(view.dom.window.document.querySelector('.st-selfupd-row'), null)
+    assert.equal(view.dom.window.document.querySelector('.store-conflict'), null)
   } finally {
     await view.close()
   }
@@ -194,7 +184,7 @@ test('focus does not re-check for a Store update unless a conflict is showing', 
     assert.equal(checks, 1)
     await focus()
     assert.equal(checks, 2)
-    assert.equal(view.dom.window.document.querySelector('.st-selfupd-row'), null)
+    assert.equal(view.dom.window.document.querySelector('.store-conflict'), null)
     await focus()
     await focus()
     assert.equal(checks, 2)
@@ -240,32 +230,10 @@ test('a pending conflict names its receipt version, not a newer published releas
   })
   try {
     const text = view.dom.window.document.body.textContent
-    assert.match(text, /v1\.21\.4 · Your edits are safe\. An update is waiting\./)
+    assert.match(text, /1\.21\.4/)
     assert.doesNotMatch(text, /1\.22\.0/)
-    assert.ok(view.dom.window.document.querySelector('.st-selfupd-row.is-conflict'))
-    assert.ok(view.dom.window.document.querySelector('button[aria-label="Fix the App Store update with an agent"]'))
-  } finally {
-    await view.close()
-  }
-})
-
-test('the conflict layout class stays off an ordinary update row', async () => {
-  const view = await mount(async (url) => {
-    const path = String(url)
-    if (path.includes('/update-check')) return json({ update_available: true, pending_update_state: 'none' })
-    if (path.includes('/update-candidate-preview')) return json({
-      app_id: 1, source_digest: 'a'.repeat(64), upstream_commit: 'b'.repeat(40),
-      capability_preview: {
-        manifest: { version: '1.22.0' }, capability_digest: 'c'.repeat(64), access_rows: [], installed_access_rows: [],
-        capability_diff: { unknown_previous: false, added: [], removed: [], changed: [] },
-      },
-    })
-    throw new Error(`Unexpected request: ${url}`)
-  })
-  try {
+    assert.ok(view.dom.window.document.querySelector('.store-conflict'))
     assert.ok(view.dom.window.document.querySelector('button[aria-label="Update App Store"]'))
-    assert.ok(view.dom.window.document.querySelector('.st-selfupd-row.is-update'))
-    assert.equal(view.dom.window.document.querySelector('.st-selfupd-row.is-conflict'), null)
   } finally {
     await view.close()
   }
@@ -281,172 +249,120 @@ const preview = (diff = { unknown_previous: false, added: [], removed: [], chang
   },
 })
 
-test('a Store update is a Library row with a sheet, never a banner', async () => {
-  let installs = 0
-  const view = await mount(async (url) => {
-    const path = String(url)
-    if (path.includes('/update-check')) return json({ update_available: true, pending_update_state: 'none' })
-    if (path.includes('/update-candidate-preview')) return json(preview())
-    if (path === '/api/apps/install') { installs++; return json({ id: 1, mode: 'updated' }) }
-    throw new Error(`Unexpected request: ${url}`)
-  })
+const routes = ({ check = {}, candidate = () => json(preview()), install = () => json({ id: 1, mode: 'updated' }), other } = {}) => async (url, options) => {
+  const path = String(url)
+  if (path.includes('/update-check')) return json({ update_available: true, pending_update_state: 'none', ...check })
+  if (path.includes('/update-candidate-preview')) return candidate()
+  if (path === '/api/apps/install') return install(JSON.parse(options.body))
+  const answer = other?.(path)
+  if (answer) return answer
+  throw new Error(`Unexpected request: ${url}`)
+}
+
+test('a new App Store version waits: nothing opens or installs by itself, and it installs exactly what was reviewed', async () => {
+  const installs = []
+  const view = await mount(routes({ install: body => { installs.push(body); return json({ id: 1, mode: 'updated' }) } }))
   const doc = view.dom.window.document
   try {
-    assert.equal(doc.querySelector('.st-banner'), null)
-    assert.ok(doc.querySelector('.st-selfupd-row.is-update .st-card-update-line'))
-    assert.equal(doc.querySelector('.st-selfupd-row .st-card-state-line'), null, 'the version summary replaces the redundant status chip')
-    assert.equal(doc.querySelector('.st-selfupd-sheet'), null, 'the sheet waits for a tap')
-    // What's new (from the Library row menu) opens the update sheet.
-    await view.click('More for App Store')
-    await view.click("What's new in the App Store update")
-    const panel = doc.querySelector('.st-selfupd-sheet')
-    assert.match(panel.textContent, /Version 1\.22\.0/)
-    assert.match(panel.textContent, /Same as now/)
-    assert.match(panel.textContent, /Install and remove apps/)
-    await view.click('Later')
-    assert.equal(doc.querySelector('.st-selfupd-sheet'), null, 'Later closes the popup')
-    await view.click('More for App Store')
-    await view.click("What's new in the App Store update")
-    await act(async () => doc.dispatchEvent(new view.dom.window.KeyboardEvent('keydown', { key: 'Escape' })))
-    assert.equal(doc.querySelector('.st-selfupd-sheet'), null, 'Escape closes the sheet')
-    // The sheet's Update button installs.
+    assert.equal(doc.querySelectorAll('[role="dialog"], dialog').length, 0, 'no popup')
+    assert.equal(view.self.pending, true, 'it counts with the other updates')
+    assert.equal(view.entry().status, 'ready')
+    assert.equal(view.entry({ confirmed: true }).status, 'queued', 'confirmed, it waits for its turn')
+    assert.equal(installs.length, 0)
+    await act(async () => view.self.install())
+    await act(async () => view.self.install())
+    assert.equal(installs.length, 1, 'a finished update never installs again')
+    assert.equal(installs[0].reviewed_upstream_commit, 'b'.repeat(40))
+    assert.equal(installs[0].reviewed_source_digest, 'a'.repeat(64))
+    assert.equal(installs[0].reviewed_capability_digest, 'c'.repeat(64))
+    assert.equal(view.entry({ confirmed: true }).status, 'updated')
+    assert.equal(view.self.pending, false)
+  } finally {
+    await view.close()
+  }
+})
+
+test("the App Store's own update reads like any other app's, only as far as the owner took it", async () => {
+  const view = await mount(routes())
+  try {
+    assert.equal(view.review(null), null, 'nothing before the owner taps')
+    assert.equal(view.review({}).phase, 'review')
+    assert.equal(view.review({}).entries[0].status, 'ready')
+    assert.equal(view.review({ confirmed: true }).phase, 'applying')
+  } finally {
+    await view.close()
+  }
+})
+
+test('an update whose preview is unavailable stays visible but cannot install until it is read', async () => {
+  let installs = 0
+  let online = false
+  const view = await mount(routes({
+    check: { upstream_version: '1.22.0', local_version: '1.21.0' },
+    candidate: () => (online ? json(preview()) : json({ detail: 'offline' }, 503)),
+    install: () => { installs++; return json({ id: 1, mode: 'updated' }) },
+  }))
+  try {
+    assert.equal(view.self.pending, true)
+    assert.equal(view.self.releaseName, '1.22.0')
+    assert.equal(view.entry().status, 'failed')
+    assert.equal(view.entry().retryable, true)
+    await act(async () => view.self.install())
     assert.equal(installs, 0)
-    await view.click('More for App Store'); await view.click("What's new in the App Store update")
-    assert.ok(doc.querySelector('.st-selfupd-sheet'))
-    await view.click('Update App Store', '.st-selfupd-sheet')
+    online = true
+    await act(async () => view.self.retryReview())
+    assert.equal(view.entry().status, 'ready')
+    assert.equal(installs, 0, 'reading it again installs nothing')
+  } finally {
+    await view.close()
+  }
+})
+
+test('a failed Store update says why and can be reviewed again', async () => {
+  let installs = 0
+  const view = await mount(routes({ install: () => { installs++; return json({ detail: 'The publisher is unreachable' }, 502) } }))
+  try {
+    await act(async () => view.self.install())
     assert.equal(installs, 1)
-    assert.match(doc.querySelector('.st-selfupd-sheet').textContent, /You're on version 1\.22\.0/)
-    assert.equal(doc.querySelector('.st-selfupd-row'), null, 'the Library row leaves once it is done')
+    assert.equal(view.entry({ confirmed: true }).status, 'failed')
+    assert.match(view.entry({ confirmed: true }).error, /unreachable/)
+    assert.equal(view.self.pending, true)
+    await act(async () => view.self.reset())
+    assert.equal(view.entry().status, 'ready')
+    assert.equal(installs, 1, 'trying again starts from the review')
   } finally {
     await view.close()
   }
 })
 
-test('known Store updates remain visible when the candidate preview is unavailable', async () => {
-  let installs = 0
-  const view = await mount(async url => {
-    const path = String(url)
-    if (path.includes('/update-check')) return json({
-      update_available: true, upstream_version: '1.22.0', local_version: '1.21.0', pending_update_state: 'none',
-    })
-    if (path.includes('/update-candidate-preview')) return json({ detail: 'offline' }, 503)
-    if (path === '/api/apps/install') { installs++; return json({ id: 1, mode: 'updated' }) }
-    throw new Error(`Unexpected request: ${url}`)
-  })
-  const doc = view.dom.window.document
+test('access that changed after the review installs nothing and is reviewed as the new request', async () => {
+  let reads = 0
+  const wider = { ...preview({ unknown_previous: false, added: ['data.manage_apps'], removed: [], changed: [], widens: true }) }
+  wider.capability_preview.capability_digest = 'd'.repeat(64)
+  const view = await mount(routes({
+    candidate: () => json(reads++ ? wider : preview()),
+    install: () => json({ detail: { code: 'capability_changed', capability_digest: 'd'.repeat(64) } }, 409),
+  }))
   try {
-    assert.match(doc.querySelector('.st-selfupd-row').textContent, /v1\.21\.0 → v1\.22\.0/)
-    assert.equal(doc.querySelector('.st-selfupd-row .st-status-badge.is-neutral')?.textContent, 'Access not verified')
-    // Unverified access is reviewed first: the row opens the sheet, and the
-    // sheet's Update installs, so it waits for a verified preview.
-    await view.click('Review App Store access', '.st-selfupd-row')
-    const sheetUpdate = () => doc.querySelector('.st-selfupd-sheet button[aria-label="Update App Store"]')
-    assert.ok(sheetUpdate().disabled)
-    assert.match(doc.querySelector('.st-selfupd-sheet').textContent, /Retry review/)
-    await view.click('Retry review')
-    assert.ok(sheetUpdate().disabled)
-    assert.equal(installs, 0)
+    await act(async () => view.self.install())
+    assert.equal(view.entry({ confirmed: true }).status, 'failed')
+    assert.match(view.entry({ confirmed: true }).error, /nothing was installed/)
+    await act(async () => view.self.reset())
+    const again = view.entry()
+    assert.equal(again.status, 'ready')
+    assert.equal(again.prepared.capabilityReview.preview.capability_digest, 'd'.repeat(64))
+    assert.equal(again.prepared.capabilityReview.preview.capability_diff.widens, true, 'the new request is asked about')
   } finally {
     await view.close()
   }
 })
 
-test('a new App Store version waits in Library: no popup opens by itself', async () => {
-  let installs = 0
-  const view = await mount(async (url) => {
-    const path = String(url)
-    if (path.includes('/update-check')) return json({ update_available: true, pending_update_state: 'none' })
-    if (path.includes('/update-candidate-preview')) return json(preview())
-    if (path === '/api/apps/install') { installs++; return json({ id: 1, mode: 'updated' }) }
-    throw new Error(`Unexpected request: ${url}`)
-  })
-  const doc = view.dom.window.document
-  try {
-    assert.equal(doc.querySelectorAll('[role="dialog"]').length, 0, 'no popup')
-    assert.ok(doc.querySelector('.st-selfupd-row'), 'the App Store row waits with the other updates')
-    assert.equal(installs, 0)
-  } finally {
-    await view.close()
-  }
-})
-
-test('an App Store update that keeps the same access opens its sheet before installing', async () => {
-  let installs = 0
-  const view = await mount(async (url) => {
-    const path = String(url)
-    if (path.includes('/update-check')) return json({ update_available: true, pending_update_state: 'none' })
-    if (path.includes('/update-candidate-preview')) return json(preview())
-    if (path === '/api/apps/install') { installs++; return json({ id: 1, mode: 'updated' }) }
-    throw new Error(`Unexpected request: ${url}`)
-  })
-  const doc = view.dom.window.document
-  try {
-    await view.click('Update App Store', '.st-selfupd-row')
-    assert.equal(installs, 0, 'the Library row never installs by itself')
-    const sheet = doc.querySelector('.st-selfupd-sheet')
-    assert.ok(sheet, 'Update opens the review sheet')
-    assert.match(sheet.textContent, /Version 1\.22\.0/)
-    assert.match(sheet.textContent, /Same as now/)
-    await view.click('Update App Store', '.st-selfupd-sheet')
-    assert.equal(installs, 1, "the sheet's Update installs")
-  } finally {
-    await view.close()
-  }
-})
-
-test('a failed Store update opens the panel with the reason and keeps Update available', async () => {
-  let installs = 0
-  const view = await mount(async (url) => {
-    const path = String(url)
-    if (path.includes('/update-check')) return json({ update_available: true, pending_update_state: 'none' })
-    if (path.includes('/update-candidate-preview')) return json(preview())
-    if (path === '/api/apps/install') { installs++; return json({ detail: 'The publisher is unreachable' }, 502) }
-    throw new Error(`Unexpected request: ${url}`)
-  })
-  const doc = view.dom.window.document
-  try {
-    await view.click('Update App Store')
-    await view.click('Update App Store', '.st-selfupd-sheet')
-    assert.equal(installs, 1)
-    const panel = doc.querySelector('.st-selfupd-sheet')
-    assert.ok(panel, 'the sheet explains the failure')
-    assert.match(panel.textContent, /unreachable/)
-    assert.ok(doc.querySelector('button[aria-label="Update App Store"]'))
-  } finally {
-    await view.close()
-  }
-})
-
-test('an access change is reviewed in the panel before the Library row can install it', async () => {
-  let installs = 0
-  const view = await mount(async (url) => {
-    const path = String(url)
-    if (path.includes('/update-check')) return json({ update_available: true, pending_update_state: 'none' })
-    if (path.includes('/update-candidate-preview')) return json(preview({ unknown_previous: false, added: [{ key: 'net' }], removed: [], changed: [], widens: true }))
-    if (path === '/api/apps/install') { installs++; return json({ id: 1, mode: 'updated' }) }
-    throw new Error(`Unexpected request: ${url}`)
-  })
-  const doc = view.dom.window.document
-  try {
-    await view.click('Review App Store access')
-    assert.equal(installs, 0)
-    assert.match(doc.querySelector('.st-selfupd-sheet').textContent, /changes what the App Store can access/)
-    await view.click('Update App Store', '.st-selfupd-sheet')
-    assert.equal(installs, 1)
-    assert.match(doc.querySelector('.st-selfupd-sheet')?.textContent || '', /You're on version/)
-    assert.equal(doc.querySelector('.st-selfupd-row'), null, 'the Library row leaves once it is done')
-  } finally {
-    await view.close()
-  }
-})
-
-test('the sheet lists the release changes read through the proxy, newest last, without merge commits', async () => {
+test('the release changes are read only for Updates, through the proxy, without merge commits', async () => {
   let compares = 0
-  const view = await mount(async (url) => {
-    const path = String(url)
-    if (path.includes('/update-check')) return json({ update_available: true, pending_update_state: 'none', installed_source_revision: 'e'.repeat(40) })
-    if (path.includes('/update-candidate-preview')) return json(preview())
-    if (path.startsWith('/api/proxy?url=')) {
+  const answers = () => routes({
+    check: { installed_source_revision: 'e'.repeat(40) },
+    other: path => {
+      if (!path.startsWith('/api/proxy?url=')) return null
       compares++
       const target = decodeURIComponent(path.slice('/api/proxy?url='.length))
       assert.equal(target, `https://api.github.com/repos/mobius-os/app-store/compare/${'e'.repeat(40)}...${'b'.repeat(40)}`)
@@ -454,25 +370,18 @@ test('the sheet lists the release changes read through the proxy, newest last, w
         { parents: [{}], commit: { message: 'Read the recoverable-apps list together with the installed apps\n\nLonger body.', committer: { date: '2026-10-30T10:00:00Z' } } },
         { parents: [{}, {}], commit: { message: 'Merge pull request #101', committer: { date: '2026-10-30T11:00:00Z' } } },
       ] })
-    }
-    throw new Error(`Unexpected request: ${url}`)
+    },
   })
-  const doc = view.dom.window.document
+  const browsing = await mount(answers())
+  try { assert.equal(compares, 0, 'nothing is read outside Updates') } finally { await browsing.close() }
+  const view = await mount(answers(), { readLibraryNotes: true })
   try {
-    assert.equal(compares, 0, 'nothing is read until the sheet opens')
-    await view.click('More for App Store'); await view.click("What's new in the App Store update")
-    // The proxied read resolves over a few ticks; wait for the list to settle.
-    for (let i = 0; i < 40 && /Reading the change list/.test(doc.body.textContent); i++) {
+    for (let i = 0; i < 40 && view.self.notes.status === 'loading'; i++) {
       await act(async () => { await new Promise(resolve => setTimeout(resolve, 5)) })
     }
-    const sheet = doc.querySelector('.st-selfupd-sheet')
     assert.equal(compares, 1)
-    const items = [...sheet.querySelectorAll('.st-selfupd-list li')].map(node => node.textContent)
-    assert.deepEqual(items, ['Read the recoverable-apps list together with the installed apps'])
-    assert.match(sheet.textContent, /30 Oct|Oct 30/)   // the date is local-format
-    await act(async () => doc.dispatchEvent(new view.dom.window.KeyboardEvent('keydown', { key: 'Escape' })))
-    await view.click('More for App Store'); await view.click("What's new in the App Store update")
-    assert.equal(compares, 1, 'the change list is read once per Store load')
+    assert.deepEqual(view.self.notes.items, ['Read the recoverable-apps list together with the installed apps'])
+    assert.match(view.self.notes.releasedAt, /^2026-10-30/)
   } finally {
     await view.close()
   }
@@ -521,8 +430,7 @@ for (const mode of ['updated', 'conflict']) {
       throw new Error(`Unexpected request: ${url}`)
     }, { libraryUpdates })
     try {
-      await view.click('Update App Store', '.st-selfupd-row')
-      await view.click('Update App Store', '.st-selfupd-sheet')
+      await act(async () => view.self.install())
       assert.deepEqual(libraryUpdates.calls.filter(call => call[0] === 'confirm'), [['confirm', mode === 'conflict'
         ? { available: true, pendingUpdateState: 'needs_resolution' }
         : { available: false, pendingUpdateState: 'none' }]])

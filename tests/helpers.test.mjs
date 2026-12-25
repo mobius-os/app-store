@@ -509,25 +509,6 @@ test('distributed publishing submits one immutable GitHub revision', async () =>
   assert.match(calls[0].options.headers['Idempotency-Key'], /^store:register:/)
 })
 
-test('a history-restart reason is sent trimmed, and only when given', async () => {
-  const { registerCommunityRevision } = await bundle()
-  const oldFetch = globalThis.fetch
-  const bodies = []
-  globalThis.fetch = async (url, options) => {
-    bodies.push(JSON.parse(options.body))
-    return new Response(JSON.stringify({ detail: { code: 'release_history_restarted', message: 'Not a continuation.', retryable: false } }), { status: 409 })
-  }
-  try {
-    await assert.rejects(registerCommunityRevision('owner-token', { repository: 'example/notes', commitSha: 'a'.repeat(40), historyRestartReason: '  ' }),
-      error => error.code === 'release_history_restarted' && error.retryable === false && error.status === 409)
-    await registerCommunityRevision('owner-token', { repository: 'example/notes', commitSha: 'a'.repeat(40), historyRestartReason: ' Removed private data. ' }).catch(() => {})
-  } finally {
-    globalThis.fetch = oldFetch
-  }
-  assert.equal('history_restart_reason' in bodies[0], false)
-  assert.equal(bodies[1].history_restart_reason, 'Removed private data.')
-})
-
 test('local publishing is one reviewed action through the inherited GitHub account', async () => {
   const { publishLocalAppToGithub } = await bundle()
   const publisherSource = await readFile(join(root, '..', 'ui', 'PublisherTab.jsx'), 'utf8')
@@ -1790,19 +1771,6 @@ test('a limit-only increase shows both values, because the platform row text car
   ])
 })
 
-test('access rows are unchanged only when every installed and proposed row matches', async () => {
-  const { accessRowsUnchanged } = await bundle()
-  const row = (id, text = `Can use ${id}.`) => ({ id, title: `Use ${id}`, text, level: null, rank: 1, critical: false })
-  const preview = (installed, proposed) => ({ installed_access_rows: installed, access_rows: proposed })
-  assert.equal(accessRowsUnchanged(preview([row('a'), row('b')], [row('b'), row('a')])), true, 'row order does not matter')
-  assert.equal(accessRowsUnchanged(preview([], [])), true)
-  assert.equal(accessRowsUnchanged(preview([], [row('project_builders')])), false, 'a row outside the contract diff is still a change')
-  assert.equal(accessRowsUnchanged(preview([row('a')], [row('a', 'Can use a, more.')])), false, 'changed wording is a change')
-  assert.equal(accessRowsUnchanged(preview([row('a')], [{ ...row('a'), critical: true }])), false, 'a row that becomes sensitive is a change')
-  assert.equal(accessRowsUnchanged({ access_rows: [] }), false, 'missing rows prove nothing')
-  assert.equal(accessRowsUnchanged(undefined), false)
-})
-
 test('a preview without access rows cannot be approved', async () => {
   const { hasAccessRows } = await bundle()
   assert.equal(hasAccessRows({ access_rows: [], installed_access_rows: [] }), true, 'an empty list is a real "nothing requested"')
@@ -1848,12 +1816,9 @@ test('both update entry points use one reviewed server batch with bound digests'
   const indexSource = await readFile(join(root, '..', 'index.jsx'), 'utf8')
   const controller = await readFile(join(root, '..', 'update-batch.js'), 'utf8')
   assert.match(indexSource, /loadUpdateCandidatePreview\(\s*installedApp\.id, updateItem\.manifest_url, token, \{ signal \}/)
-  assert.match(indexSource, /openUpdateBatch\(\)\?\.check\(\[item\]\)/)
-  assert.match(indexSource, /reviewUpdatesThenStore\(updateItems, selfInUpdateAll\)/)
-  assert.match(indexSource, /const batch = openUpdateBatch\(\)[\s\S]{0,200}return batch\.check\(items\)/)
+  assert.match(indexSource, /if \(batch\) await updateTogether\(ready, batch\)/)
+  assert.match(indexSource, /await updateTogether\(\[item\]\)/)
   assert.match(indexSource, /submit: payload => submitUpdateBatch\(payload, token\)/)
-  assert.match(indexSource, /onConfirm=\{handleConfirmUpdates\}/)
-  assert.match(indexSource, /const handleConfirmUpdates = \(\) => \{[\s\S]{0,200}return updateBatchRef\.current\?\.confirm\(\)/)
   // The browser never applies a reviewed update itself.
   assert.doesNotMatch(indexSource, /updateAppId: entry|deferResolver|batch: true/)
   assert.doesNotMatch(controller, /installApp/)
@@ -1951,7 +1916,7 @@ test('only update work opts app chats into archive after Goal completion', async
     })
     assert.equal(requests[2].body.content, '/goal Review this update')
     assert.equal((indexSource.match(/archiveOnGoalComplete: true/g) || []).length, 2)
-    assert.equal((indexSource.match(/seedChatMessage\(chat\.id, `\/goal \$\{content\}`/g) || []).length, 2)
+    assert.match(indexSource, /seedChatMessage\(chat\.id, `\/goal \$\{buildUpdateReviewMessage/)
     assert.match(indexSource, /seedChatMessage\(chat\.id, buildPublishFixMessage/)
   } finally {
     globalThis.fetch = oldFetch
@@ -1993,8 +1958,21 @@ test('confirmed conflicts are handed to one preserving resolver chat', async () 
   } finally {
     globalThis.fetch = oldFetch
   }
-  // Batch conflicts are never handed to an agent without the owner's Resolve.
-  assert.match(indexSource, /resolve: \(appIds, agent\) => createConflictResolverBatch\(appIds, 'preserve_local', token, agent\)/)
+  // The Store keeps the owner's changes and leaves the agent to their defaults.
+  assert.match(indexSource, /createConflictResolverBatch\(ids, 'preserve_local', token\)/)
+})
+
+test('access rows outside the contract diff count as asking for more', async () => {
+  const { accessRowsAskMore } = await import('../domain.js')
+  const row = (id, text = `Can use ${id}.`) => ({ id, title: id, text })
+  const preview = (installed, proposed, diff = {}) => ({ installed_access_rows: installed, access_rows: proposed, capability_diff: { added: [], removed: [], changed: [], ...diff } })
+  assert.equal(accessRowsAskMore(preview([row('a'), row('b')], [row('b'), row('a')])), false, 'row order does not matter')
+  assert.equal(accessRowsAskMore(preview([row('a')], [])), false, 'less access asks for nothing')
+  assert.equal(accessRowsAskMore(preview([], [row('project_builders')])), true)
+  assert.equal(accessRowsAskMore(preview([row('a')], [{ ...row('a'), critical: true }])), true, 'a row that turns critical')
+  assert.equal(accessRowsAskMore(preview([row('a')], [row('a', 'Can use more.')])), true, 'words changed although the diff is empty')
+  assert.equal(accessRowsAskMore(preview([row('a')], [row('a', 'Can use less.')], { changed: ['a'] })), false, 'the diff ranked that change itself')
+  assert.equal(accessRowsAskMore({ access_rows: [row('a')] }), false, 'an older Möbius sends no installed rows')
 })
 
 test('Update all applies verified non-widening releases and reviews wider access', async () => {
@@ -2065,7 +2043,6 @@ test('automatic updates have no duplicate trust preference path', async () => {
   const detail = await readFile(join(root, '..', 'ui', 'DetailView.jsx'), 'utf8')
   assert.doesNotMatch(source, /trusted-updates\.json|trustedUpdate|toggleTrusted/)
   assert.doesNotMatch(detail, /Trust routine updates|Require review|Review every update/)
-  assert.match(source, /reviewUpdatesThenStore\(updateItems, selfInUpdateAll\)/)
 })
 
 test('filterCatalog matches categories, descriptions, and setup metadata', async () => {
@@ -2550,14 +2527,14 @@ test('app details leave the access list to first-open consent and keep source in
   assert.match(source, /Last verified/)
   assert.doesNotMatch(source, /Access and agent integration/)
   const selfUpdateSource = await readFile(join(root, '..', 'ui', 'SelfUpdate.jsx'), 'utf8')
+  const indexSource = await readFile(join(root, '..', 'index.jsx'), 'utf8')
   assert.match(selfUpdateSource, /fetchUpdateCheck\(appId, token, STORE_SELF\.manifest_url\)/)
   assert.match(selfUpdateSource, /loadUpdateCandidatePreview\(appId, STORE_SELF\.manifest_url, token\)/)
   assert.match(selfUpdateSource, /reviewed_upstream_commit: review\.candidate\.upstream_commit/)
   assert.doesNotMatch(selfUpdateSource, /semverCmp/)
-  // Every Store update opens the sheet first; an access change also needs its review.
-  assert.match(selfUpdateSource, /if \(!panelOpen \|\| \(needsAccessReview && !showReview\)\)/)
-  assert.match(selfUpdateSource, /'Update App Store'/)
-  assert.match(selfUpdateSource, /Review the current access before confirming/)
+  // The Store's own update installs only after the owner confirmed it in the flow.
+  assert.match(indexSource, /const selfMayInstall = !!selfStep\?\.confirmed && selfUpdate\.phase === 'idle'/)
+  assert.equal(indexSource.match(/selfUpdate\.install\(/g)?.length, 1)
 })
 
 test('desktop measure applies to every direct scroll child without a class allowlist', async () => {
@@ -2990,9 +2967,9 @@ test('the stylesheet closes every block it opens, so no rule swallows the ones a
 })
 test('each Needs you row says why it is there', async () => {
   const { needsYouReason } = await bundle()
-  assert.match(needsYouReason({ key: 'conflict' }), /^Your edits are safe\. An update is waiting\.$/)
-  assert.match(needsYouReason({ key: 'installed', setupNeedsAttention: true, hasUpdate: true }), /Almost ready: finish its setup\. An update is ready too\./)
-  assert.match(needsYouReason({ key: 'installed', setupNeedsAttention: true }), /Almost ready: finish its setup\./)
+  assert.equal(needsYouReason({ key: 'conflict' }), '', 'Möbius fits that update; it waits in Updates')
+  assert.match(needsYouReason({ key: 'installed', setupNeedsAttention: true, hasUpdate: true }), /^Finish its setup$/)
+  assert.match(needsYouReason({ key: 'installed', setupNeedsAttention: true }), /^Finish its setup$/)
   assert.equal(needsYouReason({ key: 'rejected', statusDetail: 'Moved.' }), 'Moved.')
   // Unavailable means Möbius's own installed-apps read failed, not the app's source.
   assert.equal(needsYouReason({ key: 'unavailable' }), 'Möbius couldn’t load your installed apps. Try again.')
@@ -3008,3 +2985,23 @@ test('a recently updated row says when, in days and then as a date', async () =>
   assert.match(updatedAgo(new Date(2026, 8, 1).toISOString(), now), /^Updated \S+/)
   assert.equal(updatedAgo('', now), '')
 })
+
+test('a history-restart reason is sent trimmed, and only when given', async () => {
+  const { registerCommunityRevision } = await bundle()
+  const oldFetch = globalThis.fetch
+  const bodies = []
+  globalThis.fetch = async (url, options) => {
+    bodies.push(JSON.parse(options.body))
+    return new Response(JSON.stringify({ detail: { code: 'release_history_restarted', message: 'Not a continuation.', retryable: false } }), { status: 409 })
+  }
+  try {
+    await assert.rejects(registerCommunityRevision('owner-token', { repository: 'example/notes', commitSha: 'a'.repeat(40), historyRestartReason: '  ' }),
+      error => error.code === 'release_history_restarted' && error.retryable === false && error.status === 409)
+    await registerCommunityRevision('owner-token', { repository: 'example/notes', commitSha: 'a'.repeat(40), historyRestartReason: ' Removed private data. ' }).catch(() => {})
+  } finally {
+    globalThis.fetch = oldFetch
+  }
+  assert.equal('history_restart_reason' in bodies[0], false)
+  assert.equal(bodies[1].history_restart_reason, 'Removed private data.')
+})
+

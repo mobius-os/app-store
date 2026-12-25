@@ -11,7 +11,7 @@ import { useSheetFocus } from './sheetFocus.js'
 // The Store's quiet "Action ›" link.
 export function Go({ label, onClick, disabled = false, ariaLabel }) {
   return (
-    <button type="button" className="st-pv-go" onClick={onClick} disabled={disabled} aria-label={ariaLabel}>
+    <button type="button" className="st-lib-go" onClick={onClick} disabled={disabled} aria-label={ariaLabel}>
       {label}<ChevronRight width={16} height={16} aria-hidden="true" />
     </button>
   )
@@ -59,25 +59,25 @@ function InviteIcon({ name, from, token, known = false }) {
   )
 }
 
+// Both directions on one page: what people shared with you, then what you
+// shared.
 export function PrivateInvitesPanel({ sentShares, onRefreshSent, ...received }) {
-  const [view, setView] = useState('received')
-  const showSent = view === 'sent'
+  const canRead = !!sentShares
+  const refreshRef = useRef(onRefreshSent)
+  refreshRef.current = onRefreshSent
+  useEffect(() => { if (canRead) void refreshRef.current?.() }, [canRead])
   return (
     <div className="st-pv-invites">
+      <section aria-labelledby="st-pv-received">
+        <h2 id="st-pv-received" className="st-pv-heading">Shared with you</h2>
+        <ReceivedInvites {...received} />
+      </section>
       {sentShares ? (
-        <div className="st-pv-switch" role="group" aria-label="Invitation direction">
-          <button type="button" aria-pressed={!showSent} onClick={() => setView('received')}>Received</button>
-          <button type="button" aria-pressed={showSent} onClick={() => {
-            if (showSent) return
-            setView('sent')
-            void onRefreshSent()
-          }}>Sent</button>
-        </div>
+        <section aria-labelledby="st-pv-sent">
+          <SentInvites shares={sentShares} onRefresh={onRefreshSent}
+            onOpenGithubSettings={received.onOpenGithubSettings} token={received.token} />
+        </section>
       ) : null}
-      {showSent ? (
-        <SentInvites shares={sentShares} onRefresh={onRefreshSent}
-          onOpenGithubSettings={received.onOpenGithubSettings} token={received.token} />
-      ) : <ReceivedInvites {...received} />}
     </div>
   )
 }
@@ -115,8 +115,8 @@ function SentInvites({ shares, onRefresh, onOpenGithubSettings, token }) {
   }, [awaitingAccess, onRefresh])
   return (
     <>
-      <div className="st-libbar">
-        <p>Invitations you’ve sent for private apps.</p>
+      <div className="st-pv-headrow">
+        <h2 id="st-pv-sent" className="st-pv-heading">Shared by you</h2>
         {shares.available !== false ? (
           <Go label={shares.loading ? 'Checking…' : 'Refresh'} disabled={shares.loading} onClick={onRefresh} />
         ) : null}
@@ -128,7 +128,7 @@ function SentInvites({ shares, onRefresh, onOpenGithubSettings, token }) {
       ) : shares.available === false ? (
         <p className="st-pv-summary" role="status">Sent invitations aren’t available on this version of Möbius.</p>
       ) : !canCheck ? (
-        <div className="st-pv-notice" role="status">
+        <div className="st-lib-notice st-pv-notice" role="status">
           <Lock width={18} height={18} aria-hidden="true" />
           <span className="st-lib-notice-copy">
             <strong>Connect GitHub with private access</strong>
@@ -140,15 +140,15 @@ function SentInvites({ shares, onRefresh, onOpenGithubSettings, token }) {
         <p className="st-pv-summary" role="status">Some invitation statuses couldn’t be checked on GitHub.</p>
       ) : null}
       {entries.length ? (
-        <div className="st-pv-list" role="list" aria-label="Sent invitations">
+        <div className="st-lib-needs st-pv-list" role="list" aria-label="Sent invitations">
           {entries.map(({ share, invite }) => {
             const age = inviteAgeText(invite.invitedAt)
             return (
               <div className="st-pv-row st-pv-sent-row" role="listitem" key={`${share.appId}:${invite.login}`}>
                 <PersonAvatar login={invite.login} avatarUrl={invite.avatarUrl} token={token} />
                 <span className="st-pv-copy">
-                  <span className="st-pv-name">{share.appName}</span>
-                  <span className="st-pv-reason">To @{invite.login}{age ? ` · sent ${age}` : ''}</span>
+                  <span className="st-lib-need-name">{share.appName}</span>
+                  <span className="st-lib-need-reason">To @{invite.login}{age ? ` · sent ${age}` : ''}</span>
                 </span>
                 <span className="st-pv-pill">{SENT_STATUS[invite.status]}</span>
               </div>
@@ -156,7 +156,7 @@ function SentInvites({ shares, onRefresh, onOpenGithubSettings, token }) {
           })}
         </div>
       ) : canCheck && !shares.error && !incomplete ? (
-        <div className="st-libempty"><b>No sent invites yet</b><span>Invites you send from Share privately will appear here.</span></div>
+        <p className="st-pv-none">Nothing yet. Invites you send from Share privately appear here.</p>
       ) : null}
       {entries.some(({ invite }) => invite.status === 'closed') ? (
         <p className="st-pv-note">GitHub doesn’t say why an invitation closed, so “No longer pending” doesn’t mean it was declined.</p>
@@ -187,8 +187,8 @@ function ReceivedInvites({
         <div className="st-pv-row" role="listitem" key={`accepted:${entry.repository}`} data-private-accepted={entry.repository}>
           <InviteIcon name={entry.appName} from={entry.from} token={token} known />
           <span className="st-pv-copy">
-            <span className="st-pv-name">{entry.appName}</span>
-            <span className="st-pv-reason">From @{entry.from?.login} · accepted</span>
+            <span className="st-lib-need-name">{entry.appName}</span>
+            <span className="st-lib-need-reason">From @{entry.from?.login} · accepted</span>
             <span className="st-pv-summary">Not installed yet.</span>
           </span>
           <span className="st-pv-actions">
@@ -209,8 +209,8 @@ function ReceivedInvites({
           <div className="st-pv-row is-expired" role="listitem" key={invite.id} data-private-invite={invite.id}>
             <InviteIcon name={invite.appName} from={invite.from} token={token} />
             <span className="st-pv-copy">
-              <span className="st-pv-name">{invite.appName}</span>
-              <span className="st-pv-reason st-pv-warn">From {from} · expired</span>
+              <span className="st-lib-need-name">{invite.appName}</span>
+              <span className="st-lib-need-reason st-pv-warn">From {from} · expired</span>
               <span className="st-pv-summary">Invites last 7 days. Ask {from} to invite you again.</span>
             </span>
             <span className="st-pv-actions">
@@ -226,8 +226,8 @@ function ReceivedInvites({
         <div className="st-pv-row" role="listitem" key={invite.id} data-private-invite={invite.id}>
           <InviteIcon name={invite.appName} from={invite.from} token={token} />
           <span className="st-pv-copy">
-            <span className="st-pv-name">{invite.appName}</span>
-            <span className="st-pv-reason">From {from}{age ? ` · ${age}` : ''}</span>
+            <span className="st-lib-need-name">{invite.appName}</span>
+            <span className="st-lib-need-reason">From {from}{age ? ` · ${age}` : ''}</span>
             {invite.summary ? <span className="st-pv-summary">{invite.summary}</span> : null}
           </span>
           <span className="st-pv-actions">
@@ -243,11 +243,10 @@ function ReceivedInvites({
   ]
   return (
     <>
-      <div className="st-libbar"><p>Apps people have shared with you privately. Only the people they invite can install them.</p></div>
       {!privateAccess ? (
-        <div className="st-pv-notice" role="status">
+        <div className="st-lib-notice st-pv-notice" role="status">
           <Lock width={18} height={18} aria-hidden="true" />
-          <span className="st-pv-notice-copy">
+          <span className="st-lib-notice-copy">
             <strong>Turn on private GitHub access to see invites</strong>
             <span>Apps shared with you live in private GitHub repositories. Möbius can read them once you allow private access.</span>
           </span>
@@ -255,9 +254,9 @@ function ReceivedInvites({
         </div>
       ) : null}
       {problem ? (
-        <div className="st-pv-notice is-error" role="alert">
+        <div className="st-lib-notice st-pv-notice" role="alert">
           <TriangleExclamationErrorWarning width={18} height={18} aria-hidden="true" />
-          <span className="st-pv-notice-copy">
+          <span className="st-lib-notice-copy">
             <strong>Couldn’t load invites</strong>
             <span>{problem.message}</span>
           </span>
@@ -268,9 +267,9 @@ function ReceivedInvites({
         </div>
       ) : null}
       {rows.length ? (
-        <div className="st-pv-list" role="list" aria-label="Invites">{rows}</div>
+        <div className="st-lib-needs st-pv-list" role="list" aria-label="Invites">{rows}</div>
       ) : privateAccess && !problem ? (
-        <div className="st-libempty"><b>No invites right now</b><span>When someone shares an app with you, it shows up here.</span></div>
+        <p className="st-pv-none">Nothing yet. When someone shares an app with you, it shows up here.</p>
       ) : null}
     </>
   )
@@ -321,9 +320,9 @@ export function InviteInstallSheet({ entry, review, busy, error, onGet, onLeave,
 export function SharedAccessRemoved({ shared, onUninstall }) {
   const who = shared?.fromLogin ? `@${shared.fromLogin}` : 'The owner'
   return (
-    <div className="st-pv-notice st-pv-removed" role="status">
+    <div className="st-lib-notice st-pv-removed" role="status">
       <Lock width={18} height={18} aria-hidden="true" />
-      <span className="st-pv-notice-copy">
+      <span className="st-lib-notice-copy">
         <strong>{who} stopped sharing this app.</strong>
         <span>It keeps working, with all your data, but it won’t get updates any more.</span>
       </span>

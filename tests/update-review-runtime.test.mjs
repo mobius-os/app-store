@@ -8,6 +8,7 @@ import { JSDOM } from 'jsdom'
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { act } from 'react'
+import { appStatus, openLibrary, pressSpot, spotOf, spotText, updateAll, updateButton, updateOne, updatesTitle } from './update-flow-helpers.mjs'
 import { ASSET_CACHE, MICROPHONE, platformContract, platformPreview } from './capability-fixtures.mjs'
 import { isOfficialRead, OFFICIAL_ROWS } from './official-apps.mjs'
 
@@ -51,8 +52,8 @@ function useDom() {
   globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }
   dom.window.ResizeObserver = globalThis.ResizeObserver
   dom.window.HTMLElement.prototype.scrollIntoView = () => {}
-  dom.window.mobius = { signal() {} }
-  dom.window.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} })
+  dom.window.mobius = { signal() {}, nav: { open: () => ({ outcome: Promise.resolve({ status: 'owned' }), close() {} }) } }
+  dom.window.matchMedia = query => ({ matches: /reduced-motion/.test(query), addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} })
   return {
     dom,
     restore() { Object.assign(globalThis, old); dom.window.close() },
@@ -77,7 +78,7 @@ async function mountApp(dom, routes) {
   await act(async () => root.render(React.createElement(App, { appId: 999, token: 'tok' })))
   await act(async () => { await wait(20) })
   await act(async () => dom.window.document.querySelector('#st-tab-library').click())
-  // Update all and update results live in Library's Updates tab.
+  // Update all and update results live on Library's Updates page.
   await act(async () => dom.window.document.querySelector('[data-library-tab="update"]')?.click())
   return root
 }
@@ -90,8 +91,8 @@ test('each Library tab controls the same rendered panel and supplies its current
     root = await mountApp(dom, () => null)
     const strip = doc.querySelector('[role="tablist"][aria-label="Library"]')
     const tabs = [...strip.querySelectorAll('[role="tab"]')]
-    assert.equal(tabs.length, 6)
-    assert.equal(tabs[0].dataset.libraryTab, 'home', 'Library opens on Home')
+    assert.deepEqual(tabs.map(tab => tab.textContent), ['Apps', 'Updates', 'Saved', 'Published'])
+    assert.equal(tabs[0].dataset.libraryTab, 'home')
     const panel = doc.getElementById(tabs[0].getAttribute('aria-controls'))
     assert.ok(panel, 'the controlled panel is rendered')
     assert.equal(panel.getAttribute('role'), 'tabpanel')
@@ -107,7 +108,7 @@ test('each Library tab controls the same rendered panel and supplies its current
 
     tabs.at(-1).focus()
     await act(async () => tabs.at(-1).dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })))
-    assert.equal(doc.activeElement, tabs[0], 'arrow navigation wraps from Your apps to Home')
+    assert.equal(doc.activeElement, tabs[0], 'arrow navigation wraps from Published to Apps')
     assert.equal(panel.getAttribute('aria-labelledby'), tabs[0].id)
   } finally {
     if (root) await act(async () => root.unmount())
@@ -125,13 +126,12 @@ test('searching from Library opens Store results without remounting the Store bo
       if (path === '/api/apps/update-batches') return json({ batches: [] })
       return null
     })
-    await act(async () => doc.querySelector('[data-library-tab="installed"]').click())
+    await openLibrary(doc, 'home')
     const voiceCard = () => [...doc.querySelectorAll('.st-card')].find(node => node.querySelector('.st-card-open')?.textContent === 'Voice')
-    // Installed is a poster grid; each poster opens the app's Library page.
-    const poster = [...doc.querySelectorAll('[data-lib-capsule]')].find(node => node.querySelector('.st-lib-capsule-name')?.textContent === 'Voice')
-    assert.ok(poster, 'Installed lists Voice')
+    const row = doc.querySelector('[data-lib-app="voice"]')
+    assert.ok(row, 'Apps lists Voice')
     const panel = doc.getElementById('st-library-panel')
-    assert.ok(panel.contains(poster))
+    assert.ok(panel.contains(row))
 
     const input = doc.getElementById('st-catalog-search')
     const setValue = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set
@@ -159,8 +159,8 @@ test('searching from Library opens Store results without remounting the Store bo
     assert.ok(panel.isConnected && !panel.hasAttribute('role'), 'Apps reuses the same, untabbed body')
     await act(async () => doc.querySelector('#st-tab-library').click())
     assert.ok(doc.getElementById('st-library-panel') === panel, 'Library returns to the same panel')
-    await act(async () => doc.querySelector('[data-library-tab="installed"]').click())
-    assert.equal(panel.getAttribute('aria-labelledby'), 'st-libtab-installed', 'the tabs control the same panel again')
+    await openLibrary(doc, 'home')
+    assert.equal(panel.getAttribute('aria-labelledby'), 'st-libtab-home', 'the tabs control the same panel again')
   } finally {
     if (root) await act(async () => root.unmount())
     restore()
@@ -241,42 +241,50 @@ test('update agent chooser does not dispatch a saved effort outside the selected
   }
 })
 
-test('Library Resolve all opens agent chooser before starting any resolver', async () => {
-  const { dom, restore } = useDom()
-  const posts = []
-  let root
-  try {
-    root = await mountApp(dom, async (path, options) => {
-      if (options.method === 'POST') posts.push({ path, body: JSON.parse(options.body || '{}') })
-      // Fix all is for several changed apps; a single one keeps its own row Review.
-      if (path === '/api/apps/') return json([voiceRow, memoryRow])
-      if (path === '/api/apps/update-batches') return json({ batches: [] })
-      if (/^\/api\/apps\/1[12]\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'needs_resolution' })
-      if (/^\/api\/apps\/1[12]\/conflict-resolver-chat$/.test(path)) return json({ chat_id: `resolver-${path}` })
-      return null
-    })
-    const doc = dom.window.document
-    // Fix all lives in Library › Needs you.
-    const libraryTab = [...doc.querySelectorAll('button.st-tab')].find(button => button.textContent.startsWith('Library'))
-    await act(async () => { libraryTab.click(); await wait(5) })
-    await act(async () => { doc.querySelector('[data-library-tab="needs"]').click(); await wait(5) })
-    const resolveAll = doc.querySelector('.st-resolve-all-trigger')
-    assert.ok(resolveAll, 'conflict appears in Library › Needs you')
-    await act(async () => { resolveAll.click(); await wait(5) })
-    assert.ok(doc.querySelector('.st-agent-choice'), 'the click event must not become the agent choice')
-    assert.deepEqual(posts, [], 'no resolver starts before agent confirmation')
-    await act(async () => { doc.querySelector('.st-agent-choice-actions button.st-btn-primary').click(); await wait(5) })
-    const body = { resolution_policy: 'preserve_local', agent: { provider: 'codex', model: 'test' } }
-    assert.deepEqual([...posts].sort((a, b) => a.path.localeCompare(b.path)), [
-      { path: '/api/apps/11/conflict-resolver-chat', body },
-      { path: '/api/apps/12/conflict-resolver-chat', body },
-    ])
-  } finally {
-    if (root) await act(async () => root.unmount())
-    restore()
-    await rm(buildDir, { recursive: true, force: true })
-  }
-})
+for (const blocked of ['every app', 'only the App Store']) {
+  test(`Update all hands ${blocked} its owner changed to Möbius, with no agent to choose`, async () => {
+    const { dom, restore } = useDom()
+    const all = blocked === 'every app'
+    const posts = []
+    const settled = new Set()
+    let root
+    try {
+      root = await mountApp(dom, async (path, options) => {
+        if (options.method === 'POST') posts.push({ path, body: JSON.parse(options.body || '{}') })
+        if (path === '/api/apps/') return json([voiceRow, memoryRow])
+        if (path === '/api/apps/update-batches' && options.method === 'POST') {
+          const { id, updates } = JSON.parse(options.body)
+          updates.forEach(update => settled.add(update.app_id))
+          return json({ id, phase: 'complete', entries: updates.map(({ app_id }) => ({ app_id, name: 'App', status: 'updated', error: '', warnings: [], version: '2.0.0' })) })
+        }
+        if (path === '/api/apps/update-batches') return json({ batches: [] })
+        const id = Number(path.match(/^\/api\/apps\/(11|12|999)\//)?.[1])
+        const state = all || id === 999 ? 'needs_resolution' : 'none'
+        if (id && path.includes('/update-check')) return json({ update_available: !settled.has(id), pending_update_state: state, upstream_version: '2.0.0' })
+        if (id && path.includes('/update-candidate-preview')) return json({ ...candidate(id), pending_update_state: state })
+        if (/conflict-resolver/.test(path)) return json({ chat_id: `resolver-${posts.length}` })
+        return null
+      })
+      const doc = dom.window.document
+      assert.equal(doc.querySelector('[data-library-tab="update"] .st-libtab-count').textContent, '3')
+      assert.match(spotText(doc, 'store'), /App StoreVersion 2\.0\.0/)
+      assert.ok(!doc.querySelector('#st-tab-library .st-tab-dot'), 'an update Möbius can fit does not need the owner')
+      await act(async () => { doc.querySelector('button[aria-label="Update all 3 apps"]').click(); await wait(40) })
+      assert.equal(doc.querySelector('.st-agent-choice'), null)
+      const fixes = posts.filter(post => /conflict-resolver/.test(post.path)).sort((a, b) => a.path.localeCompare(b.path))
+      const store = { path: '/api/apps/999/conflict-resolver-chat', body: { resolution_policy: 'preserve_local' } }
+      assert.deepEqual(fixes, all
+        ? [store, { path: '/api/apps/conflict-resolver-batch', body: { app_ids: [12, 11], resolution_policy: 'preserve_local' } }] : [store])
+      for (const id of all ? ['store', 'voice', 'memory'] : ['store']) assert.ok(spotOf(doc, id).querySelector('.st-lines'), `${id} keeps its row while Möbius works`)
+      if (all) assert.match(doc.querySelector('.st-up-head').textContent, /Möbius is working on it[\s\S]*You changed these apps yourself/)
+      assert.ok(!doc.querySelector('.st-lib-allset'), 'not all set while Möbius is still working')
+    } finally {
+      if (root) await act(async () => root.unmount())
+      restore()
+      await rm(buildDir, { recursive: true, force: true })
+    }
+  })
+}
 
 test('Contribute may need setup and an update but counts once in Library navigation', async () => {
   const { dom, restore } = useDom()
@@ -298,25 +306,19 @@ test('Contribute may need setup and an update but counts once in Library navigat
     const panel = doc.querySelector('#st-library-panel')
     const tab = id => doc.querySelector(`[data-library-tab="${id}"]`)
     const count = id => tab(id).querySelector('.st-libtab-count').textContent
-    assert.deepEqual(['needs', 'update', 'installed'].map(count), ['1', '1', '1'])
+    assert.equal(count('update'), '1')
+    assert.equal(tab('home').querySelector('.st-libtab-count'), null, 'the dot on Library already says an app needs you')
     // One app needs the owner, so the Library tab carries one quiet dot (no number).
     assert.equal(doc.querySelectorAll('#st-tab-library .st-tab-dot').length, 1)
     assert.equal(doc.querySelector('#st-tab-library .st-tab-dot').getAttribute('aria-label'), '1 app needs you in Library')
     assert.match(panel.textContent, /Contribute/)
-    assert.match(panel.textContent, /Rebuilt/)
     assert.doesNotMatch(panel.textContent, /same version label|Release notes unavailable/)
-    const accessBadge = panel.querySelector('.st-libpane.is-update .st-card-update-summary .st-status-badge.is-warning')
-    assert.equal(accessBadge?.textContent, 'Requests broader access')
-    assert.equal(accessBadge.querySelector('.st-access-widening-icon')?.getAttribute('aria-hidden'), 'true')
-    assert.ok(panel.querySelector('button[aria-label="Update Contribute"]'))
-    await act(async () => tab('needs').click())
-    assert.match(panel.textContent, /Contribute[\s\S]*Finish.*setup/i)
-    await act(async () => tab('installed').click())
-    assert.equal(panel.querySelectorAll('[data-lib-capsule]').length, 1, 'Installed shows each app once, as a poster')
-    const toolbar = panel.querySelector('.st-lib-installed-toolbar')
-    assert.match(toolbar?.textContent || '', /1 app from the Store/)
-    assert.ok(toolbar.querySelector('button[aria-pressed="true"]'), 'the count and current sort share the Installed toolbar')
+    assert.match(panel.querySelector('#st-up-access').closest('section').textContent, /This one asks for more access[\s\S]*Contribute/)
+    assert.ok(updateButton(doc, 'contribute'))
+    await openLibrary(doc, 'home')
+    assert.equal(panel.querySelectorAll('[data-lib-app]').length, 1, 'Apps shows each app once')
     assert.doesNotMatch(panel.textContent, /Built-in tool/)
+    assert.match(panel.querySelector('.st-lib-needsline').textContent, /Contribute needs you[\s\S]*Finish.*setup/i)
   } finally {
     if (root) await act(async () => root.unmount())
     restore()
@@ -324,155 +326,156 @@ test('Contribute may need setup and an update but counts once in Library navigat
   }
 })
 
-test('failed entries offer Try again or Ask agent by retryability, and only confirmation applies', async () => {
-  const { dom, restore } = useDom()
-  const { UpdateReviewModal } = await modalModule()
-  const root = createRoot(dom.window.document.getElementById('root'))
-  const calls = { confirm: 0, retry: [], agent: [] }
-  const props = { onClose() {}, onConfirm() { calls.confirm++ }, onRetry(id) { calls.retry.push(id) }, onAskAgent(entries) { calls.agent.push(entries.map(e => e.item.id)) }, onResolveOne() {}, onOpenChat() {} }
-  const buttonsOf = id => [...dom.window.document.querySelectorAll('.st-update-review-section')]
-    .find(section => section.querySelector('h3').textContent === id)
-    .querySelectorAll('button')
+test('one app that did not update offers the action that can get past it', async () => {
   try {
-    const review = { phase: 'review', batchId: 'b', entries: [
-      entry('transient', 'failed', { error: 'Git transfer timed out', retryable: true, errorCode: 'git_transfer_timeout' }),
-      entry('permanent', 'failed', { error: 'Repository not found', retryable: false, errorCode: 'git_update_unavailable' }),
-      entry('legacy', 'failed', { error: 'Build failed', retryable: null }),
-      entry('not-applied', 'failed', { error: 'Not applied', retryable: false, errorCode: 'update_not_applied' }),
-    ] }
-    await act(async () => root.render(React.createElement(UpdateReviewModal, { ...props, review })))
-    assert.equal(dom.window.document.querySelector('button.st-btn-primary'), null, 'nothing is ready to confirm')
-    assert.deepEqual([...buttonsOf('transient')].map(b => b.textContent), ['Try again'])
-    assert.deepEqual([...buttonsOf('permanent')].map(b => b.textContent), ['Ask agent'])
-    assert.deepEqual([...buttonsOf('legacy')].map(b => b.textContent), ['Try again', 'Ask agent'], 'an older platform that does not say gets both')
-    assert.deepEqual([...buttonsOf('not-applied')].map(b => b.textContent), ['Try again'], 'a release that never ran can be reviewed again')
-    await act(async () => buttonsOf('transient')[0].click())
-    await act(async () => buttonsOf('permanent')[0].click())
-    assert.deepEqual(calls.retry, ['transient'])
-    assert.deepEqual(calls.agent, [['permanent']])
-    assert.equal(calls.confirm, 0)
-    await act(async () => root.render(React.createElement(UpdateReviewModal, { ...props, review: { ...review, entries: [entry('transient'), review.entries[1]] } })))
-    assert.match(dom.window.document.body.textContent, /Repository not found/)
-    assert.equal(calls.confirm, 0, 'a retried check cannot apply a release')
-    await act(async () => dom.window.document.querySelector('button.st-btn-primary').click())
-    assert.equal(calls.confirm, 1)
-  } finally {
-    await act(async () => root.unmount()); restore()
-    await rm(buildDir, { recursive: true, force: true })
-  }
+    const { updateState } = await modalModule()
+    const offers = (status, extra) => {
+      const { kind, label, act: action } = updateState({ review: { phase: 'review', error: '', entries: [entry('a', status, extra)] } })
+      return [kind, label, action]
+    }
+    assert.deepEqual(offers('failed', { error: 'Git transfer timed out', retryable: true, errorCode: 'git_transfer_timeout' }), ['failed', 'Try again', 'retry'])
+    assert.deepEqual(offers('failed', { error: 'Repository not found', retryable: false, errorCode: 'git_update_unavailable' }), ['failed', 'Let Möbius fix it', 'ask'])
+    assert.deepEqual(offers('failed', { error: 'Build failed', retryable: null }), ['failed', 'Try again', 'retry'], 'an older platform that does not say can be tried again')
+    assert.deepEqual(offers('failed', { error: 'Not applied', retryable: false, errorCode: 'update_not_applied' }), ['failed', 'Try again', 'retry'], 'a release that never ran can be tried again')
+    assert.deepEqual(offers('conflict', { error: 'Möbius is offline' }), ['failed', 'Try again', 'fix'])
+    assert.equal(offers('conflict', { resolver: { chat_id: 'c' } })[0], 'fixing')
+  } finally { await rm(buildDir, { recursive: true, force: true }) }
 })
 
-test('the dialog shows per-app progress and can be closed while the batch continues', async () => {
+test('a question about more access shows the exact change one tap away', async () => {
   const { dom, restore } = useDom()
-  const { UpdateReviewModal } = await modalModule()
-  const root = createRoot(dom.window.document.getElementById('root'))
-  let closed = 0
+  const { UpdateNote, updateState } = await modalModule()
   const doc = dom.window.document
-  try {
-    const review = { phase: 'applying', batchId: 'b', entries: [
-      entry('one', 'updated'), entry('two', 'applying'), entry('three', 'queued'),
-      entry('four', 'conflict', { resolver: { chat_id: 'old', message: 'Another chat is still resolving an earlier update of four; open or stop it there.' } }),
-      entry('five', 'failed', { error: 'boom', retryable: true }),
-    ] }
-    await act(async () => root.render(React.createElement(UpdateReviewModal, { review, onClose() { closed++ }, onConfirm() {} })))
-    assert.equal(doc.querySelector('#st-update-review-title').textContent, 'Updating apps')
-    assert.match(doc.querySelector('.st-update-review-subtitle').textContent, /3 of 5 finished · 2 in progress/)
-    const labels = [...doc.querySelectorAll('.st-update-status')].map(node => node.textContent)
-    assert.deepEqual(labels, ['Updated', 'Updating…', 'Queued', 'Local edits need review', 'Could not update'])
-    assert.match(doc.body.textContent, /still resolving an earlier update of four/, 'the server says why the chat is reused')
-    assert.doesNotMatch(doc.body.textContent, /An agent is reconciling your edits/)
-    assert.ok([...doc.querySelectorAll('.st-update-review-section button')].filter(button => button.textContent !== 'Open resolver chat').every(button => button.disabled), 'per-app actions wait for the batch')
-    const close = doc.querySelector('.st-update-review-actions .st-btn-ghost')
-    assert.equal(close.textContent, 'Continue in background')
-    assert.equal(close.disabled, false)
-    await act(async () => close.click())
-    assert.equal(closed, 1)
-  } finally {
-    await act(async () => root.unmount()); restore()
-    await rm(buildDir, { recursive: true, force: true })
-  }
-})
-
-test('update review leads with verified changes and keeps technical details collapsed', async () => {
-  const { dom, restore } = useDom()
-  const { UpdateReviewModal } = await modalModule()
-  const root = createRoot(dom.window.document.getElementById('root'))
-  const ready = entry('Pocket List')
-  ready.prepared.preview.upstream_diff = 'diff --git a/index.jsx b/index.jsx\n--- a/index.jsx\n+++ b/index.jsx\n@@ -1 +1 @@\n-old\n+new\n'
-  const props = { onClose() {}, onConfirm() {}, onAskAgent() {}, onResolveOne() {} }
-  const render = (entries, extra = {}) => act(async () => root.render(React.createElement(UpdateReviewModal, { ...props, review: { phase: 'review', entries, ...extra } })))
-  try {
-    await render([ready])
-    const details = dom.window.document.querySelector('details.st-update-technical')
-    assert.ok(details)
-    assert.equal(details.open, false)
-    assert.match(dom.window.document.body.textContent, /What changed/)
-    assert.match(dom.window.document.body.textContent, /1 file changed/)
-    assert.match(dom.window.document.querySelector('.st-update-facts').textContent, /Access.*No new access/)
-    assert.match(dom.window.document.querySelector('button.st-btn-primary').textContent, /Confirm update/)
-    await render([entry('Local edits', 'conflict')])
-    assert.match(dom.window.document.body.textContent, /Local edits need review/)
-    assert.match(dom.window.document.body.textContent, /Local changes must be reconciled before updating/)
-    assert.deepEqual([...dom.window.document.querySelectorAll('.st-update-review-section button')].map(b => b.textContent), ['Fix in chat'], 'a conflict offers only the resolver')
-    assert.equal(dom.window.document.querySelector('button.st-btn-primary'), null)
-    await render([entry('Pocket List', 'updated')], { batchId: 'b' })
-    assert.match(dom.window.document.body.textContent, /Update results/)
-    assert.match(dom.window.document.body.textContent, /1 updated · 0 need attention/)
-    assert.equal(dom.window.document.querySelector('button.st-btn-primary'), null)
-    assert.equal([...dom.window.document.querySelectorAll('button')].some(b => /agent/i.test(b.textContent)), false)
-    assert.ok([...dom.window.document.querySelectorAll('button')].some(b => b.textContent === 'Done'))
-  } finally {
-    await act(async () => root.unmount()); restore()
-    await rm(buildDir, { recursive: true, force: true })
-  }
-})
-
-test('an access change is reviewed once per capability, with the full access one tap away', async () => {
-  const { dom, restore } = useDom()
-  const { UpdateReviewModal } = await modalModule()
-  const root = createRoot(dom.window.document.getElementById('root'))
-  const doc = dom.window.document
-  const withAccess = (id, capability) => {
-    const result = entry(id)
-    result.prepared.capabilityReview = { status: 'changed', preview: capability }
-    return result
-  }
+  const root = createRoot(doc.getElementById('root'))
   const search = { name: 'search', description: 'Find notes.', input_schema: { type: 'object' } }
   const installed = platformContract({ tools: [search] })
-  const props = { onClose() {}, onConfirm() {}, onAskAgent() {}, onResolveOne() {} }
-  const render = preview => act(async () => root.render(React.createElement(UpdateReviewModal, { ...props, review: { phase: 'review', entries: [withAccess('Planner', preview)] } })))
+  const answers = []
+  const render = async (preview, props = {}) => {
+    const asking = entry('Planner')
+    asking.prepared.capabilityReview = { status: 'changed', preview }
+    const state = updateState({ review: { phase: 'review', error: '', entries: [asking] } })
+    await act(async () => root.render(React.createElement(UpdateNote, { key: answers.length, name: 'Planner', state, onSkip: () => answers.push('skip'), onAllow: () => answers.push('allow'), ...props })))
+    return state.kind
+  }
+  const asksMore = platformPreview(installed, platformContract({
+    tools: [{ ...search, description: 'Find notes and tasks.' }],
+    runtime: { 'media.microphone.capture': MICROPHONE },
+  }))
+  const buttons = () => [...doc.querySelectorAll('.st-flow-actions button')]
   try {
-    await render(platformPreview(installed, platformContract({
-      tools: [{ ...search, description: 'Find notes and tasks.' }],
-      runtime: { 'media.microphone.capture': MICROPHONE },
-    })))
-    const rows = [...doc.querySelectorAll('.st-capability-diff-row')].map(row => row.textContent)
-    assert.deepEqual(rows, [
+    assert.equal(await render(asksMore), 'ask')
+    assert.match(doc.querySelector('.st-up-note b').textContent, /Planner/)
+    assert.deepEqual(buttons().map(button => button.textContent), ['Not now', 'Allow and update'])
+    assert.ok(!doc.querySelector('.st-flow-access'))
+    await act(async () => doc.querySelector('.st-flow-more').click())
+    assert.deepEqual([...doc.querySelectorAll('.st-capability-diff-row')].map(row => row.textContent), [
       'AddedRecord audioUse the device microphone while this app is visible.',
       'ChangedAgent tool “search”Agent tool · Find notes.→Agent tool · Find notes and tasks.',
     ])
-    assert.doesNotMatch(doc.body.textContent, /Runtime capability|Not granted|Nothing was installed/)
     const full = doc.querySelector('details.st-capability-full-access')
     assert.equal(full.open, false)
     assert.match(full.textContent, /Show full resulting access[\s\S]*Record audio/)
+    for (const button of buttons()) await act(async () => button.click())
+    assert.deepEqual(answers, ['skip', 'allow'])
+    await render(asksMore, { waits: true })
+    assert.equal(doc.body.textContent, '', 'one question at a time')
 
-    // A change the access list cannot describe falls back to its path.
-    const job = { job: 'fetch.sh', mode: 'scheduled', cron: '0 4 * * *', user_configurable: false, initialize_on_install: false }
-    await render(platformPreview(
-      platformContract({ tools: [search], background: job }),
-      platformContract({ tools: [search], background: { ...job, user_configurable: true } }),
-    ))
-    assert.equal(doc.querySelector('.st-capability-diff-row'), null)
-    assert.match(doc.body.textContent, /This update changes: background\.user_configurable\./)
+    // Access that changes without asking for more is not a question.
+    const reworded = platformPreview(installed, platformContract({ tools: [{ ...search, description: 'Find your notes.' }] }))
+    assert.notEqual(await render({ ...reworded, capability_diff: { ...reworded.capability_diff, widens: false } }), 'ask')
 
-    await render({ ...platformPreview(installed, platformContract({ data: { manage_apps: true } })), installed_contract: null,
-      capability_diff: { unknown_previous: true, widens: true, added: [], removed: [], changed: [] } })
-    assert.equal(doc.querySelector('.st-capability-diff-row'), null)
-    assert.equal(doc.querySelector('details.st-capability-full-access'), null, 'with no earlier record the full access is shown openly')
-    assert.match(doc.body.textContent, /no earlier access record[\s\S]*Use manage_apps/)
-    assert.doesNotMatch(doc.body.textContent, /Nothing was installed/, 'a review installs nothing and says nothing about it')
+    // With no earlier record there is no difference to show: the whole
+    // access is there before the owner answers.
+    answers.push('next')
+    assert.equal(await render({ ...platformPreview(installed, platformContract({ data: { manage_apps: true } })), installed_contract: null,
+      capability_diff: { unknown_previous: true, widens: true, added: [], removed: [], changed: [] } }), 'ask')
+    assert.match(doc.querySelector('.st-flow-access').textContent, /Use manage_apps/)
+    assert.ok(!doc.querySelector('.st-flow-more'))
+    assert.doesNotMatch(doc.body.textContent, /Nothing was installed/)
   } finally {
     await act(async () => root.unmount()); restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+test('Update all runs every button at once: each app ticks off, goes to Möbius or fails in its own row', async () => {
+  const { dom, restore } = useDom()
+  const doc = dom.window.document
+  const chats = []
+  dom.window.addEventListener('message', event => { if (event.data?.type === 'moebius:open-chat') chats.push(event.data.chatId) })
+  const mapsRow = { ...voiceRow, id: 13, slug: 'maps', name: 'Maps', manifest_url: 'https://raw.githubusercontent.com/mobius-os/app-maps/main#manifest-id=maps', source_manifest: { id: 'maps', url: 'https://raw.githubusercontent.com/mobius-os/app-maps/main/mobius.json' }, manifest: { id: 'maps', name: 'Maps', version: '1.0.0' } }
+  let batch = null, stream, root
+  const statuses = { 11: 'queued', 12: 'queued', 13: 'queued' }
+  const snapshot = () => ({ ...batch, phase: Object.values(statuses).some(status => ['queued', 'applying'].includes(status)) ? 'applying' : 'complete',
+    entries: Object.entries(statuses).map(([id, status]) => ({ app_id: Number(id), name: 'App', status, error: status === 'failed' ? 'Git transfer timed out' : '', retryable: true, warnings: [], version: '2.0.0' })) })
+  const land = async change => {
+    Object.assign(statuses, change)
+    await act(async () => { stream.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(snapshot())}\n\n`)); await wait(40) })
+  }
+  const busy = id => /Updating/.test(spotText(doc, id)) && updateButton(doc, id).disabled
+  try {
+    root = await mountApp(dom, async (path, options) => {
+      if (path === '/api/apps/') return json([voiceRow, memoryRow, mapsRow])
+      if (path === '/api/apps/update-batches' && options.method === 'POST') { batch = { id: JSON.parse(options.body).id }; return json(snapshot()) }
+      if (path === '/api/apps/update-batches') return json({ batches: batch ? [snapshot()] : [] })
+      if (/\/events$/.test(path)) return new Response(new ReadableStream({ start(controller) { stream = controller } }), { headers: { 'content-type': 'text/event-stream' } })
+      if (path.startsWith('/api/apps/update-batches/')) return json(snapshot())
+      if (path === '/api/apps/conflict-resolver-batch') return json({ chat_id: 'resolver-chat', app_ids: [12] })
+      const id = Number(path.match(/^\/api\/apps\/(1[123])\//)?.[1])
+      if (id && path.includes('/update-check')) return json({ update_available: statuses[id] !== 'updated', pending_update_state: statuses[id] === 'conflict' ? 'needs_resolution' : 'none', upstream_version: '2.0.0' })
+      if (id && path.includes('/update-candidate-preview')) return json(candidate(id))
+      return null
+    })
+    assert.equal(updatesTitle(doc), '3 updates ready')
+    await updateAll(doc, () => wait(40))
+    assert.equal(updatesTitle(doc), 'Updating 3 apps')
+    assert.ok(busy('voice') && busy('memory') && busy('maps'), 'none waits for another')
+    assert.ok(!doc.querySelector('button[aria-label^="Update all"]'))
+    await land({ 11: 'updated', 12: 'conflict', 13: 'applying' })
+    assert.equal(updateButton(doc, 'voice').getAttribute('aria-label'), 'Voice is updated')
+    assert.ok(busy('maps'), 'the others go on')
+    assert.ok(spotOf(doc, 'memory').querySelector('.st-lines .is-now').textContent, 'a changing line says Möbius is at work')
+    await act(async () => { doc.querySelector('button[aria-label="See the chat about Memory"]').click(); await wait(20) })
+    assert.deepEqual(chats, ['resolver-chat'])
+    assert.equal(updatesTitle(doc), 'Updating 1 app')
+    await land({ 13: 'failed' })
+    assert.match(spotText(doc, 'maps'), /Didn’t update[\s\S]*Git transfer timed out\. Your version still works/)
+    assert.equal(updateButton(doc, 'maps').textContent, 'Try again')
+    assert.equal(updatesTitle(doc), '1 app didn’t update')
+    await act(async () => { await wait(2700) })
+    assert.equal(spotOf(doc, 'voice'), null, 'an updated app leaves the list')
+    assert.ok(spotOf(doc, 'memory'), 'one with Möbius keeps its row')
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+test('an agent can check one update before the owner taps it', async () => {
+  const { dom, restore } = useDom()
+  const doc = dom.window.document
+  const posts = []
+  let root
+  try {
+    root = await mountApp(dom, async (path, options) => {
+      if (path === '/api/apps/') return json([voiceRow])
+      if (path === '/api/apps/update-batches') return json({ batches: [] })
+      if (path.includes('/11/update-check')) return json({ update_available: true, pending_update_state: 'none' })
+      if (path.includes('/11/update-candidate-preview')) return json({ ...candidate(11), upstream_diff: 'diff --git a/x b/x' })
+      if (options.method === 'POST' && /^\/api\/(app-chats|chats)/.test(path)) { posts.push([path, String(options.body)]); return json({ id: 'review-chat' }) }
+      return null
+    })
+    await act(async () => { spotOf(doc, 'voice').querySelector('.st-lib-row-open').click(); await wait(20) })
+    const check = () => [...doc.querySelectorAll('.st-up-more button')].find(button => button.textContent === 'Have an agent check it first')
+    await act(async () => { check().click(); await wait(20) })
+    await act(async () => { doc.querySelector('.st-agent-choice-actions .st-btn-primary').click(); await wait(40) })
+    assert.equal(posts.length, 2)
+    assert.match(posts[1][1], /\/goal [\s\S]*Voice/)
+    assert.equal(updateButton(doc, 'voice').textContent, 'Update', 'nothing was installed')
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
     await rm(buildDir, { recursive: true, force: true })
   }
 })
@@ -578,7 +581,7 @@ test('a changed install access contract is shown and resubmitted only when the o
     assert.match(doc.querySelector('.st-dh .st-facts').textContent, /1 permission requested/)
     assert.equal(requests.length, 1, 'the changed access is never sent on its own')
     await click(get)
-    assert.equal(doc.querySelector('[aria-modal=true]'), null)
+    assert.ok(!doc.querySelector('[aria-modal=true]'))
     assert.equal(requests.length, 2)
     assert.deepEqual(requests[1], { ...requests[0], reviewed_capability_digest: nextDigest })
   } finally {
@@ -588,7 +591,7 @@ test('a changed install access contract is shown and resubmitted only when the o
   }
 })
 
-test('App submits one server batch despite repeated confirmation; a retry needs a fresh check and batch', async () => {
+test('Update all submits one server batch however often it is tapped; a retry is a fresh check and its own batch', async () => {
   const { dom, restore } = useDom()
   const submitted = []
   const batchSnapshots = new Map()
@@ -619,42 +622,25 @@ test('App submits one server batch despite repeated confirmation; a retry needs 
       return null
     })
     const doc = dom.window.document
-    const modal = () => doc.querySelector('.st-update-review')
-    const updateAll = doc.querySelector('button[aria-label^="Update all"]')
-    assert.ok(updateAll, [...doc.querySelectorAll('button')].map(x => x.getAttribute('aria-label') || x.textContent).slice(0, 30).join(' | '))
-    await act(async () => updateAll.click())
-    const confirm = doc.querySelector('.st-update-review-actions button.st-btn-primary')
-    assert.ok(confirm, doc.body.textContent.slice(-400))
-    await act(async () => { confirm.click(); confirm.click(); await wait(20) })
-    await act(async () => { await wait(30) })
-    assert.equal(submitted.length, 1, 'one durable submission despite repeated confirmation')
+    const all = doc.querySelector('button[aria-label^="Update all"]')
+    await act(async () => { all.click(); all.click(); await wait(50) })
+    assert.equal(submitted.length, 1, 'one durable submission despite repeated taps')
     assert.deepEqual(submitted[0].updates.map(update => update.app_id).sort(), [11, 12])
     assert.deepEqual(Object.keys(submitted[0].updates[0]).sort(), ['app_id', 'capability_digest', 'manifest_url', 'source_digest', 'upstream_commit'])
     assert.match(submitted[0].id, /^[0-9a-f-]{36}$/)
-    assert.match(modal()?.textContent || '', /voice timed out/)
-    assert.match(modal()?.textContent || '', /memory failed/)
-    const section = name => [...doc.querySelectorAll('.st-update-review-section')].find(node => node.querySelector('h3').textContent === name)
-    assert.deepEqual([...section('Memory').querySelectorAll('button')].map(b => b.textContent), ['Ask agent'], 'a permanent failure is for an agent, not a retry')
-    const retry = section('Voice').querySelector('button')
-    assert.equal(retry.textContent, 'Try again')
-    await act(async () => { retry.click(); await wait(20) })
-    assert.match(modal()?.textContent || '', /memory failed/, 'a sibling result stays')
-    assert.equal(submitted.length, 1, 'trying again only re-checks')
-    const second = doc.querySelector('.st-update-review-actions button.st-btn-primary')
-    assert.ok(second, 'the retried app needs a fresh confirmation')
-    await act(async () => { second.click(); await wait(20) })
-    assert.equal(submitted.length, 2, 'the retry is a new explicit batch')
+    assert.match(spotText(doc, 'voice'), /voice timed out/)
+    assert.match(spotText(doc, 'memory'), /memory failed/)
+    assert.equal(updateButton(doc, 'voice').textContent, 'Try again')
+    assert.equal(updateButton(doc, 'memory').textContent, 'Let Möbius fix it', 'a permanent failure is for an agent, not a retry')
+    await updateOne(doc, 'voice', () => wait(30))
+    assert.equal(submitted.length, 2, 'trying again checks the release again and sends it as a new batch')
     assert.deepEqual(submitted[1].updates.map(update => update.app_id), [11])
     assert.notEqual(submitted[1].id, submitted[0].id)
-    assert.match(section('Voice').textContent, /This app was updated/)
-    assert.match(modal().textContent, /memory failed/)
-    await act(async () => doc.querySelector('.st-update-review-actions .st-btn-ghost').click())
+    assert.equal(updateButton(doc, 'voice').getAttribute('aria-label'), 'Voice is updated')
+    assert.match(spotText(doc, 'memory'), /memory failed/, 'the other row keeps what it says')
     await act(async () => { dom.window.dispatchEvent(new dom.window.Event('focus')); await wait(20) })
-    const listed = [...doc.querySelectorAll('.st-update-batch-list button')]
-    assert.equal(listed.length, 2, 'each batch with results stays reachable from Library')
-    await act(async () => { listed[1].click(); await wait(20) })
-    assert.match(modal().textContent, /memory failed/)
-    assert.equal(submitted.length, 2, 'opening an older batch never resubmits it')
+    assert.match(doc.querySelector('.st-up-list').textContent, /Memory/, 'what didn’t update is still offered on the page')
+    assert.equal(submitted.length, 2, 'looking again never resubmits')
   } finally {
     if (root) await act(async () => root.unmount())
     restore()
@@ -662,7 +648,7 @@ test('App submits one server batch despite repeated confirmation; a retry needs 
   }
 })
 
-test('closing an accepted batch keeps live progress; reopening shows it from the stream', async () => {
+test('leaving a running batch keeps it going; coming back shows it from the stream', async () => {
   const { dom, restore } = useDom()
   let submitted = 0
   let streamController
@@ -671,12 +657,12 @@ test('closing an accepted batch keeps live progress; reopening shows it from the
   let root
   try {
     root = await mountApp(dom, async (path, options) => {
-      if (path === '/api/apps/') return json([voiceRow])
+      if (path === '/api/apps/') return json([voiceRow, memoryRow])
       if (path === '/api/apps/update-batches' && options.method === 'POST') {
         submitted++
         const { id } = JSON.parse(options.body)
         // An older platform: no error_code, no retryable, no queued state.
-        batch = { id, phase: 'applying', entries: [{ app_id: 11, name: 'Voice', status: 'pending', error: '', warnings: [], version: null }] }
+        batch = { id, phase: 'applying', entries: [11, 12].map(app_id => ({ app_id, name: app_id === 11 ? 'Voice' : 'Memory', status: 'pending', error: '', warnings: [], version: null })) }
         return json(batch)
       }
       if (path === '/api/apps/update-batches') return listFails
@@ -686,8 +672,8 @@ test('closing an accepted batch keeps live progress; reopening shows it from the
         return new Response(new ReadableStream({ start(controller) { streamController = controller } }), { headers: { 'content-type': 'text/event-stream' } })
       }
       if (path.startsWith('/api/apps/update-batches/')) return json(batch)
-      if (path.includes('/update-check')) return json({ update_available: true, pending_update_state: 'none' })
-      if (path.includes('/update-candidate-preview')) return json(candidate(11))
+      if (/\/1[12]\/update-check/.test(path)) return json({ update_available: batch?.phase !== 'complete', pending_update_state: 'none' })
+      if (/\/1[12]\/update-candidate-preview/.test(path)) return json(candidate(Number(path.match(/apps\/(\d+)/)[1])))
       if (path === '/api/apps/install') throw new Error('Browser must not apply an accepted batch')
       return null
     })
@@ -695,19 +681,14 @@ test('closing an accepted batch keeps live progress; reopening shows it from the
     assert.match(doc.querySelector('[role="alert"]')?.textContent || '', /Update progress could not be read: App update progress is unavailable/)
     listFails = false
     await act(async () => { doc.querySelector('[role="alert"] button').click(); await wait(10) })
-    assert.equal(doc.querySelector('[role="alert"]'), null)
-    await act(async () => doc.querySelector('button[aria-label^="Update all"]').click())
-    await act(async () => doc.querySelector('.st-update-review-actions button.st-btn-primary').click())
-    await act(async () => { await wait(20) })
+    assert.ok(!doc.querySelector('[role="alert"]'))
+    await updateAll(doc, () => wait(40))
     assert.ok(streamController, 'progress is followed over the event stream')
-    assert.match(doc.querySelector('.st-update-review').textContent, /Queued/, 'an older "pending" entry reads as queued')
-    const background = doc.querySelector('.st-update-review-actions .st-btn-ghost')
-    assert.equal(background.textContent, 'Continue in background')
-    await act(async () => background.click())
-    assert.equal(doc.querySelector('.st-update-review'), null)
-    assert.match(doc.querySelector('.st-update-batch-list').textContent, /View update progress · 0\/1 finished/)
+    assert.match(spotText(doc, 'voice'), /Updating/, 'an older "pending" entry reads as running')
+    await openLibrary(doc, 'home')
+    assert.match(doc.querySelector('[data-lib-app="voice"]').textContent, /Updating/)
     const frame = value => new TextEncoder().encode(`data: ${JSON.stringify(value)}\n\n`)
-    batch = { ...batch, entries: [{ ...batch.entries[0], status: 'applying' }] }
+    batch = { ...batch, entries: batch.entries.map(entry => ({ ...entry, status: 'applying' })) }
     // A keepalive comment, then a snapshot split across two chunks.
     await act(async () => {
       streamController.enqueue(new TextEncoder().encode(': keepalive\n\n'))
@@ -715,15 +696,15 @@ test('closing an accepted batch keeps live progress; reopening shows it from the
       streamController.enqueue(bytes.slice(0, 9)); streamController.enqueue(bytes.slice(9))
       await wait(20)
     })
-    await act(async () => { doc.querySelector('.st-update-batch-list button').click(); await wait(10) })
-    assert.match(doc.querySelector('.st-update-review').textContent, /Updating apps/)
-    assert.match(doc.querySelector('.st-update-review').textContent, /Applying this update/)
-    batch = { ...batch, phase: 'complete', entries: [{ ...batch.entries[0], status: 'updated', version: '2.0.0' }] }
+    assert.match(doc.querySelector('[data-lib-app="voice"]').textContent, /Updating/)
+    await openLibrary(doc, 'update')
+    await act(async () => { await wait(10) })
+    assert.equal(updatesTitle(doc), 'Updating 2 apps', 'coming back shows the running updates again')
+    batch = { ...batch, phase: 'complete', entries: batch.entries.map(entry => ({ ...entry, status: 'updated', version: '2.0.0' })) }
     await act(async () => { streamController.enqueue(frame(batch)); await wait(20) })
-    assert.match(doc.querySelector('.st-update-review').textContent, /1 updated · 0 need attention/)
+    assert.equal(updatesTitle(doc), 'Finishing up')
+    assert.equal(updateButton(doc, 'memory').getAttribute('aria-label'), 'Memory is updated')
     assert.equal(submitted, 1)
-    await act(async () => doc.querySelector('.st-update-review-actions .st-btn-ghost').click())
-    assert.match(doc.querySelector('.st-update-batch-list').textContent, /View update results/)
   } finally {
     if (root) await act(async () => root.unmount())
     restore()
@@ -731,7 +712,7 @@ test('closing an accepted batch keeps live progress; reopening shows it from the
   }
 })
 
-test('a stale update-check meets a conflict-blocked preview: card and review both route to Resolve in chat', async () => {
+test('a stale update-check meets a conflict-blocked preview: Möbius fixes it without installing or opening a chat', async () => {
   const { dom, restore } = useDom()
   const posts = []
   const openedChats = []
@@ -743,32 +724,21 @@ test('a stale update-check meets a conflict-blocked preview: card and review bot
       if (path === '/api/apps/') return json([voiceRow])
       if (path === '/api/apps/update-batches') return json({ batches: [] })
       // The update-check answer predates the conflict; only the preview knows.
-      if (/^\/api\/apps\/11\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'none' })
+      if (/^\/api\/apps\/11\/update-check/.test(path)) return json({ update_available: true, pending_update_state: posts.length ? 'needs_resolution' : 'none' })
       if (/^\/api\/apps\/11\/update-candidate-preview/.test(path)) return json({ ...candidate(11), pending_update_state: 'needs_resolution' })
       if (path === '/api/apps/conflict-resolver-batch') return json({ chat_id: 'resolver-chat', created: true })
       return null
     })
     const doc = dom.window.document
-    await act(async () => doc.querySelector('[data-library-tab="update"]').click())
-    const cardAction = () => doc.querySelector('.st-card-status-row button[aria-label$=" Voice"]')
-    assert.equal(cardAction()?.getAttribute('aria-label'), 'Update Voice', 'the stale check offers an update')
-    await act(async () => { cardAction().click(); await wait(20) })
-    const modal = doc.querySelector('.st-update-review')
-    assert.ok(modal, 'the update review opens')
-    assert.match(modal.textContent, /Local edits need review/)
-    const modalButtons = [...modal.querySelectorAll('.st-update-review-section button')].map(button => button.textContent)
-    assert.deepEqual(modalButtons, ['Fix in chat'], 'retrying would only meet the same conflict')
-    assert.doesNotMatch(modal.textContent, /Access changes|Access review/)
-    assert.equal(modal.querySelector('.st-update-review-actions button.st-btn-primary'), null, 'nothing can be confirmed')
-    assert.ok(!cardAction(), 'the conflict no longer appears as an update action')
-    await act(async () => doc.querySelector('[data-library-tab="needs"]').click())
-    assert.equal(cardAction()?.getAttribute('aria-label'), 'Review Voice', 'the conflict now appears under Needs you')
-    assert.match(doc.querySelector('#st-library-panel').textContent, /Your edits are safe\. An update is waiting\./)
-    await act(async () => { modal.querySelector('.st-update-review-section button').click(); await wait(20) })
-    await act(async () => { doc.querySelector('.st-agent-choice-actions button.st-btn-primary').click(); await wait(20) })
-    assert.deepEqual(posts, ['/api/apps/conflict-resolver-batch'], 'resolving starts the resolver and installs nothing')
-    await act(async () => { [...modal.querySelectorAll('button')].find(button => button.textContent === 'Open resolver chat').click(); await wait(20) })
-    assert.deepEqual(openedChats, ['resolver-chat'])
+    await updateOne(doc, 'voice', () => wait(20))
+    assert.ok(!doc.querySelector('[data-library-tab="update"] .st-libtab-count'), 'the conflict no longer counts as an update')
+    assert.deepEqual(posts, ['/api/apps/conflict-resolver-batch'], 'only Möbius starts; nothing is installed')
+    assert.deepEqual(openedChats, [])
+    assert.match(doc.querySelector('.st-up').textContent, /Möbius is working on it[\s\S]*Voice/)
+    assert.equal(updateButton(doc, 'voice').textContent, 'See chat', 'nor can it be updated twice')
+    await openLibrary(doc, 'home')
+    assert.ok(!doc.querySelector('.st-lib-needsline'), 'it does not need the owner')
+    assert.match(spotText(doc, 'voice'), /Möbius is working on it/)
   } finally {
     if (root) await act(async () => root.unmount())
     restore()
@@ -776,7 +746,346 @@ test('a stale update-check meets a conflict-blocked preview: card and review bot
   }
 })
 
-test('a candidate the platform would not apply says why on the card and in the review', async () => {
+test('the chat fixing an update can be watched beside the Store, and its question stays up until it is answered', async () => {
+  const { dom, restore } = useDom()
+  const chats = []
+  Object.defineProperty(dom.window.document, 'visibilityState', { value: 'visible', configurable: true })
+  dom.window.addEventListener('message', event => { if (event.data?.type === 'moebius:open-chat') chats.push(event.data) })
+  // Nothing here started this chat: only the update check names it.
+  let resolver = { chat_id: 'fix-chat', running: true, awaiting_owner: false }
+  let root
+  try {
+    root = await mountApp(dom, async path => {
+      if (path === '/api/apps/') return json([voiceRow])
+      if (path === '/api/apps/update-batches') return json({ batches: [] })
+      if (/^\/api\/apps\/11\/update-check/.test(path)) return json(resolver
+        ? { update_available: true, pending_update_state: 'needs_resolution', resolver } : { update_available: false, pending_update_state: 'none' })
+      return null
+    })
+    const doc = dom.window.document
+    const tap = async label => {
+      await act(async () => doc.querySelector(`button[aria-label="${label}"]`).click())
+      await act(async () => { await wait(20) })
+    }
+    const look = async () => {
+      await act(async () => dom.window.dispatchEvent(new dom.window.Event('focus')))
+      await act(async () => { await wait(20) })
+    }
+    assert.match(doc.querySelector('.st-up').textContent, /Möbius is working on it[\s\S]*Voice/)
+    await tap('See the chat about Voice')
+    assert.deepEqual(chats, [{ type: 'moebius:open-chat', chatId: 'fix-chat', preview: true }])
+
+    resolver = { chat_id: 'fix-chat', running: false, awaiting_owner: true }
+    await look()
+    assert.match(doc.querySelector('.st-up').textContent, /^Möbius needs your answer[\s\S]*Voice[\s\S]*Needs your answer/)
+    assert.equal(doc.querySelector('.st-lines'), null, 'nothing claims it is still at work')
+    await tap('Answer Möbius about Voice')
+    assert.deepEqual(chats[1], { type: 'moebius:open-chat', chatId: 'fix-chat' }, 'a question is answered in the chat itself')
+
+    await openLibrary(doc, 'home')
+    assert.match(doc.querySelector('.st-lib-needsline').textContent, /Möbius needs your answer[\s\S]*Voice update/)
+    await act(async () => doc.querySelector('.st-lib-needsline').click())
+    await act(async () => { await wait(20) })
+    assert.equal(chats.length, 3)
+
+    resolver = null
+    await look()
+    assert.doesNotMatch(doc.body.textContent, /needs your answer/i)
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+test('a paused fix sends the owner to its chat instead of claiming to work', async () => {
+  const { dom, restore } = useDom()
+  Object.defineProperty(dom.window.document, 'visibilityState', { value: 'visible', configurable: true })
+  const chats = []
+  dom.window.addEventListener('message', event => { if (event.data?.type === 'moebius:open-chat') chats.push(event.data) })
+  const says = (handoff, flags = {}) => ({ chat_id: 'fix-chat', handoff, running: false, awaiting_owner: false, needs_owner: false, ...flags })
+  let resolver = says('automatic')
+  let root
+  try {
+    root = await mountApp(dom, async path => {
+      if (path === '/api/apps/') return json([voiceRow])
+      if (path === '/api/apps/update-batches') return json({ batches: [] })
+      if (/^\/api\/apps\/11\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'needs_resolution', resolver })
+      return null
+    })
+    const doc = dom.window.document
+    const look = async next => {
+      resolver = next
+      await act(async () => { dom.window.dispatchEvent(new dom.window.Event('focus')); await wait(20) })
+      return doc.querySelector('.st-up').textContent
+    }
+    assert.match(doc.querySelector('.st-up').textContent, /Möbius is working on it/, 'it goes on by itself')
+    // Out of usage, stopped for good, or a question the owner set aside.
+    for (const paused of [says('recovery'), says('none'), says('owner_input', { awaiting_owner: true })]) {
+      assert.match(await look(says('working', { running: true })), /Möbius is working on it/)
+      const text = await look(paused)
+      assert.match(text, /Möbius is paused[\s\S]*Voice/)
+      assert.doesNotMatch(text, /working on it|needs your answer|ready/i)
+      assert.equal(doc.querySelector('.st-lines'), null)
+    }
+    await act(async () => doc.querySelector('button[aria-label="Open the chat about Voice"]').click())
+    await act(async () => { await wait(20) })
+    assert.deepEqual(chats, [{ type: 'moebius:open-chat', chatId: 'fix-chat' }])
+    await openLibrary(doc, 'home')
+    assert.ok(!doc.querySelector('.st-lib-needsline'), 'a question set aside does not ask again')
+    assert.match(spotText(doc, 'voice'), /Möbius is paused[\s\S]*Open chat/)
+    await openLibrary(doc, 'update')
+    assert.match(await look(says('owner_input', { awaiting_owner: true, needs_owner: true })), /Möbius needs your answer/)
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+test('a fix is trusted for an hour, and for as long as Möbius works on it or waits for the owner', async () => {
+  try {
+    const { currentFixes } = await bundle(join('ui', 'LibraryUpdateInfo.jsx'), 'fixes')
+    const now = Date.now()
+    const old = { chatId: 'c', at: now - 2 * 3600_000 }
+    const state = (kept, live) => currentFixes({ 11: kept }, live ? { 11: { chatId: 'c', running: false, asking: false, ...live } } : {}, now)[11]
+    assert.equal(state(old), undefined)
+    assert.equal(state({ ...old, at: now }).asking, false)
+    assert.equal(state(old, { running: true }).at, old.at)
+    assert.equal(state(old, { asking: true }).asking, true)
+    assert.equal(state({ ...old, failure: true }).failure, true, 'a failed update waits for a look at its chat')
+    assert.equal(state({ ...old, failure: true }, { running: true }).failure, true)
+    assert.equal(state(old, {}), undefined, 'one that stopped is offered again')
+    assert.equal(state({ at: 0 }), undefined)
+    assert.equal(state({ ...old, at: now }, { chatId: 'newer', running: true }).chatId, 'newer')
+  } finally { await rm(buildDir, { recursive: true, force: true }) }
+})
+
+test('all set counts only what the last check could look at', async () => {
+  const { dom, restore } = useDom()
+  Object.defineProperty(dom.window.document, 'visibilityState', { value: 'visible', configurable: true })
+  const answers = { 11: { update_available: false, pending_update_state: 'none' }, 12: null }
+  let root
+  try {
+    root = await mountApp(dom, async path => {
+      if (path === '/api/apps/') return json([voiceRow, memoryRow])
+      if (path === '/api/apps/update-batches') return json({ batches: [] })
+      const id = path.match(/^\/api\/apps\/(11|12)\/update-check/)?.[1]
+      if (id) return answers[id] ? json(answers[id]) : json({}, 502)
+      return null
+    })
+    const said = () => dom.window.document.querySelector('.st-lib-allset').textContent
+    assert.match(said(), /^No updates found1 app is up to date.*1 app couldn’t be checked$/)
+    const { LibraryAllSet } = await bundle(join('ui', 'LibraryHome.jsx'), 'library-home')
+    const { renderToStaticMarkup } = await import('react-dom/server')
+    const text = props => renderToStaticMarkup(React.createElement(LibraryAllSet, props)).replace(/<[^>]+>/g, '')
+    assert.equal(text({ count: 3 }), 'You’re all setAll 3 apps are up to date')
+    assert.equal(text({ count: 0, unchecked: 3 }), 'Couldn’t check for updates3 apps couldn’t be checked. The Store tries again by itself.')
+    assert.equal(text({ count: 0, checking: true }), 'Checking for updates')
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+test('a fix that stopped without finishing offers the update again', async () => {
+  const { dom, restore } = useDom()
+  Object.defineProperty(dom.window.document, 'visibilityState', { value: 'visible', configurable: true })
+  const realNow = Date.now
+  const posts = []
+  let root
+  try {
+    root = await mountApp(dom, async (path, options) => {
+      if (options.method === 'POST') posts.push(path)
+      if (path === '/api/apps/') return json([voiceRow])
+      if (path === '/api/apps/update-batches') return json({ batches: [] })
+      if (/^\/api\/apps\/11\/update-check/.test(path)) return json({ update_available: true, pending_update_state: posts.length ? 'needs_resolution' : 'none' })
+      if (/^\/api\/apps\/11\/update-candidate-preview/.test(path)) return json({ ...candidate(11), pending_update_state: 'needs_resolution' })
+      if (path === '/api/apps/conflict-resolver-batch') return json({ chat_id: 'resolver-chat', created: true })
+      return null
+    })
+    const doc = dom.window.document
+    await updateOne(doc, 'voice', () => wait(20))
+    assert.match(doc.querySelector('.st-up').textContent, /working on it[\s\S]*Voice/)
+    Date.now = () => realNow() + 2 * 3600_000
+    await act(async () => { dom.window.dispatchEvent(new dom.window.Event('focus')); await wait(20) })
+    assert.doesNotMatch(doc.querySelector('.st-up').textContent, /working on it/)
+    assert.equal(updateButton(doc, 'voice').textContent, 'Update')
+    await updateOne(doc, 'voice', () => wait(20))
+    assert.equal(posts.filter(path => /conflict-resolver/.test(path)).length, 2)
+    assert.match(doc.querySelector('.st-up').textContent, /working on it[\s\S]*Voice/)
+  } finally {
+    Date.now = realNow
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+test('a fix that stopped right after Update all can be started again in its row', async () => {
+  const { dom, restore } = useDom()
+  Object.defineProperty(dom.window.document, 'visibilityState', { value: 'visible', configurable: true })
+  const realNow = Date.now
+  const fixes = []
+  let root
+  try {
+    root = await mountApp(dom, async (path, options) => {
+      if (path === '/api/apps/') return json([voiceRow, memoryRow])
+      if (path === '/api/apps/update-batches') return json({ batches: [] })
+      const id = Number(path.match(/^\/api\/apps\/(11|12)\//)?.[1])
+      if (id && path.includes('/update-check')) return json({ update_available: true, pending_update_state: 'needs_resolution' })
+      if (id && path.includes('/update-candidate-preview')) return json({ ...candidate(id), pending_update_state: 'needs_resolution' })
+      if (path === '/api/apps/conflict-resolver-batch') { fixes.push(JSON.parse(options.body).app_ids); return json({ chat_id: 'resolver-chat' }) }
+      return null
+    })
+    const doc = dom.window.document
+    await updateAll(doc, () => wait(60))
+    assert.equal(updatesTitle(doc), 'Möbius is working on it')
+    Date.now = () => realNow() + 2 * 3600_000
+    await act(async () => { dom.window.dispatchEvent(new dom.window.Event('focus')); await wait(20) })
+    assert.equal(updatesTitle(doc), '2 updates ready')
+    await updateOne(doc, 'voice', () => wait(40))
+    assert.deepEqual(fixes, [[12, 11], [11]])
+  } finally {
+    Date.now = realNow
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+for (const refused of ['at the check', 'by the server']) {
+  test(`Möbius fixes an update refused ${refused} once, and says so without blaming the owner’s changes`, async () => {
+    const { dom, restore } = useDom()
+    const chats = []
+    let tried = false
+    let root
+    try {
+      root = await mountApp(dom, async (path, options) => {
+        if (path === '/api/apps/') return json([voiceRow, memoryRow])
+        if (path === '/api/apps/update-batches' && options.method === 'POST') {
+          const { id, updates } = JSON.parse(options.body)
+          return json({ id, phase: 'complete', entries: updates.map(({ app_id }) => ({ app_id, name: 'App', warnings: [], version: null,
+            ...(app_id === 11 ? { status: 'failed', error: 'Build failed', error_code: 'invalid_package', retryable: false } : { status: 'updated', error: '' }) })) })
+        }
+        if (path === '/api/apps/update-batches') return json({ batches: [] })
+        const id = Number(path.match(/^\/api\/apps\/(11|12)\//)?.[1])
+        // Once looked at closely, the release is known not to fit this app.
+        if (id && path.includes('/update-check')) return json(id === 11 && tried
+          ? { update_available: null, pending_update_state: 'none', candidate_rejected: { code: 'identity_mismatch', message: 'This release is a different app.' } }
+          : { update_available: !(id === 12 && tried), pending_update_state: 'none' })
+        if (id === 11 && refused === 'at the check' && path.includes('/update-candidate-preview')) {
+          tried = true
+          return json({ detail: { code: 'identity_mismatch', message: 'This release is a different app.' } }, 409)
+        }
+        if (id && path.includes('/update-candidate-preview')) return json(candidate(id))
+        if (/^\/api\/(app-chats|chats)/.test(path) && options.method === 'POST') { chats.push(path); return json({ chat_id: 'fix-chat', outcome: 'started' }) }
+        if (path.startsWith('/api/app-chats?')) return json(chats.length ? [{ id: 'fix-chat', scope: 'update-fix:11', running: true }] : [])
+        return null
+      })
+      const doc = dom.window.document
+      await updateAll(doc, () => wait(80))
+      tried = true
+      await pressSpot(doc, 'voice', 'Let Möbius fix it', () => {})
+      await act(() => wait(60))
+      const started = chats.length
+      assert.ok(started > 0)
+      assert.ok(spotOf(doc, 'voice').querySelector('.st-lines'), 'the row does not offer the same fix twice')
+      await act(async () => { dom.window.dispatchEvent(new dom.window.Event('focus')); await wait(40) })
+      await act(async () => { spotOf(doc, 'voice').querySelector('.st-lib-row-open').click() })
+      assert.match(doc.querySelector('.st-up-more').textContent, /This update didn’t go through, so Möbius is finding out why and fixing it/)
+      assert.doesNotMatch(doc.querySelector('.st-up').textContent, /You changed/)
+      assert.deepEqual(chats, ['/api/app-chats/start'])
+    } finally {
+      if (root) await act(async () => root.unmount())
+      restore()
+      await rm(buildDir, { recursive: true, force: true })
+    }
+  })
+}
+
+test('a failed update shows what its chat is doing, and never gets a second one', async () => {
+  const { dom, restore } = useDom()
+  Object.defineProperty(dom.window.document, 'visibilityState', { value: 'visible', configurable: true })
+  const now = Date.now
+  let ahead = 0, chat = null, root
+  const sent = [], opened = []
+  dom.window.addEventListener('message', event => { if (event.data?.type === 'moebius:open-chat') opened.push(event.data.chatId) })
+  try {
+    Date.now = () => now() + ahead
+    root = await mountApp(dom, async (path, options) => {
+      if (path === '/api/apps/') return json([voiceRow])
+      if (path === '/api/apps/update-batches' && options.method === 'POST') {
+        const { id } = JSON.parse(options.body)
+        return json({ id, phase: 'complete', entries: [{ app_id: 11, name: 'Voice', warnings: [], version: null, status: 'failed', error: 'Build failed', error_code: 'invalid_package', retryable: false }] })
+      }
+      if (path === '/api/apps/update-batches') return json({ batches: [] })
+      if (path.includes('/11/update-check')) return json({ update_available: true, pending_update_state: 'none' })
+      if (path.includes('/11/update-candidate-preview')) return json(candidate(11))
+      if (path.startsWith('/api/app-chats?')) return json(chat ? [{ id: 'fix-chat', scope: 'update-fix:11', running: false, awaiting_owner: false, needs_owner: false, ...chat }] : [])
+      if (options.method === 'POST' && /^\/api\/(app-chats|chats)/.test(path)) {
+        sent.push([path, JSON.parse(options.body)])
+        const outcome = chat ? 'reused' : 'started'
+        chat = { running: true }
+        return json({ chat_id: 'fix-chat', outcome })
+      }
+      return null
+    })
+    const doc = dom.window.document
+    const look = async (next, minutes) => {
+      chat = next
+      ahead = minutes * 60_000
+      await act(async () => { dom.window.dispatchEvent(new dom.window.Event('focus')); await wait(30) })
+      return doc.querySelector('.st-up').textContent
+    }
+    const fail = async () => {
+      await updateOne(doc, 'voice', () => wait(60))
+      assert.equal(updatesTitle(doc), '1 app didn’t update')
+      await pressSpot(doc, 'voice', 'Let Möbius fix it', () => {})
+      await act(() => wait(60))
+    }
+    await fail()
+    assert.deepEqual(sent.map(([path]) => path), ['/api/app-chats/start'])
+    assert.equal(sent[0][1].scope, 'update-fix:11')
+    assert.equal(sent[0][1].archive_on_goal_complete, true)
+    assert.match(sent[0][1].content, /^\/goal [\s\S]*Voice/)
+    assert.match(await look({ running: false }, 0.5), /Möbius is working on it/, 'a turn may take a moment to start')
+    assert.match(await look({ running: true }, 61), /Möbius is working on it/, 'still at it after an hour')
+    assert.match(await look({ running: false, awaiting_owner: true, needs_owner: true }, 61), /Möbius needs your answer/)
+    assert.match(await look({ running: true }, 62), /Möbius is working on it/)
+    assert.match(await look({ running: false }, 64), /Möbius is paused/, 'one that stopped says so')
+    assert.doesNotMatch(spotText(doc, 'voice'), /Try again|Update$/, 'it is not offered as if nothing happened')
+    await act(async () => { doc.querySelector('button[aria-label="Open the chat about Voice"]').click(); await wait(20) })
+    assert.deepEqual(opened, ['fix-chat'])
+    // What the chat found may have cleared the way: the update can be tried
+    // again, and another failure goes to the same chat.
+    await act(async () => { spotOf(doc, 'voice').querySelector('.st-lib-row-open').click() })
+    const again = [...doc.querySelectorAll('.st-up-more button')].find(button => button.textContent === 'Try the update again')
+    await act(async () => { again.click(); await wait(60) })
+    assert.equal(updatesTitle(doc), '1 app didn’t update')
+    await pressSpot(doc, 'voice', 'Let Möbius fix it', () => {})
+    await act(() => wait(60))
+    assert.deepEqual(sent.slice(1).map(([path]) => path), ['/api/app-chats/start', '/api/chats/fix-chat/messages'])
+    // Work already open, here from another device, is followed as it is.
+    await look({ running: false }, 70)
+    await act(async () => { [...doc.querySelectorAll('.st-up-more button')].find(button => button.textContent === 'Try the update again').click(); await wait(60) })
+    chat = { running: true }
+    await pressSpot(doc, 'voice', 'Let Möbius fix it', () => {})
+    await act(() => wait(60))
+    assert.equal(sent.length, 3, 'nothing more is sent')
+    assert.match(doc.querySelector('.st-up').textContent, /Möbius is working on it/)
+    chat = null
+    assert.match(await look(null, 71), /1 update ready/, 'a deleted chat gives the update back')
+  } finally {
+    Date.now = now
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+test('a candidate the platform would not apply says why where the owner tapped', async () => {
   const { dom, restore } = useDom()
   let root
   const moved = 'The catalog lists Voice in another repository. Reinstall it from the Store to follow the move.'
@@ -790,20 +1099,16 @@ test('a candidate the platform would not apply says why on the card and in the r
       return null
     })
     const doc = dom.window.document
-    await act(async () => doc.querySelector('[data-library-tab="needs"]').click())
+    await openLibrary(doc, 'needs')
     const card = name => [...doc.querySelectorAll('.st-card')].find(node => node.querySelector('.st-card-open')?.textContent === name)
     assert.match(card('Voice').textContent, /another repository/)
     assert.ok(!card('Voice').querySelector('.st-card-action'), 'a rejected candidate leaves no update action')
     assert.equal(card('Voice').querySelector('.st-card-open').getAttribute('aria-label'), 'Voice — open app')
-    await act(async () => doc.querySelector('[data-library-tab="update"]').click())
-    await act(async () => { card('Memory').querySelector('button[aria-label="Update Memory"]').click(); await wait(20) })
-    const modal = doc.querySelector('.st-update-review')
-    assert.match(modal.textContent, /different app than the one installed/)
-    assert.deepEqual([...modal.querySelectorAll('.st-update-review-section button')].map(b => b.textContent), ['Ask agent'])
-    assert.equal(doc.querySelector('.st-toast-msg'), null, 'the review shows the error once, without a toast')
-    await act(async () => doc.querySelector('.st-update-review-actions .st-btn-ghost').click())
-    await act(async () => doc.querySelector('[data-library-tab="needs"]').click())
-    assert.match(card('Memory').textContent, /different app than the one installed/)
+    await openLibrary(doc, 'update')
+    await updateOne(doc, 'memory', () => wait(20))
+    assert.match(spotText(doc, 'memory'), /Didn’t update[\s\S]*different app than the one installed\. Your version still works/)
+    assert.equal(updateButton(doc, 'memory').textContent, 'Let Möbius fix it')
+    assert.ok(!doc.querySelector('.st-toast-msg'), 'the row shows the error once, without a toast')
   } finally {
     if (root) await act(async () => root.unmount())
     restore()
@@ -811,7 +1116,7 @@ test('a candidate the platform would not apply says why on the card and in the r
   }
 })
 
-test('a card error the same action may get past offers Try again; others keep Ask agent', async () => {
+test('a card error the same action may get past offers Try again; others let Möbius fix it', async () => {
   const { dom, restore } = useDom()
   const { CatalogCard } = await bundle(join('ui', 'CatalogCard.jsx'), 'card')
   const root = createRoot(dom.window.document.getElementById('root'))
@@ -827,14 +1132,14 @@ test('a card error the same action may get past offers Try again; others keep As
     await act(async () => dom.window.document.querySelector('.st-card-inline-error button').click())
     assert.equal(calls.retry, 1)
     await render({ onRetryError: null })
-    assert.deepEqual(errorButtons(), ['Ask agent'])
+    assert.deepEqual(errorButtons(), ['Let Möbius fix it'])
   } finally {
     await act(async () => root.unmount()); restore()
     await rm(buildDir, { recursive: true, force: true })
   }
 })
 
-test('a refusal after the dialog closed during Starting leaves no stuck placeholder', async () => {
+test('a refused update says so in its row and can be tapped again', async () => {
   const { dom, restore } = useDom()
   let answer
   let root
@@ -843,22 +1148,19 @@ test('a refusal after the dialog closed during Starting leaves no stuck placehol
       if (path === '/api/apps/') return json([voiceRow])
       if (path === '/api/apps/update-batches' && options.method === 'POST') return new Promise(resolve => { answer = resolve })
       if (path === '/api/apps/update-batches') return json({ batches: [] })
-      if (path.includes('/update-check')) return json({ update_available: true, pending_update_state: 'none' })
-      if (path.includes('/update-candidate-preview')) return json(candidate(11))
+      if (path.includes('/11/update-check')) return json({ update_available: true, pending_update_state: 'none' })
+      if (path.includes('/11/update-candidate-preview')) return json(candidate(11))
       return null
     })
     const doc = dom.window.document
-    await act(async () => doc.querySelector('button[aria-label="Update Voice"]').click())
-    await act(async () => doc.querySelector('.st-update-review-actions button.st-btn-primary').click())
+    await updateOne(doc, 'voice')
     assert.ok(answer, 'the submission is in flight')
-    await act(async () => doc.querySelector('.st-update-review-actions .st-btn-ghost').click())
-    assert.match(doc.querySelector('.st-update-batch-list')?.textContent || '', /Check update status/)
-    assert.equal(doc.querySelector('.st-card-status-row button[aria-label$=" Voice"]')?.disabled, true, 'possibly accepted: shown as updating')
+    await openLibrary(doc, 'home')
+    await openLibrary(doc, 'update')
+    assert.equal(updateButton(doc, 'voice').disabled, true, 'possibly accepted: shown as updating')
     await act(async () => { answer(json({ detail: { code: 'app_update_running', batch_id: 'other', message: 'Already running.' } }, 409)); await wait(20) })
-    assert.equal(doc.querySelector('.st-update-batch-list'), null, 'a refused id leaves Library')
-    await act(async () => { dom.window.dispatchEvent(new dom.window.Event('focus')); await wait(20) })
-    assert.equal(doc.querySelector('.st-update-batch-list'), null)
-    assert.equal(doc.querySelector('button[aria-label="Update Voice"]')?.disabled, false, 'the app is free to update again')
+    assert.match(spotText(doc, 'voice'), /Already running\./)
+    assert.equal(updateButton(doc, 'voice').disabled, false, 'the app is free to update again')
   } finally {
     if (root) await act(async () => root.unmount())
     restore()
@@ -866,174 +1168,26 @@ test('a refusal after the dialog closed during Starting leaves no stuck placehol
   }
 })
 
-test('closing after a lost submission keeps its possibly running batch in Library', async () => {
+test('a lost answer says so in the row, and keeps saying so', async () => {
   const { dom, restore } = useDom()
   let root
   try {
     root = await mountApp(dom, async (path, options) => {
-      if (path === '/api/apps/') return json([voiceRow])
+      if (path === '/api/apps/') return json([voiceRow, memoryRow])
       if (path === '/api/apps/update-batches' && options.method === 'POST') throw new TypeError('Failed to fetch')
       if (path === '/api/apps/update-batches') return json({ batches: [] })
       if (path.startsWith('/api/apps/update-batches/')) throw new TypeError('Failed to fetch')
-      if (path.includes('/update-check')) return json({ update_available: true, pending_update_state: 'none' })
-      if (path.includes('/update-candidate-preview')) return json(candidate(11))
+      if (/\/1[12]\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'none' })
+      if (/\/1[12]\/update-candidate-preview/.test(path)) return json(candidate(Number(path.match(/apps\/(\d+)/)[1])))
       return null
     })
     const doc = dom.window.document
-    await act(async () => doc.querySelector('button[aria-label="Update Voice"]').click())
-    await act(async () => { doc.querySelector('.st-update-review-actions button.st-btn-primary').click(); await wait(20) })
-    assert.match(doc.querySelector('.st-update-review').textContent, /Could not confirm whether the updates started/)
-    await act(async () => doc.querySelector('.st-update-review-actions .st-btn-ghost').click())
-    assert.match(doc.querySelector('.st-update-batch-list')?.textContent || '', /Check update status/)
-  } finally {
-    if (root) await act(async () => root.unmount())
-    restore()
-    await rm(buildDir, { recursive: true, force: true })
-  }
-})
-
-test('a lost submission the server does not list yet holds new reviews and is resent unchanged', async () => {
-  const { dom, restore } = useDom()
-  const submitted = [], previews = []
-  const accepted = new Map()
-  let root
-  try {
-    root = await mountApp(dom, async (path, options) => {
-      if (path === '/api/apps/') return json([voiceRow, memoryRow])
-      if (path === '/api/apps/update-batches' && options.method === 'POST') {
-        const payload = JSON.parse(options.body)
-        submitted.push(payload)
-        if (submitted.length === 1) throw new TypeError('Failed to fetch')
-        const snapshot = { id: payload.id, phase: 'complete', updated_at: new Date().toISOString(), entries: payload.updates.map(update => ({
-          app_id: update.app_id, name: 'Voice', status: 'updated', error: '', error_code: null, retryable: false, warnings: [], version: '2.0.0', resolver_chat_id: null,
-        })) }
-        accepted.set(payload.id, snapshot)
-        return json(snapshot)
-      }
-      if (path === '/api/apps/update-batches') return json({ batches: [...accepted.values()] })
-      if (path.startsWith('/api/apps/update-batches/')) {
-        const id = path.split('/')[4]
-        return accepted.has(id) ? json(accepted.get(id)) : json({ detail: 'App update batch not found.' }, 404)
-      }
-      if (/^\/api\/apps\/(11|12)\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'none' })
-      if (/^\/api\/apps\/(11|12)\/update-candidate-preview/.test(path)) {
-        const id = Number(path.match(/apps\/(\d+)/)[1])
-        previews.push(id)
-        return json(candidate(id))
-      }
-      if (path === '/api/apps/install') throw new Error('A reviewed update must not be applied by the browser')
-      return null
-    })
-    const doc = dom.window.document
-    const modal = () => doc.querySelector('.st-update-review')
-    const sections = () => [...doc.querySelectorAll('.st-update-review-section h3')].map(node => node.textContent)
-    const close = () => act(async () => doc.querySelector('.st-update-review-actions .st-btn-ghost').click())
-    await act(async () => doc.querySelector('button[aria-label="Update Voice"]').click())
-    await act(async () => { doc.querySelector('.st-update-review-actions button.st-btn-primary').click(); await wait(20) })
-    assert.equal(submitted.length, 1)
-    assert.match(modal().textContent, /Could not confirm whether the updates started/)
-    await close()
-    assert.equal(modal(), null)
-    // Later reads find nothing yet: the approval stays pending.
-    await act(async () => { dom.window.dispatchEvent(new dom.window.Event('focus')); await wait(20) })
-    await act(async () => { dom.window.dispatchEvent(new dom.window.Event('focus')); await wait(20) })
-    assert.match(doc.querySelector('.st-update-batch-list')?.textContent || '', /Check update status/, 'Library keeps the pending approval')
-
-    // Neither another app's update nor Update all starts a new review.
-    previews.length = 0
-    await act(async () => { doc.querySelector('button[aria-label="Update Memory"]').click(); await wait(20) })
-    assert.deepEqual(sections(), ['Voice'], 'the pending approval reopens instead')
-    assert.match(modal().textContent, /may already be running/)
-    assert.deepEqual(previews, [], 'no new check ran')
-    await close()
-    // Update all counts the pending approval as running and waits for it.
-    assert.equal(doc.querySelector('button[aria-label^="Update all"]')?.disabled, true, 'Update all waits for the pending approval')
-    assert.deepEqual(previews, [])
-
-    // Reopening from Library reads its status again and keeps the same approval.
-    await act(async () => { doc.querySelector('.st-update-batch-list button').click(); await wait(20) })
-    assert.deepEqual(sections(), ['Voice'])
-    assert.match(modal().textContent, /has not received these updates yet/)
-    assert.equal(submitted.length, 1, 'reading status never resubmits')
-    await act(async () => { doc.querySelector('.st-update-review-actions button.st-btn-primary').click(); await wait(20) })
-    assert.equal(submitted.length, 2, 'Confirm resends once')
-    assert.deepEqual(submitted[1], submitted[0], 'the same id and the same reviewed updates')
-    assert.match(modal().textContent, /This app was updated/)
-    assert.deepEqual(previews, [], 'the resend needed no new check')
-  } finally {
-    if (root) await act(async () => root.unmount())
-    restore()
-    await rm(buildDir, { recursive: true, force: true })
-  }
-})
-
-test('a submission still in flight after its dialog closed holds new reviews, then is resent unchanged', async () => {
-  const { dom, restore } = useDom()
-  const submitted = [], previews = []
-  const accepted = new Map()
-  let fail
-  let root
-  try {
-    root = await mountApp(dom, async (path, options) => {
-      if (path === '/api/apps/') return json([voiceRow, memoryRow])
-      if (path === '/api/apps/update-batches' && options.method === 'POST') {
-        const payload = JSON.parse(options.body)
-        submitted.push(payload)
-        if (submitted.length === 1) return new Promise((_resolve, reject) => { fail = reject })
-        const snapshot = { id: payload.id, phase: 'complete', updated_at: new Date().toISOString(), entries: payload.updates.map(update => ({
-          app_id: update.app_id, name: 'Voice', status: 'updated', error: '', error_code: null, retryable: false, warnings: [], version: '2.0.0', resolver_chat_id: null,
-        })) }
-        accepted.set(payload.id, snapshot)
-        return json(snapshot)
-      }
-      if (path === '/api/apps/update-batches') return json({ batches: [...accepted.values()] })
-      if (path.startsWith('/api/apps/update-batches/')) {
-        const id = path.split('/')[4]
-        return accepted.has(id) ? json(accepted.get(id)) : json({ detail: 'App update batch not found.' }, 404)
-      }
-      if (/^\/api\/apps\/(11|12)\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'none' })
-      if (/^\/api\/apps\/(11|12)\/update-candidate-preview/.test(path)) {
-        const id = Number(path.match(/apps\/(\d+)/)[1])
-        previews.push(id)
-        return json(candidate(id))
-      }
-      if (path === '/api/apps/install') throw new Error('A reviewed update must not be applied by the browser')
-      return null
-    })
-    const doc = dom.window.document
-    const modal = () => doc.querySelector('.st-update-review')
-    const sections = () => [...doc.querySelectorAll('.st-update-review-section h3')].map(node => node.textContent)
-    const close = () => act(async () => doc.querySelector('.st-update-review-actions .st-btn-ghost').click())
-    await act(async () => doc.querySelector('button[aria-label="Update Voice"]').click())
-    await act(async () => { doc.querySelector('.st-update-review-actions button.st-btn-primary').click(); await wait(20) })
-    assert.ok(fail, 'the submission is in flight')
-    await close()
-    assert.match(doc.querySelector('.st-update-batch-list')?.textContent || '', /Check update status/)
-
-    // While it is still being sent, neither another app's update nor Update
-    // all starts a review beside it: the busy approval reopens, and Update
-    // all waits for it.
-    previews.length = 0
-    await act(async () => { doc.querySelector('button[aria-label="Update Memory"]').click(); await wait(20) })
-    assert.deepEqual(sections(), ['Voice'], 'the in-flight approval reopens instead')
-    assert.match(modal().textContent, /Starting the confirmed updates/)
-    await close()
-    assert.equal(doc.querySelector('button[aria-label^="Update all"]')?.disabled, true, 'Update all waits for the busy approval')
-    assert.deepEqual(previews, [], 'no new check ran')
-    assert.equal(submitted.length, 1, 'no new approval was sent')
-
-    // The answer is lost and later reads find nothing: still the same approval.
-    await act(async () => { fail(new TypeError('Failed to fetch')); await wait(20) })
-    await act(async () => { dom.window.dispatchEvent(new dom.window.Event('focus')); await wait(20) })
-    assert.match(doc.querySelector('.st-update-batch-list')?.textContent || '', /Check update status/)
-    await act(async () => { doc.querySelector('.st-update-batch-list button').click(); await wait(20) })
-    assert.deepEqual(sections(), ['Voice'])
-    assert.match(modal().textContent, /has not received these updates yet/)
-    await act(async () => { doc.querySelector('.st-update-review-actions button.st-btn-primary').click(); await wait(20) })
-    assert.equal(submitted.length, 2, 'Confirm resends once')
-    assert.deepEqual(submitted[1], submitted[0], 'the same id and the same reviewed updates')
-    assert.match(modal().textContent, /This app was updated/)
-    assert.deepEqual(previews, [])
+    await updateOne(doc, 'voice', () => wait(20))
+    assert.match(spotText(doc, 'voice'), /Could not confirm whether the updates started/)
+    await openLibrary(doc, 'home')
+    await openLibrary(doc, 'update')
+    assert.match(spotText(doc, 'voice'), /Could not confirm whether the updates started/)
+    assert.equal(updateButton(doc, 'voice').textContent, 'Try again')
   } finally {
     if (root) await act(async () => root.unmount())
     restore()
@@ -1048,18 +1202,15 @@ test('a temporary Git failure in the preview is an ordinary error with Try again
     root = await mountApp(dom, async path => {
       if (path === '/api/apps/') return json([voiceRow])
       if (path === '/api/apps/update-batches') return json({ batches: [] })
-      if (path.includes('/update-check')) return json({ update_available: true, pending_update_state: 'none' })
+      if (path.includes('/11/update-check')) return json({ update_available: true, pending_update_state: 'none' })
       if (path.includes('/update-candidate-preview')) return json({ detail: { code: 'git_transfer_timeout', message: 'The app\'s Git transfer timed out.', retryable: true } }, 409)
       return null
     })
     const doc = dom.window.document
-    await act(async () => { doc.querySelector('button[aria-label="Update Voice"]').click(); await wait(20) })
-    const modal = doc.querySelector('.st-update-review')
-    assert.match(modal.textContent, /Git transfer timed out/)
-    assert.deepEqual([...modal.querySelectorAll('.st-update-review-section button')].map(b => b.textContent), ['Try again'])
-    await act(async () => doc.querySelector('.st-update-review-actions .st-btn-ghost').click())
+    await updateOne(doc, 'voice', () => wait(20))
+    assert.match(spotText(doc, 'voice'), /Git transfer timed out\. Your version still works/)
+    assert.equal(updateButton(doc, 'voice').textContent, 'Try again')
     assert.doesNotMatch(doc.body.textContent, /Update not offered|Repository moved/)
-    assert.ok(doc.querySelector('button[aria-label="Update Voice"]'), 'the update is still offered')
   } finally {
     if (root) await act(async () => root.unmount())
     restore()
@@ -1081,8 +1232,8 @@ test('a Möbius without server batches still updates through the per-app reviewe
         if (options.method === 'POST') batchPosts++
         return json({ detail: 'Not Found' }, 404)
       }
-      if (path.includes('/update-check')) return json({ update_available: !updated, pending_update_state: 'none' })
-      if (path.includes('/update-candidate-preview')) return json(candidate(11))
+      if (path.includes('/11/update-check')) return json({ update_available: !updated, pending_update_state: 'none' })
+      if (path.includes('/11/update-candidate-preview')) return json(candidate(11))
       if (path === '/api/apps/install') {
         installs.push(JSON.parse(options.body))
         return new Promise(resolve => { releaseInstall = () => { updated = true; resolve(json({ id: 11, slug: 'voice', name: 'Voice', version: '2.0.0', mode: 'update', divergence: 'fast_forward' })) } })
@@ -1091,9 +1242,8 @@ test('a Möbius without server batches still updates through the per-app reviewe
     })
     const doc = dom.window.document
     await act(async () => doc.querySelector('[data-library-tab="update"]').click())
-    assert.equal(doc.querySelector('[role="alert"]'), null, 'a missing batch list is not an error')
-    await act(async () => doc.querySelector('button[aria-label="Update Voice"]').click())
-    await act(async () => { doc.querySelector('.st-update-review-actions button.st-btn-primary').click(); await wait(20) })
+    assert.ok(!doc.querySelector('[role="alert"]'), 'a missing batch list is not an error')
+    await updateOne(doc, 'voice', () => wait(20))
     assert.equal(installs.length, 1)
     assert.equal(batchPosts, 0, 'the batch list already showed no batch routes')
     assert.deepEqual(installs[0], {
@@ -1101,15 +1251,14 @@ test('a Möbius without server batches still updates through the per-app reviewe
       reviewed_capability_digest: 'c'.repeat(64), reviewed_source_digest: 'a'.repeat(64),
       update_app_id: 11, reviewed_upstream_commit: 'b'.repeat(40),
     })
-    const close = doc.querySelector('.st-update-review-actions .st-btn-ghost')
-    assert.equal(close.disabled, true, 'the Store applies these itself, so the dialog stays open')
-    assert.match(doc.querySelector('.st-update-review-subtitle').textContent, /Keep the Store open/)
+    assert.match(spotText(doc, 'voice'), /Updating/)
+    await openLibrary(doc, 'home')
+    await openLibrary(doc, 'update')
+    assert.match(spotText(doc, 'voice'), /Updating/, 'moving around the Store keeps this update')
     await act(async () => { releaseInstall(); await wait(20) })
-    assert.match(doc.querySelector('.st-update-review').textContent, /1 updated · 0 need attention/)
-    await act(async () => doc.querySelector('.st-update-review-actions .st-btn-ghost').click())
-    assert.equal(doc.querySelector('.st-update-review'), null)
-    await act(async () => doc.querySelector('[data-library-tab="installed"]').click())
-    assert.ok(doc.querySelector('[data-lib-capsule="voice"][data-status="ready"]'), 'the updated app is ready again, with nothing waiting')
+    assert.equal(updateButton(doc, 'voice').getAttribute('aria-label'), 'Voice is updated')
+    await openLibrary(doc, 'home')
+    assert.equal(appStatus(doc, 'voice'), 'ready', 'the updated app is ready again, with nothing waiting')
   } finally {
     if (root) await act(async () => root.unmount())
     restore()
@@ -1127,8 +1276,8 @@ test('an older Möbius whose app route answers 422 for the batch list shows no w
       // GET /api/apps/{app_id} reads "update-batches" as an app id.
       if (path === '/api/apps/update-batches' && options.method !== 'POST') return json({ detail: [{ type: 'int_parsing', loc: ['path', 'app_id'], msg: 'Input should be a valid integer, unable to parse string as an integer', input: 'update-batches' }] }, 422)
       if (path === '/api/apps/update-batches') return json({ detail: 'Method Not Allowed' }, 405)
-      if (path.includes('/update-check')) return json({ update_available: installs.length === 0, pending_update_state: 'none' })
-      if (path.includes('/update-candidate-preview')) return json(candidate(11))
+      if (path.includes('/11/update-check')) return json({ update_available: installs.length === 0, pending_update_state: 'none' })
+      if (path.includes('/11/update-candidate-preview')) return json(candidate(11))
       if (path === '/api/apps/install') {
         installs.push(JSON.parse(options.body))
         return json({ id: 11, slug: 'voice', name: 'Voice', version: '2.0.0', mode: 'update', divergence: 'fast_forward' })
@@ -1136,11 +1285,10 @@ test('an older Möbius whose app route answers 422 for the batch list shows no w
       return null
     })
     const doc = dom.window.document
-    assert.equal(doc.querySelector('[role="alert"]'), null, 'no "Update progress could not be read" warning')
-    await act(async () => doc.querySelector('button[aria-label="Update Voice"]').click())
-    await act(async () => { doc.querySelector('.st-update-review-actions button.st-btn-primary').click(); await wait(20) })
+    assert.ok(!doc.querySelector('[role="alert"]'), 'no "Update progress could not be read" warning')
+    await updateOne(doc, 'voice', () => wait(20))
     assert.equal(installs.length, 1, 'the per-app fallback applied the reviewed update')
-    assert.match(doc.querySelector('.st-update-review').textContent, /1 updated · 0 need attention/)
+    assert.equal(updateButton(doc, 'voice').getAttribute('aria-label'), 'Voice is updated')
   } finally {
     if (root) await act(async () => root.unmount())
     restore()
@@ -1157,16 +1305,15 @@ test('on a Möbius with batches, an app removed after its check is reported, nev
       if (path === '/api/apps/') return json([voiceRow])
       if (path === '/api/apps/update-batches' && options.method === 'POST') return json({ detail: 'App not found.' }, 404)
       if (path === '/api/apps/update-batches') return json({ batches: [] })
-      if (path.includes('/update-check')) return json({ update_available: true, pending_update_state: 'none' })
-      if (path.includes('/update-candidate-preview')) return json(candidate(11))
+      if (path.includes('/11/update-check')) return json({ update_available: true, pending_update_state: 'none' })
+      if (path.includes('/11/update-candidate-preview')) return json(candidate(11))
       if (path === '/api/apps/install') { installs++; return json({}, 500) }
       return null
     })
     const doc = dom.window.document
-    await act(async () => doc.querySelector('button[aria-label="Update Voice"]').click())
-    await act(async () => { doc.querySelector('.st-update-review-actions button.st-btn-primary').click(); await wait(20) })
+    await updateOne(doc, 'voice', () => wait(20))
     assert.equal(installs, 0)
-    assert.match(doc.querySelector('.st-update-review').textContent, /App not found\./)
+    assert.match(spotText(doc, 'voice'), /App not found\./)
   } finally {
     if (root) await act(async () => root.unmount())
     restore()
@@ -1174,7 +1321,7 @@ test('on a Möbius with batches, an app removed after its check is reported, nev
   }
 })
 
-test('an update that keeps the same access still opens the review dialog; nothing is sent until confirmed', async () => {
+test('one app updates on the tap that asked for it, and only that one', async () => {
   const { dom, restore } = useDom()
   const submitted = []
   let root
@@ -1194,20 +1341,10 @@ test('an update that keeps the same access still opens the review dialog; nothin
       return null
     })
     const doc = dom.window.document
-    const confirm = () => doc.querySelector('.st-update-review-actions button.st-btn-primary')
-    await act(async () => { doc.querySelector('button[aria-label^="Update all"]').click(); await wait(30) })
-    assert.equal(submitted.length, 0, 'Update all sends nothing before the review')
-    assert.ok(doc.querySelector('.st-update-review'), 'Update all opens the review dialog')
-    assert.ok(confirm(), 'the dialog asks for confirmation')
-    await act(async () => doc.querySelector('.st-update-review-actions .st-btn-ghost').click())
-    assert.equal(doc.querySelector('.st-update-review'), null)
-    assert.equal(submitted.length, 0, 'closing the review sends nothing')
-
-    await act(async () => { doc.querySelector('button[aria-label="Update Voice"]').click(); await wait(30) })
-    assert.equal(submitted.length, 0, 'unchanged access is still reviewed before anything is sent')
-    assert.ok(doc.querySelector('.st-update-review'), 'Update opens the review dialog')
-    await act(async () => { confirm().click(); await wait(30) })
-    assert.equal(submitted.length, 1, 'confirming sends the reviewed update')
+    await updateOne(doc, 'voice', () => wait(30))
+    assert.match(spotText(doc, 'voice'), /Updating/)
+    assert.equal(updateButton(doc, 'memory').textContent, 'Update')
+    assert.equal(submitted.length, 1, 'the same access as now needs no second question')
     assert.deepEqual(submitted[0].updates.map(update => update.app_id), [11])
     assert.deepEqual(Object.keys(submitted[0].updates[0]).sort(), ['app_id', 'capability_digest', 'manifest_url', 'source_digest', 'upstream_commit'])
     assert.equal(submitted[0].updates[0].source_digest, 'a'.repeat(64), 'the exact checked source')
@@ -1218,44 +1355,43 @@ test('an update that keeps the same access still opens the review dialog; nothin
   }
 })
 
-test('Library Home has no update pop-up; Updates offers a reviewed shortcut for same-access apps only', async () => {
+test('Update all never waits for an app that asks for more access; Not now sends nothing for it', async () => {
   const { dom, restore } = useDom()
-  const checked = []
   const submitted = []
   let root
   try {
     root = await mountApp(dom, (path, options) => {
       if (path === '/api/apps/') return json([voiceRow, memoryRow])
-      if (path === '/api/apps/update-batches' && options.method === 'POST') submitted.push(path)
+      if (path === '/api/apps/update-batches' && options.method === 'POST') {
+        const payload = JSON.parse(options.body)
+        submitted.push(payload)
+        return json({ id: payload.id, phase: 'complete', entries: payload.updates.map(update => ({ app_id: update.app_id, name: 'Voice', status: 'updated', error: '', warnings: [], version: '2.0.0' })) })
+      }
       if (path === '/api/apps/update-batches') return json({ batches: [] })
       const id = Number(path.match(/^\/api\/apps\/(11|12)\//)?.[1])
       if (id && path.includes('/update-check')) return json({
         update_available: true, upstream_version: '2.0.0', pending_update_state: 'none',
         access_change: id === 11 ? 'unchanged' : 'widens',
       })
-      if (id && path.includes('/update-candidate-preview')) {
-        checked.push(id)
-        return json(candidate(id))
-      }
+      if (id && path.includes('/update-candidate-preview')) return json(id === 11 ? candidate(id)
+        : { ...candidate(id), capability_preview: platformPreview(platformContract(), platformContract({ data: { manage_apps: true } })) })
       return null
     })
     const doc = dom.window.document
-    const tab = name => doc.querySelector(`[data-library-tab="${name}"]`)
-    const shortcut = 'button[aria-label="Review and update the app that keeps the same access"]'
-    await act(async () => tab('home').click())
-    assert.equal(doc.querySelector(shortcut), null, 'Home never shows the same-access update control')
-    assert.doesNotMatch(doc.querySelector('#st-library-panel').textContent, /Same access as now|Check each when you have a minute/)
-
-    await act(async () => tab('update').click())
-    const sameAccess = doc.querySelector('section[aria-label="Same access as now"]')
-    const updateSame = sameAccess?.querySelector(shortcut)
-    assert.ok(updateSame, 'the shortcut is on the same-access list')
-    assert.ok(doc.querySelector('button[aria-label="Update all 2 apps"]'))
-    assert.ok(doc.querySelector('button[aria-label="Update Memory"]'))
-    await act(async () => updateSame.click())
-    assert.deepEqual(checked, [11], 'the shortcut excludes the app asking for more access')
-    assert.ok(doc.querySelector('.st-update-review-actions button.st-btn-primary'), 'the selected update still requires review')
-    assert.deepEqual(submitted, [], 'opening the review does not install anything')
+    const section = doc.querySelector('#st-up-access').closest('section')
+    assert.match(section.textContent, /This one asks for more access[\s\S]*Memory/)
+    assert.doesNotMatch(section.textContent, /Voice/)
+    await updateAll(doc, () => wait(40))
+    assert.deepEqual(submitted.map(batch => batch.updates.map(update => update.app_id)), [[11]], 'the others go on meanwhile')
+    assert.equal(updateButton(doc, 'voice').getAttribute('aria-label'), 'Voice is updated')
+    assert.match(spotText(doc, 'memory'), /Memory wants more access/)
+    assert.equal(updatesTitle(doc), '1 app needs your answer')
+    await pressSpot(doc, 'memory', 'Not now')
+    assert.equal(updatesTitle(doc), '1 update ready')
+    assert.equal(submitted.length, 1)
+    await updateOne(doc, 'memory', () => wait(20))
+    await pressSpot(doc, 'memory', 'Allow and update', () => wait(30))
+    assert.deepEqual(submitted[1].updates.map(update => update.app_id), [12])
   } finally {
     if (root) await act(async () => root.unmount())
     restore()
@@ -1263,27 +1399,109 @@ test('Library Home has no update pop-up; Updates offers a reviewed shortcut for 
   }
 })
 
-test("Update all installs the App Store's own same-access update without a second review", async () => {
+test('one app that wants more access asks in its row; Not now sends nothing', async () => {
+  const { dom, restore } = useDom()
+  const submitted = []
+  let root
+  try {
+    root = await mountApp(dom, (path, options) => {
+      if (path === '/api/apps/') return json([voiceRow, memoryRow])
+      if (path === '/api/apps/update-batches' && options.method === 'POST') {
+        const payload = JSON.parse(options.body)
+        submitted.push(payload.updates.map(update => update.app_id))
+        return json({ id: payload.id, phase: 'complete', entries: payload.updates.map(update => ({ app_id: update.app_id, name: 'Memory', status: 'updated', error: '', warnings: [], version: '2.0.0' })) })
+      }
+      if (path === '/api/apps/update-batches') return json({ batches: [] })
+      const id = Number(path.match(/^\/api\/apps\/(11|12)\//)?.[1])
+      if (id && path.includes('/update-check')) return json({ update_available: true, pending_update_state: 'none' })
+      if (id && path.includes('/update-candidate-preview')) return json(id === 11 ? candidate(id)
+        : { ...candidate(id), capability_preview: platformPreview(platformContract(), platformContract({ data: { manage_apps: true } })) })
+      return null
+    })
+    const doc = dom.window.document
+    await openLibrary(doc, 'home')
+    await updateOne(doc, 'memory', () => wait(20))
+    assert.match(spotText(doc, 'memory'), /Memory wants more access/)
+    assert.deepEqual(submitted, [])
+    await pressSpot(doc, 'memory', 'Not now')
+    assert.equal(updateButton(doc, 'memory').textContent, 'Update')
+    assert.deepEqual(submitted, [])
+    await updateOne(doc, 'memory', () => wait(20))
+    await pressSpot(doc, 'memory', 'Allow and update', () => wait(20))
+    assert.deepEqual(submitted, [[12]])
+    assert.equal(updateButton(doc, 'memory').getAttribute('aria-label'), 'Memory is updated')
+    assert.equal(doc.querySelector('[data-library-tab][aria-selected="true"]').dataset.libraryTab, 'home', 'the owner never left Apps')
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+test('access the contract comparison leaves out still asks before one tap updates the app', async () => {
+  const { dom, restore } = useDom()
+  const submitted = []
+  const same = platformPreview(platformContract(), platformContract())
+  const withBuilderRow = { ...same, capability_diff: { ...same.capability_diff, widens: false }, access_rows: [...same.access_rows, { id: 'project_builders', title: 'Build projects', text: 'Can build your projects.' }] }
+  let root
+  try {
+    root = await mountApp(dom, (path, options) => {
+      if (path === '/api/apps/') return json([voiceRow, memoryRow])
+      if (path === '/api/apps/update-batches' && options.method === 'POST') {
+        const payload = JSON.parse(options.body)
+        submitted.push(payload.updates.map(update => update.app_id))
+        return json({ id: payload.id, phase: 'complete', entries: payload.updates.map(update => ({ app_id: update.app_id, name: 'Memory', status: 'updated', error: '', warnings: [], version: '2.0.0' })) })
+      }
+      if (path === '/api/apps/update-batches') return json({ batches: [] })
+      const id = Number(path.match(/^\/api\/apps\/(11|12)\//)?.[1])
+      if (id && path.includes('/update-check')) return json({ update_available: true, pending_update_state: 'none' })
+      if (id && path.includes('/update-candidate-preview')) return json(id === 11 ? candidate(id)
+        : { ...candidate(id), capability_preview: withBuilderRow })
+      return null
+    })
+    const doc = dom.window.document
+    await openLibrary(doc, 'home')
+    await updateOne(doc, 'memory', () => wait(20))
+    assert.match(spotText(doc, 'memory'), /Memory wants more access/)
+    assert.match(spotText(doc, 'memory'), /Build projects/)
+    assert.deepEqual(submitted, [])
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+const storeRoutes = ({ installs, access = capabilityPreview, voice = false, submitted = [], fail = () => null }) => async (path, options) => {
+  const done = { app_id: 11, name: 'Voice', status: 'updated', error: '', warnings: [], version: '2.0.0' }
+  if (path === '/api/apps/') return json([voiceRow])
+  if (path === '/api/apps/update-batches' && options?.method === 'POST') {
+    const payload = JSON.parse(options.body)
+    submitted.push(payload)
+    return json({ id: payload.id, phase: 'complete', entries: [{ ...done, ...fail() }] })
+  }
+  if (path === '/api/apps/update-batches') return json({ batches: [] })
+  if (/^\/api\/apps\/update-batches\/[^/]+$/.test(path)) return json({ id: path.split('/').pop(), phase: 'complete', entries: [{ ...done, ...fail() }] })
+  if (/^\/api\/apps\/999\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'none' })
+  if (/^\/api\/apps\/11\/update-check/.test(path)) return json({ update_available: voice, pending_update_state: 'none' })
+  if (/^\/api\/apps\/11\/update-candidate-preview/.test(path)) return json(candidate(11))
+  if (/^\/api\/apps\/999\/update-candidate-preview/.test(path)) return json({ ...candidate(999), capability_preview: { ...access, manifest: { version: '9.9.9' } } })
+  if (path === '/api/apps/install') { installs.push(JSON.parse(options.body)); return json({ id: 999, mode: 'updated' }) }
+  return null
+}
+
+test("the App Store updates in its own row, like any other app", async () => {
   const { dom, restore } = useDom()
   const installs = []
   let root
   try {
-    root = await mountApp(dom, async (path, options) => {
-      if (path === '/api/apps/') return json([voiceRow])
-      if (path === '/api/apps/update-batches') return json({ batches: [] })
-      if (/^\/api\/apps\/999\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'none' })
-      if (/^\/api\/apps\/999\/update-candidate-preview/.test(path)) return json({ ...candidate(999), capability_preview: { ...capabilityPreview, manifest: { version: '9.9.9' } } })
-      if (/^\/api\/apps\/11\/update-check/.test(path)) return json({ update_available: false, pending_update_state: 'none' })
-      if (path === '/api/apps/install') { installs.push(JSON.parse(options.body)); return json({ id: 999, mode: 'updated' }) }
-      return null
-    })
+    root = await mountApp(dom, storeRoutes({ installs }))
     const doc = dom.window.document
-    const updateAll = doc.querySelector('button[aria-label="Update all 1 app"]')
-    assert.ok(updateAll, 'the Store update alone counts toward Update all')
-    await act(async () => { updateAll.click(); await wait(30) })
-    assert.equal(installs.length, 1, 'Update all installs the Store like any other same-access update')
+    assert.equal(installs.length, 0, 'nothing installs before the owner taps')
+    await updateOne(doc, 'store', () => wait(30))
+    assert.equal(installs.length, 1)
     assert.equal(installs[0].reviewed_upstream_commit, 'b'.repeat(40), 'it installs the exact previewed commit')
-    assert.equal(doc.querySelector('.st-selfupd-sheet'), null, 'no second review sheet opens')
+    assert.equal(updateButton(doc, 'store').getAttribute('aria-label'), 'App Store is updated')
   } finally {
     if (root) await act(async () => root.unmount())
     restore()
@@ -1291,31 +1509,20 @@ test("Update all installs the App Store's own same-access update without a secon
   }
 })
 
-test("the same-access group's Update includes the App Store's own same-access update", async () => {
+test("a wider App Store update asks its question, and Not now installs nothing", async () => {
   const { dom, restore } = useDom()
-  const checked = []
+  const installs = []
   let root
   try {
-    root = await mountApp(dom, (path) => {
-      if (path === '/api/apps/') return json([voiceRow, memoryRow])
-      if (path === '/api/apps/update-batches') return json({ batches: [] })
-      if (/^\/api\/apps\/999\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'none', access_change: 'unchanged' })
-      if (/^\/api\/apps\/999\/update-candidate-preview/.test(path)) return json(candidate(999))
-      const id = Number(path.match(/^\/api\/apps\/(11|12)\//)?.[1])
-      if (id && path.includes('/update-check')) return json({
-        update_available: true, upstream_version: '2.0.0', pending_update_state: 'none',
-        access_change: id === 11 ? 'unchanged' : 'widens',
-      })
-      if (id && path.includes('/update-candidate-preview')) { checked.push(id); return json(candidate(id)) }
-      return null
-    })
+    root = await mountApp(dom, storeRoutes({ installs, access: platformPreview(platformContract(), platformContract({ data: { manage_apps: true } })) }))
     const doc = dom.window.document
-    await act(async () => doc.querySelector('[data-library-tab="update"]').click())
-    const updateSame = doc.querySelector('button[aria-label="Review and update 2 apps that keep the same access"]')
-    assert.ok(updateSame, 'the Store counts with the other same-access app')
-    await act(async () => { updateSame.click(); await wait(30) })
-    assert.deepEqual(checked, [11], 'only the other app goes to the batch review')
-    assert.match(doc.querySelector('.st-update-review')?.textContent || '', /The App Store updates too, last/)
+    await updateOne(doc, 'store', () => wait(30))
+    assert.match(spotText(doc, 'store'), /App Store wants/)
+    await pressSpot(doc, 'store', 'Not now')
+    assert.equal(installs.length, 0, 'wider access is never installed without an answer')
+    await updateOne(doc, 'store', () => wait(30))
+    await pressSpot(doc, 'store', 'Allow and update', () => wait(30))
+    assert.equal(installs.length, 1)
   } finally {
     if (root) await act(async () => root.unmount())
     restore()
@@ -1323,27 +1530,74 @@ test("the same-access group's Update includes the App Store's own same-access up
   }
 })
 
-test("Update all opens the App Store's update sheet when that update changes its access", async () => {
+test('Update all sends the other apps first and installs the App Store last, by itself', async () => {
   const { dom, restore } = useDom()
-  let installs = 0
+  const installs = []
+  const submitted = []
   let root
   try {
-    root = await mountApp(dom, async (path) => {
-      if (path === '/api/apps/') return json([voiceRow])
-      if (path === '/api/apps/update-batches') return json({ batches: [] })
-      if (/^\/api\/apps\/999\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'none' })
-      if (/^\/api\/apps\/999\/update-candidate-preview/.test(path)) return json({ ...candidate(999), capability_preview: {
-        ...capabilityPreview, manifest: { version: '9.9.9' },
-        capability_diff: { unknown_previous: false, widens: true, added: ['data.manage_apps'], removed: [], changed: [] },
-      } })
-      if (/^\/api\/apps\/11\/update-check/.test(path)) return json({ update_available: false, pending_update_state: 'none' })
-      if (path === '/api/apps/install') { installs++; return json({ id: 999, mode: 'updated' }) }
-      return null
+    root = await mountApp(dom, storeRoutes({ installs, submitted, voice: true }))
+    const doc = dom.window.document
+    await updateAll(doc, () => wait(90))
+    assert.equal(submitted.length, 1, 'the other apps go to the server batch')
+    assert.deepEqual(submitted[0].updates.map(update => update.app_id), [11], 'the Store is not part of the server batch')
+    assert.equal(installs.length, 1, 'the Store installs after the batch, without another tap')
+    assert.equal(updatesTitle(doc), 'Finishing up')
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+test('the App Store waits while another app still needs the owner', async () => {
+  const { dom, restore } = useDom()
+  const installs = []
+  let root
+  try {
+    root = await mountApp(dom, storeRoutes({ installs, voice: true, fail: () => ({ status: 'failed', error: 'Build failed', retryable: true }) }))
+    const doc = dom.window.document
+    await updateAll(doc, () => wait(90))
+    assert.match(spotText(doc, 'voice'), /Didn’t update/)
+    assert.equal(installs.length, 0, 'reloading the Store now would hide what went wrong')
+    assert.match(spotText(doc, 'store'), /Updates after the others/)
+    await updateOne(doc, 'store', () => wait(60))
+    assert.equal(installs.length, 1, 'the owner can have it now')
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+test('the App Store never reloads over an app Möbius is working on; it follows when Möbius is done', async () => {
+  const { dom, restore } = useDom()
+  const installs = [], asks = []
+  const answer = { resolve: null }
+  const base = storeRoutes({ installs, voice: true, fail: () => ({ status: 'conflict' }) })
+  Object.defineProperty(dom.window.document, 'visibilityState', { value: 'visible', configurable: true })
+  let fixed = false
+  let root
+  try {
+    root = await mountApp(dom, async (path, options) => {
+      if (path === '/api/apps/conflict-resolver-batch') {
+        asks.push(JSON.parse(options.body).app_ids)
+        await new Promise(resolve => { answer.resolve = resolve })
+        return json({ chat_id: 'resolver-chat' })
+      }
+      if (asks.length && /^\/api\/apps\/11\/update-check/.test(path)) return json(fixed ? { update_available: false, pending_update_state: 'none' } : { update_available: true, pending_update_state: 'needs_resolution' })
+      return base(path, options)
     })
     const doc = dom.window.document
-    await act(async () => { doc.querySelector('button[aria-label="Update all 1 app"]').click(); await wait(30) })
-    assert.equal(installs, 0, 'wider access is never installed without review')
-    assert.match(doc.querySelector('.st-selfupd-sheet')?.textContent || '', /changes what the App Store can access/)
+    await updateAll(doc, () => wait(90))
+    assert.deepEqual(asks, [[11]])
+    assert.ok(spotOf(doc, 'voice').querySelector('.st-lines'), 'said before its chat has even started')
+    await act(async () => { answer.resolve(); await wait(60) })
+    assert.match(spotText(doc, 'store'), /Updates after the others/)
+    assert.equal(installs.length, 0)
+    fixed = true
+    await act(async () => { dom.window.dispatchEvent(new dom.window.Event('focus')); await wait(80) })
+    assert.equal(installs.length, 1)
   } finally {
     if (root) await act(async () => root.unmount())
     restore()
@@ -1352,306 +1606,61 @@ test("Update all opens the App Store's update sheet when that update changes its
 })
 
 // Update all with Voice and the App Store (and Memory, when `apps` lists it).
-// `voicePreview`, `memoryPreview` and `storePreview` answer each candidate
-// check; `batches` the batch list (null lists what was submitted); `submit`
-// and `readBatch` one batch; `batchPhase` whether Voice's server batch is
-// still 'applying' or 'complete'; `onStream` gets each progress stream.
+// `batchPhase`: whether Voice's server batch is still 'applying' or 'complete'.
+// `batches: null` lists what was submitted.
 const voiceBatch = (id, phase) => ({ id, phase, entries: [{ app_id: 11, name: 'Voice', status: phase === 'complete' ? 'updated' : 'applying', error: '', warnings: [], version: '2.0.0' }] })
-function storeFollowRoutes({ installs, submitted, apps = [voiceRow], voicePreview = () => json(candidate(11)), memoryPreview = () => json({ detail: 'The publisher is unreachable' }, 502), memoryCheck = {}, storePreview = () => json(candidate(999)), batches = () => json({ batches: [] }), storeCheck = {}, batchPhase = () => 'complete', voiceInstall = null, submit = payload => json(voiceBatch(payload.id, batchPhase())), readBatch = id => json(voiceBatch(id, batchPhase())), onStream = () => {} }) {
-  return async (path, options) => {
-    if (path === '/api/apps/') return json(apps)
-    if (path === '/api/apps/update-batches' && options?.method === 'POST') {
-      const payload = JSON.parse(options.body)
-      submitted.push(payload)
-      return submit(payload)
-    }
-    if (path === '/api/apps/update-batches') return batches ? batches() : json({ batches: submitted.map(payload => voiceBatch(payload.id, batchPhase())) })
-    if (/^\/api\/apps\/update-batches\/[^/]+\/events$/.test(path)) return new Response(new ReadableStream({ start: onStream }), { headers: { 'content-type': 'text/event-stream' } })
-    if (/^\/api\/apps\/update-batches\/[^/]+$/.test(path)) return readBatch(path.split('/').pop())
-    if (/^\/api\/apps\/12\/update-check/.test(path)) return json({ update_available: true, upstream_version: '2.0.0', pending_update_state: 'none', ...memoryCheck })
-    if (/^\/api\/apps\/12\/update-candidate-preview/.test(path)) return memoryPreview()
-    if (/^\/api\/apps\/999\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'none', ...storeCheck })
-    if (/^\/api\/apps\/11\/update-check/.test(path)) return json({ update_available: !installs.some(body => body.update_app_id === 11), pending_update_state: 'none' })
-    if (/^\/api\/apps\/999\/update-candidate-preview/.test(path)) return storePreview()
-    if (/^\/api\/apps\/11\/update-candidate-preview/.test(path)) return voicePreview()
-    if (path === '/api/apps/install') {
-      const body = JSON.parse(options.body)
-      installs.push(body)
-      if (body.update_app_id === 11 && voiceInstall) return voiceInstall()
-      return json({ id: body.update_app_id, version: '2.0.0', mode: 'update', divergence: 'fast_forward' })
-    }
-    return null
-  }
-}
-
-// The Store re-reads update batches when it comes back into view.
-const showStore = dom => {
-  Object.defineProperty(dom.window.document, 'visibilityState', { configurable: true, value: 'visible' })
-  dom.window.dispatchEvent(new dom.window.Event('focus'))
-}
-const reviewButton = (doc, label) => [...doc.querySelectorAll('.st-update-review-actions button')].find(button => button.textContent === label)
-
-test('the App Store follows the confirmed batch as soon as it finishes, with the results still open', async () => {
-  const { dom, restore } = useDom()
-  const installs = []
-  const submitted = []
-  let root
-  try {
-    root = await mountApp(dom, storeFollowRoutes({ installs, submitted }))
-    const doc = dom.window.document
-    await act(async () => { doc.querySelector('button[aria-label="Update all 2 apps"]').click(); await wait(30) })
-    assert.match(doc.querySelector('.st-update-review')?.textContent || '', /The App Store updates too, last/)
-    assert.equal(installs.length, 0, 'the Store waits for the other apps')
-    await act(async () => { doc.querySelector('.st-update-review-actions button.st-btn-primary').click(); await wait(60) })
-    assert.equal(submitted.length, 1, 'the other apps go to the server batch')
-    assert.ok(!submitted[0].updates.some(update => update.app_id === 999), 'the Store is not part of the server batch')
-    assert.match(doc.querySelector('.st-update-review-title')?.textContent || '', /Update results/, 'the results are still open')
-    assert.equal(installs.length, 1, 'the Store installs when the batch finishes, not when its dialog closes')
-    assert.equal(installs[0].update_app_id, 999)
-    assert.equal(installs[0].reviewed_upstream_commit, 'b'.repeat(40), 'it installs the exact previewed commit')
-    await act(async () => { doc.querySelector('.st-update-review-actions .st-btn-ghost').click(); await wait(30) })
-    assert.equal(installs.length, 1, 'closing the results never installs it a second time')
-  } finally {
-    if (root) await act(async () => root.unmount())
-    restore()
-    await rm(buildDir, { recursive: true, force: true })
-  }
-})
-
-test('on a Möbius without server batches the App Store follows the per-app updates it was confirmed with', async () => {
-  const { dom, restore } = useDom()
-  const installs = []
-  const submitted = []
-  let root
-  try {
-    root = await mountApp(dom, storeFollowRoutes({ installs, submitted, batches: () => json({ detail: 'Not Found' }, 404) }))
-    const doc = dom.window.document
-    await act(async () => { doc.querySelector('button[aria-label="Update all 2 apps"]').click(); await wait(30) })
-    await act(async () => { doc.querySelector('.st-update-review-actions button.st-btn-primary').click(); await wait(60) })
-    assert.equal(submitted.length, 0, 'no server batch is posted')
-    assert.deepEqual(installs.map(body => body.update_app_id), [11, 999], 'Voice first, then the Store')
-    assert.match(doc.querySelector('.st-update-review')?.textContent || '', /1 updated · 0 need attention/, 'the results are still open')
-  } finally {
-    if (root) await act(async () => root.unmount())
-    restore()
-    await rm(buildDir, { recursive: true, force: true })
-  }
-})
-
-test('closing the Update all review before confirming leaves the App Store as it is', async () => {
-  const { dom, restore } = useDom()
-  const installs = []
-  const submitted = []
-  let root
-  try {
-    root = await mountApp(dom, storeFollowRoutes({ installs, submitted }))
-    const doc = dom.window.document
-    await act(async () => { doc.querySelector('button[aria-label="Update all 2 apps"]').click(); await wait(30) })
-    await act(async () => { doc.querySelector('.st-update-review-actions .st-btn-ghost').click(); await wait(60) })
-    assert.ok(!doc.querySelector('.st-update-review'))
-    assert.equal(installs.length, 0, 'Not now installs nothing')
-    assert.ok(!doc.querySelector('.st-selfupd-sheet'), 'and opens nothing')
-  } finally {
-    if (root) await act(async () => root.unmount())
-    restore()
-    await rm(buildDir, { recursive: true, force: true })
-  }
-})
-
-test('with no other update ready, the review confirms the App Store’s verified update on its own', async () => {
-  const { dom, restore } = useDom()
-  const installs = []
-  const submitted = []
-  let root
-  try {
-    root = await mountApp(dom, storeFollowRoutes({ installs, submitted, voicePreview: () => json({ detail: 'The publisher is unreachable' }, 502) }))
-    const doc = dom.window.document
-    await act(async () => { doc.querySelector('button[aria-label="Update all 2 apps"]').click(); await wait(60) })
-    const dialog = doc.querySelector('.st-update-review')
-    assert.match(dialog.textContent, /Only the App Store’s own update is ready/)
-    assert.doesNotMatch(dialog.textContent, /No updates are ready to confirm/, 'the dialog never says nothing is ready while offering the Store')
-    assert.doesNotMatch(dialog.textContent, /once these apps finish/, 'nothing else will run first')
-    const confirmStore = [...doc.querySelectorAll('.st-update-review-actions button')].find(button => button.textContent === 'Update App Store')
-    assert.ok(confirmStore, 'the owner can confirm the Store update')
-    await act(async () => { confirmStore.click(); await wait(30) })
-    assert.equal(submitted.length, 0, 'no empty server batch is started')
-    assert.deepEqual(installs.map(body => body.update_app_id), [999])
-    assert.ok(!doc.querySelector('.st-update-review'), 'the review closes')
-  } finally {
-    if (root) await act(async () => root.unmount())
-    restore()
-    await rm(buildDir, { recursive: true, force: true })
-  }
-})
-
-test('with no other update ready, a Store update that changes access still goes to its own review', async () => {
-  const { dom, restore } = useDom()
-  const installs = []
-  const submitted = []
-  let root
-  try {
-    root = await mountApp(dom, storeFollowRoutes({
-      installs, submitted,
-      voicePreview: () => json({ detail: 'The publisher is unreachable' }, 502),
-      storePreview: () => json({ ...candidate(999), capability_preview: {
-        ...capabilityPreview, capability_diff: { unknown_previous: false, widens: true, added: ['data.manage_apps'], removed: [], changed: [] },
-      } }),
-    }))
-    const doc = dom.window.document
-    await act(async () => { doc.querySelector('button[aria-label="Update all 2 apps"]').click(); await wait(60) })
-    assert.match(doc.querySelector('.st-update-review').textContent, /needs your review before it installs/)
-    const reviewStore = [...doc.querySelectorAll('.st-update-review-actions button')].find(button => button.textContent === 'Review App Store update')
-    assert.ok(reviewStore)
-    await act(async () => { reviewStore.click(); await wait(30) })
-    assert.equal(installs.length, 0, 'wider access is never installed from this dialog')
-    assert.match(doc.querySelector('.st-selfupd-sheet')?.textContent || '', /changes what the App Store can access/)
-  } finally {
-    if (root) await act(async () => root.unmount())
-    restore()
-    await rm(buildDir, { recursive: true, force: true })
-  }
-})
-
-test('a later review closed with Not now keeps the App Store update an earlier batch confirmed', async () => {
-  const { dom, restore } = useDom()
-  const installs = []
-  const submitted = []
-  let phase = 'applying'
-  let root
-  try {
-    // Contribute widens its access, so Memory's same access gets its own shortcut.
-    const contributeRow = { id: 13, slug: 'contribute', name: 'Contribute', version: '1.0.0',
-      source_manifest: { id: 'contribute', url: 'https://raw.githubusercontent.com/mobius-os/app-contribute/main/mobius.json' } }
-    const routes = storeFollowRoutes({
-      installs, submitted, apps: [voiceRow, memoryRow, contributeRow], batchPhase: () => phase,
-      memoryCheck: { access_change: 'unchanged' },
-      batches: () => json({ batches: submitted.map(payload => voiceBatch(payload.id, phase)) }),
-    })
-    root = await mountApp(dom, (path, options) => path.startsWith('/api/apps/13/update-check')
-      ? json({ update_available: true, pending_update_state: 'none', upstream_version: '2.0.0', access_change: 'widens' })
-      : routes(path, options))
-    const doc = dom.window.document
-    await act(async () => { doc.querySelector('button[aria-label="Update all 4 apps"]').click(); await wait(60) })
-    await act(async () => { reviewButton(doc, 'Confirm & update · 1').click(); await wait(60) })
-    await act(async () => { reviewButton(doc, 'Continue in background').click(); await wait(30) })
-    assert.ok(!doc.querySelector('.st-update-review'), 'Voice keeps running in the background')
-    // A second review while Voice runs: the Store is already on its way.
-    assert.ok(doc.querySelector('button[aria-label="Update all 2 apps"]'), 'the confirmed Store update is not counted again')
-    await act(async () => { doc.querySelector('button[aria-label^="Review and update"]').click(); await wait(60) })
-    assert.ok(doc.querySelector('.st-update-review'), 'the same-access review opens')
-    assert.ok(!/App Store/.test(doc.querySelector('.st-update-review').textContent), 'the second review does not take over the Store update')
-    await act(async () => { reviewButton(doc, 'Not now').click(); await wait(30) })
-    phase = 'complete'
-    await act(async () => { showStore(dom); await wait(60) })
-    assert.deepEqual(installs.map(body => body.update_app_id), [999], 'the Store follows the batch it was confirmed with')
-  } finally {
-    if (root) await act(async () => root.unmount())
-    restore()
-    await rm(buildDir, { recursive: true, force: true })
-  }
-})
-
-test('a Store update confirmed for review opens its sheet, even if it verifies as same access before the batch finishes', async () => {
-  const { dom, restore } = useDom()
-  const installs = []
-  const submitted = []
-  let phase = 'applying'
-  let releasePreview
-  const held = new Promise(resolve => { releasePreview = resolve })
-  let root
-  try {
-    root = await mountApp(dom, storeFollowRoutes({
-      installs, submitted, batchPhase: () => phase,
-      storePreview: () => held.then(() => json(candidate(999))),
-      batches: () => json({ batches: submitted.map(payload => voiceBatch(payload.id, phase)) }),
-    }))
-    const doc = dom.window.document
-    await act(async () => { doc.querySelector('button[aria-label="Update all 2 apps"]').click(); await wait(60) })
-    assert.match(doc.querySelector('.st-update-review').textContent, /opens for you to review once these apps finish/)
-    await act(async () => { reviewButton(doc, 'Confirm update').click(); await wait(60) })
-    await act(async () => { releasePreview(); await wait(60) })
-    phase = 'complete'
-    await act(async () => { showStore(dom); await wait(60) })
-    assert.equal(submitted.length, 1)
-    assert.ok(!installs.some(body => body.update_app_id === 999), 'a promised review is never turned into an install')
-    assert.ok(doc.querySelector('.st-selfupd-sheet'), 'the Store update opens for review')
-  } finally {
-    if (root) await act(async () => root.unmount())
-    restore()
-    await rm(buildDir, { recursive: true, force: true })
-  }
-})
-
-test('the App Store waits for open results that need attention to close before it reloads', async () => {
-  const { dom, restore } = useDom()
-  const installs = []
-  const submitted = []
-  let root
-  try {
-    root = await mountApp(dom, storeFollowRoutes({ installs, submitted, apps: [voiceRow, memoryRow] }))
-    const doc = dom.window.document
-    await act(async () => { doc.querySelector('button[aria-label="Update all 3 apps"]').click(); await wait(60) })
-    await act(async () => { reviewButton(doc, 'Confirm & update · 1').click(); await wait(60) })
-    const dialog = doc.querySelector('.st-update-review')
-    assert.match(dialog.textContent, /1 updated · 1 need attention/, 'the batch finished with Memory still failing')
-    assert.ok(reviewButton(doc, 'Done'), 'the results are open')
-    assert.ok([...dialog.querySelectorAll('button')].some(button => button.textContent === 'Try again'), 'Memory can still be tried again')
-    assert.match(dialog.textContent, /The App Store updates after you close this window/)
-    assert.equal(installs.length, 0, 'the Store does not reload over results it cannot restore')
-    await act(async () => { reviewButton(doc, 'Done').click(); await wait(60) })
-    assert.deepEqual(installs.map(body => body.update_app_id), [999], 'closing the results lets the Store follow')
-  } finally {
-    if (root) await act(async () => root.unmount())
-    restore()
-    await rm(buildDir, { recursive: true, force: true })
-  }
-})
-
-test('on a Möbius without server batches a failed update stays readable until its results close', async () => {
-  const { dom, restore } = useDom()
-  const installs = []
-  const submitted = []
-  let root
-  try {
-    root = await mountApp(dom, storeFollowRoutes({
-      installs, submitted, batches: () => json({ detail: 'Not Found' }, 404),
-      voiceInstall: () => json({ detail: 'The update could not be applied.' }, 500),
-    }))
-    const doc = dom.window.document
-    await act(async () => { doc.querySelector('button[aria-label="Update all 2 apps"]').click(); await wait(60) })
-    await act(async () => { reviewButton(doc, 'Confirm update').click(); await wait(60) })
-    assert.equal(submitted.length, 0)
-    assert.match(doc.querySelector('.st-update-review').textContent, /0 updated · 1 need attention/)
-    assert.deepEqual(installs.map(body => body.update_app_id), [11], 'the Store waits while the failure is open')
-    await act(async () => { reviewButton(doc, 'Done').click(); await wait(60) })
-    assert.deepEqual(installs.map(body => body.update_app_id), [11, 999])
-  } finally {
-    if (root) await act(async () => root.unmount())
-    restore()
-    await rm(buildDir, { recursive: true, force: true })
-  }
-})
-
-// Mounts the Store with `options` for storeFollowRoutes, runs `steps`, and
-// always unmounts. `remount` opens the Store again on the same platform.
-async function withStoreFollow(options, steps) {
+const missing = () => json({ detail: 'Not Found' }, 404)
+const refuse = () => json({ detail: 'App updates are unavailable while the server restarts.' }, 503)
+const restarted = id => json({ ...candidate(id), history_restart: { declared: true, reason: 'Cleaned up the repository.' } })
+async function withStoreFollow({
+  apps = [voiceRow], batchPhase = () => 'complete', batches = null, storeCheck = {},
+  storePreview = () => json(candidate(999)), memoryPreview = () => json(candidate(12)), voiceInstall = null,
+  submit = payload => json(voiceBatch(payload.id, batchPhase())), readBatch = id => json(voiceBatch(id, batchPhase())),
+}, steps) {
   const { dom, restore } = useDom()
   const installs = []
   const submitted = []
   const doc = dom.window.document
-  const click = node => act(async () => { node.click(); await wait(60) })
+  const settle = () => wait(60)
   let root
-  const mount = async () => { root = await mountApp(dom, storeFollowRoutes({ installs, submitted, ...options })) }
+  const mount = async () => {
+    root = await mountApp(dom, async (path, options) => {
+      if (path === '/api/apps/') return json(apps)
+      if (path === '/api/apps/update-batches' && options?.method === 'POST') {
+        const payload = JSON.parse(options.body)
+        submitted.push(payload)
+        return submit(payload)
+      }
+      if (path === '/api/apps/update-batches') return batches ? batches() : json({ batches: submitted.map(payload => voiceBatch(payload.id, batchPhase())) })
+      if (/^\/api\/apps\/update-batches\/[^/]+\/events$/.test(path)) return new Response(new ReadableStream({ start() {} }), { headers: { 'content-type': 'text/event-stream' } })
+      if (/^\/api\/apps\/update-batches\/[^/]+$/.test(path)) return readBatch(path.split('/').pop())
+      if (/^\/api\/apps\/999\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'none', ...storeCheck })
+      if (/^\/api\/apps\/(11|12)\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'none' })
+      if (/^\/api\/apps\/999\/update-candidate-preview/.test(path)) return storePreview()
+      if (/^\/api\/apps\/11\/update-candidate-preview/.test(path)) return json(candidate(11))
+      if (/^\/api\/apps\/12\/update-candidate-preview/.test(path)) return memoryPreview()
+      if (path === '/api/apps/install') {
+        const body = JSON.parse(options.body)
+        installs.push(body)
+        if (body.update_app_id === 11 && voiceInstall) return voiceInstall()
+        return json({ id: body.update_app_id, version: '2.0.0', mode: 'update' })
+      }
+      return null
+    })
+  }
+  const click = node => act(async () => { node.click(); await settle() })
   try {
     await mount()
     await steps({
-      dom, doc, submitted, click,
+      doc, submitted, installs, click,
       installed: () => installs.map(body => body.update_app_id),
-      review: () => doc.querySelector('.st-update-review:not(.st-selfupd-sheet)'),
-      storeSheet: () => doc.querySelector('.st-selfupd-sheet'),
-      updateAll: () => click(doc.querySelector('button[aria-label^="Update all"]')),
-      press: label => click(reviewButton(doc, label)),
-      lookAgain: () => act(async () => { showStore(dom); await wait(60) }),
+      updateAll: () => updateAll(doc, () => wait(90)),
+      tapRow: (id, label) => (label ? pressSpot(doc, id, label, settle) : updateOne(doc, id, settle)),
+      // The Store re-reads update batches when it comes back into view.
+      lookAgain: () => act(async () => {
+        Object.defineProperty(doc, 'visibilityState', { configurable: true, value: 'visible' })
+        dom.window.dispatchEvent(new dom.window.Event('focus')); await settle()
+      }),
       remount: async () => { await act(async () => root.unmount()); await mount() },
     })
   } finally {
@@ -1660,444 +1669,328 @@ async function withStoreFollow(options, steps) {
     await rm(buildDir, { recursive: true, force: true })
   }
 }
-const refuse = () => json({ detail: 'App updates are unavailable while the server restarts.' }, 503)
 
-test('a first submission an older Möbius does not know falls back per app, and the App Store still installs last', async () => {
-  let answerList
-  const list = new Promise(resolve => { answerList = resolve })
-  await withStoreFollow({
-    batches: () => list.then(() => json({ detail: 'Not Found' }, 404)),
-    submit: () => json({ detail: 'Not Found' }, 404),
-  }, async ({ submitted, installed, updateAll, press }) => {
+test('the App Store does not reload while another part of the Store is open, and follows back on Updates', async () => {
+  let phase = 'applying'
+  await withStoreFollow({ batchPhase: () => phase }, async ({ doc, installed, click, updateAll, lookAgain }) => {
     await updateAll()
-    await press('Confirm update')
-    assert.equal(submitted.length, 1, 'the missing routes show only when the first request is refused')
-    assert.deepEqual(installed(), [11, 999], 'Voice through the fallback, then the Store')
-    answerList()
+    await click(doc.querySelector('#st-tab-browse'))
+    phase = 'complete'
+    await lookAgain()
+    assert.deepEqual(installed(), [], 'the Store does not reload over what is open')
+    await click(doc.querySelector('#st-tab-library'))
+    await click(doc.querySelector('[data-library-tab="home"]'))
+    assert.deepEqual(installed(), [], 'the Apps list is not Updates')
+    await click(doc.querySelector('[data-library-tab="update"]'))
+    assert.deepEqual(installed(), [999], 'back on Updates, the Store follows once')
+  })
+})
+
+test('a refused Update all where nothing ran leaves the App Store alone and offers it again', async () => {
+  let restarting = true
+  await withStoreFollow({
+    submit: payload => restarting ? refuse() : json(voiceBatch(payload.id, 'complete')), batches: () => json({ batches: [] }),
+  }, async ({ doc, installed, updateAll }) => {
+    await updateAll()
+    assert.match(spotText(doc, 'voice'), /unavailable while the server restarts/)
+    assert.deepEqual(installed(), [], 'nothing ran, so the Store does not follow')
+    assert.equal(updateButton(doc, 'store').textContent, 'Update', 'the Store is still offered')
+    assert.equal(updateButton(doc, 'voice').disabled, false)
+    restarting = false
+    await updateAll()
+    assert.deepEqual(installed(), [999], 'pressing it again covers the Store too')
+  })
+})
+
+test('Update all the server refuses says so once and offers every app again', async () => {
+  await withStoreFollow({ apps: [voiceRow, memoryRow], submit: refuse, batches: () => json({ batches: [] }) }, async ({ doc, installed, updateAll }) => {
+    await updateAll()
+    assert.match(doc.querySelector('.st-toast-msg').textContent, /The updates didn’t start\. App updates are unavailable/)
+    for (const id of ['voice', 'memory', 'store']) assert.equal(updateButton(doc, id).textContent, 'Update')
+    assert.equal(updatesTitle(doc), '3 updates ready')
+    assert.deepEqual(installed(), [])
   })
 })
 
 test('a refused Try again keeps the App Store update that earlier finished work already confirmed', async () => {
-  let memoryReady = false
   await withStoreFollow({
-    apps: [voiceRow, memoryRow],
-    memoryPreview: () => memoryReady ? json(candidate(12)) : json({ detail: 'The publisher is unreachable' }, 502),
-    submit: payload => payload.updates.some(update => update.app_id === 12) ? refuse() : json(voiceBatch(payload.id, 'complete')),
-  }, async ({ submitted, installed, review, click, updateAll, press }) => {
+    apps: [voiceRow, memoryRow], batches: () => json({ batches: [] }),
+    submit: payload => payload.updates.length === 1 ? refuse() : json({ id: payload.id, phase: 'complete', entries: [
+      ...voiceBatch(payload.id, 'complete').entries,
+      { app_id: 12, name: 'Memory', status: 'failed', error: 'Build failed', retryable: true, warnings: [] },
+    ] }),
+  }, async ({ doc, submitted, installed, updateAll, tapRow }) => {
     await updateAll()
-    await press('Confirm & update · 1')
-    assert.match(review().textContent, /The App Store updates after you close this window/)
-    memoryReady = true
-    await click([...review().querySelectorAll('button')].find(button => button.textContent === 'Try again'))
-    await press('Confirm & update · 1')
+    assert.match(spotText(doc, 'memory'), /Didn’t update/)
+    await tapRow('memory')
     assert.equal(submitted.length, 2)
-    assert.match(review().textContent, /unavailable while the server restarts/, 'Memory was refused')
-    assert.match(review().textContent, /The App Store updates after you close this window/, 'the Store still follows Voice')
+    assert.match(spotText(doc, 'memory'), /unavailable while the server restarts/)
     assert.deepEqual(installed(), [], 'not while Memory is still open')
-    await press('Done')
+    assert.match(spotText(doc, 'store'), /Updates after the others/)
+    await tapRow('store')
     assert.deepEqual(installed(), [999])
   })
 })
 
-test('a refused confirmation where nothing ran leaves the App Store alone and offers it again', async () => {
-  let restarting = true
+test('an App Store update confirmed with a lost submission waits in the list until that approval is known', async () => {
+  let arrived = null
+  const both = id => ({ ...voiceBatch(id, 'complete'), entries: [11, 12].map(app_id => ({ ...voiceBatch(id, 'complete').entries[0], app_id })) })
   await withStoreFollow({
-    submit: payload => restarting ? refuse() : json(voiceBatch(payload.id, 'complete')),
-  }, async ({ doc, installed, review, storeSheet, updateAll, press }) => {
-    await updateAll()
-    await press('Confirm update')
-    assert.match(review().textContent, /unavailable while the server restarts/)
-    assert.match(review().textContent, /The App Store updates too, last/, 'the review offers it again')
-    await press('Not now')
-    assert.deepEqual(installed(), [])
-    assert.ok(!storeSheet())
-    assert.ok(doc.querySelector('button[aria-label="Update all 2 apps"]'), 'the Store still counts as waiting')
-    restarting = false
-    await updateAll()
-    await press('Confirm update')
-    assert.deepEqual(installed(), [999], 'a later confirmation installs it once')
-  })
-})
-
-test('an App Store update confirmed with a lost submission waits until that approval is known', async () => {
-  let arrived = false
-  await withStoreFollow({
+    apps: [voiceRow, memoryRow],
     submit: () => { throw new TypeError('Failed to fetch') },
-    batches: () => json({ batches: arrived ? [voiceBatch(arrived, 'complete')] : [] }),
-    readBatch: id => arrived ? json(voiceBatch(id, 'complete')) : json({ detail: 'App update batch not found.' }, 404),
-  }, async ({ submitted, installed, review, storeSheet, updateAll, press, lookAgain }) => {
+    batches: () => json({ batches: arrived ? [both(arrived)] : [] }),
+    readBatch: id => arrived ? json(both(id)) : json({ detail: 'App update batch not found.' }, 404),
+  }, async ({ doc, submitted, installed, updateAll, lookAgain }) => {
     await updateAll()
-    await press('Confirm update')
-    assert.match(review().textContent, /Could not confirm whether the updates started/)
-    await press('Done')
     await lookAgain()
     assert.deepEqual(installed(), [], 'an unknown outcome is not a finished one')
-    assert.ok(!storeSheet())
+    assert.match(doc.querySelector('.st-up').textContent, /Your last updates may not have started/, 'the approval can still be reached')
+    assert.match(spotText(doc, 'store'), /Waiting/)
     arrived = submitted[0].id
     await lookAgain()
     assert.deepEqual(installed(), [999], 'the approval arrived and finished, so the Store follows')
   })
 })
 
-test('Update for the App Store alone reopens an approval that is still pending instead of reloading over it', async () => {
+test('updating the App Store alone settles an approval that is still pending instead of reloading over it', async () => {
+  let online = false
   await withStoreFollow({
-    apps: [voiceRow, memoryRow], memoryCheck: { access_change: 'widens' },
-    submit: () => { throw new TypeError('Failed to fetch') },
-    readBatch: () => json({ detail: 'App update batch not found.' }, 404),
-  }, async ({ doc, installed, review, click, press }) => {
-    await click(doc.querySelector('button[aria-label="Update Voice"]'))
-    await press('Confirm update')
-    await press('Done')
-    await click(doc.querySelector('button[aria-label="Review and update the app that keeps the same access"]'))
+    submit: payload => { if (!online) throw new TypeError('Failed to fetch'); return json(voiceBatch(payload.id, 'complete')) },
+    batches: () => json({ batches: [] }), readBatch: () => json({ detail: 'App update batch not found.' }, 404),
+  }, async ({ doc, submitted, installed, tapRow }) => {
+    await tapRow('voice')
+    await tapRow('store')
     assert.deepEqual(installed(), [], 'the Store does not reload while Voice may still start')
-    assert.match(review().textContent, /may already be running/)
-    assert.doesNotMatch(review().textContent, /App Store/, 'the pending approval does not take the Store on')
-    await press('Done')
-    assert.deepEqual(installed(), [])
-  })
-})
-
-test('the App Store does not reload over a second review that is still open', async () => {
-  let phase = 'applying'
-  await withStoreFollow({
-    apps: [voiceRow, memoryRow], batchPhase: () => phase, memoryPreview: () => json(candidate(12)), batches: null,
-  }, async ({ doc, submitted, installed, review, click, updateAll, press, lookAgain }) => {
-    await updateAll()
-    await press('Confirm & update · 2')
-    await press('Continue in background')
-    await click(doc.querySelector('button[aria-label="Update Memory"]'))
-    assert.doesNotMatch(review().textContent, /App Store/, 'the second review does not take the Store over')
-    phase = 'complete'
-    await lookAgain()
-    assert.equal(submitted.length, 1)
-    assert.deepEqual(installed(), [], 'the open review is not lost to the reload')
-    assert.match(review().textContent, /The App Store updates after you close this window/)
-    await press('Not now')
+    assert.match(doc.querySelector('.st-toast-msg').textContent, /so the App Store waits/)
+    online = true
+    await tapRow('store')
+    assert.deepEqual(submitted.at(-1), submitted[0], 'the same request again')
+    assert.equal(updateButton(doc, 'voice').getAttribute('aria-label'), 'Voice is updated')
     assert.deepEqual(installed(), [999])
   })
 })
 
-test('the App Store follows its batch even when the batch list answers before the submission does', async () => {
-  const streams = []
-  let answerSubmit
+test('an update warning stays readable until it is closed, then the App Store follows', async () => {
   await withStoreFollow({
-    batchPhase: () => 'applying', batches: null, onStream: stream => { streams.push(stream) },
-    submit: payload => new Promise(resolve => { answerSubmit = () => resolve(json(voiceBatch(payload.id, 'applying'))) }),
-  }, async ({ submitted, installed, updateAll, press, lookAgain }) => {
+    batches: missing,
+    voiceInstall: () => json({ id: 11, version: '2.0.0', mode: 'update', warnings: ['Voice could not restore its schedule.'] }),
+  }, async ({ doc, installed, updateAll, tapRow }) => {
     await updateAll()
-    await press('Confirm update')
-    await lookAgain()
-    await press('Continue in background')
-    assert.equal(streams.length, 1)
-    const finished = new TextEncoder().encode(`data: ${JSON.stringify(voiceBatch(submitted[0].id, 'complete'))}\n\n`)
-    await act(async () => { streams[0].enqueue(finished); await wait(60) })
-    await act(async () => { answerSubmit(); await wait(60) })
-    assert.deepEqual(installed(), [999])
+    assert.match(spotText(doc, 'voice'), /could not restore its schedule/)
+    assert.deepEqual(installed(), [11], 'the Store does not reload over the warning')
+    await tapRow('voice', 'OK')
+    assert.deepEqual(installed(), [11, 999])
+  })
+})
+
+test('a first submission an older Möbius does not know falls back per app, and the App Store still installs last', async () => {
+  let answerList
+  const list = new Promise(resolve => { answerList = resolve })
+  await withStoreFollow({ batches: () => list.then(missing), submit: missing }, async ({ submitted, installed, updateAll }) => {
+    await updateAll()
+    assert.equal(submitted.length, 1, 'the missing routes show only when the first request is refused')
+    assert.deepEqual(installed(), [11, 999], 'Voice through the fallback, then the Store')
+    answerList()
   })
 })
 
 test('reopening the Store follows the running batch but updates the App Store only when asked again', async () => {
   let phase = 'applying'
-  await withStoreFollow({ batchPhase: () => phase, batches: null }, async ({ doc, installed, storeSheet, updateAll, press, lookAgain, remount }) => {
+  await withStoreFollow({ batchPhase: () => phase }, async ({ doc, installed, updateAll, lookAgain, remount }) => {
     await updateAll()
-    await press('Confirm update')
     await remount()
-    assert.ok(doc.querySelector('.st-update-batch-list'), 'the running batch is recovered')
+    assert.match(spotText(doc, 'voice'), /Updating/)
     phase = 'complete'
     await lookAgain()
+    assert.equal(updateButton(doc, 'voice').getAttribute('aria-label'), 'Voice is updated')
     assert.deepEqual(installed(), [], 'a recovered batch does not say what was confirmed for the Store')
-    assert.ok(!storeSheet())
-    assert.ok(doc.querySelector('.st-selfupd-row'), 'the Store update is still listed')
-    assert.match(doc.querySelector('button[aria-label^="Update all"]').getAttribute('aria-label'), /Update all \d/)
+    assert.ok(updateButton(doc, 'store'), 'the Store update is still listed')
   })
 })
 
-const restarted = id => json({ ...candidate(id), history_restart: { declared: true, reason: 'Cleaned up the repository.' } })
-
-test('an App Store release that restarts its history is never installed without its own review', async () => {
-  // Alone: Update all opens the sheet.
-  await withStoreFollow({ apps: [], storePreview: () => restarted(999) }, async ({ installed, storeSheet, updateAll }) => {
-    await updateAll()
-    assert.deepEqual(installed(), [])
-    assert.ok(storeSheet(), 'the sheet opens for review')
-  })
-  // With other apps: the review says so, and the sheet opens after them.
-  await withStoreFollow({
-    storeCheck: { access_change: 'unchanged' }, storePreview: () => restarted(999),
-  }, async ({ installed, review, storeSheet, updateAll, press }) => {
-    await updateAll()
-    assert.match(review().textContent, /opens for you to review once these apps finish/)
-    await press('Confirm update')
-    assert.deepEqual(installed(), [])
-    assert.ok(storeSheet(), 'the sheet opens for review')
-  })
-})
-
-test('accepting another app’s new history first keeps the App Store in the review', async () => {
-  await withStoreFollow({
-    apps: [voiceRow, memoryRow], memoryPreview: () => restarted(12),
-  }, async ({ submitted, installed, review, click, updateAll, press }) => {
-    await updateAll()
-    await click(review().querySelector('button[aria-label="Accept new history for Memory"]'))
-    assert.deepEqual(installed(), [12], 'accepting covers Memory only')
-    assert.match(review().textContent, /The App Store updates too, last/)
-    await press('Confirm & update · 1')
-    assert.equal(submitted.length, 1)
-    assert.deepEqual(installed(), [12, 999])
-  })
-})
-
-test('a retry whose check fails again keeps waiting for the App Store, without offering it twice', async () => {
-  let voiceReachable = true
-  await withStoreFollow({
-    batches: () => json({ detail: 'Not Found' }, 404),
-    voicePreview: () => voiceReachable ? json(candidate(11)) : json({ detail: 'The publisher is unreachable' }, 502),
-    voiceInstall: () => json({ detail: { code: 'source_unavailable', message: 'The source could not be read.', retryable: true } }, 503),
-  }, async ({ doc, installed, review, click, updateAll, press }) => {
-    await updateAll()
-    await press('Confirm update')
-    voiceReachable = false
-    await click([...review().querySelectorAll('button')].find(button => button.textContent === 'Try again'))
-    assert.match(review().textContent, /The App Store updates after you close this window/)
-    assert.ok(!reviewButton(doc, 'Update App Store'))
-    await press('Not now')
-    assert.deepEqual(installed(), [11, 999])
-  })
-})
-
-// Confirms Voice and the Store, leaves the review, then opens `elsewhere`
-// while Voice still runs. The Store must wait there and follow on `back`.
-async function storeWaitsElsewhere(elsewhere, back) {
-  let phase = 'applying'
-  await withStoreFollow({ batchPhase: () => phase, batches: null }, async tools => {
-    const { installed, review, updateAll, press, lookAgain } = tools
-    await updateAll()
-    assert.match(review().textContent, /it waits while you use other parts of it/)
-    await press('Confirm update')
-    await press('Continue in background')
-    await elsewhere(tools)
-    phase = 'complete'
-    await lookAgain()
-    assert.deepEqual(installed(), [], 'the Store does not reload over what is open')
-    await back(tools)
-    assert.deepEqual(installed(), [999], 'back on Updates, the Store follows once')
-  })
-}
-const libraryPart = (doc, id) => doc.querySelector(`[data-library-tab="${id}"]`)
-
-test('the App Store waits while another part of the Store is open, and follows back on Updates', async () => {
-  await storeWaitsElsewhere(
-    ({ doc, click }) => click(doc.querySelector('#st-tab-browse')),
-    async ({ doc, click, installed }) => {
-      await click(doc.querySelector('#st-tab-library'))
-      assert.deepEqual(installed(), [], 'Library Home is not Updates')
-      await click(libraryPart(doc, 'update'))
-    })
-  await storeWaitsElsewhere(
-    ({ doc, click }) => click(libraryPart(doc, 'yours')),
-    ({ doc, click }) => click(libraryPart(doc, 'update')))
-})
-
-test('the App Store waits while an app page or a question opened from Updates is open', async () => {
-  const voiceMenu = async ({ doc, click }, label) => {
-    await click(doc.querySelector('.st-rowmenu-btn[aria-label*="Voice"]'))
-    await click(doc.querySelector(`[aria-label="${label}"]`))
-  }
-  await storeWaitsElsewhere(
-    async tools => {
-      tools.dom.window.mobius.nav = { open: () => ({ outcome: Promise.resolve({ status: 'owned' }), close() {} }) }
-      await voiceMenu(tools, 'Voice details')
-      assert.ok(tools.doc.querySelector('.st-detail-v2'), 'the app page is open')
-    },
-    ({ doc, click }) => click(doc.querySelector('.st-detail-v2 .st-backlink')))
-  await storeWaitsElsewhere(
-    async tools => {
-      await voiceMenu(tools, 'Uninstall Voice')
-      assert.ok(tools.doc.querySelector('#st-uninstall-title'), 'the uninstall question is open')
-    },
-    ({ doc, click }) => click([...doc.querySelectorAll('.st-sheet-actions button')].find(button => button.textContent === 'Cancel')))
-})
-
-test('on a Möbius without server batches an update warning stays readable until its results close', async () => {
-  await withStoreFollow({
-    batches: () => json({ detail: 'Not Found' }, 404),
-    voiceInstall: () => json({ id: 11, version: '2.0.0', mode: 'update', divergence: 'fast_forward', warnings: ['Voice could not restore its schedule.'] }),
-  }, async ({ installed, review, updateAll, press }) => {
-    await updateAll()
-    await press('Confirm update')
-    assert.match(review().textContent, /could not restore its schedule/)
-    assert.match(review().textContent, /The App Store updates after you close this window/)
-    assert.deepEqual(installed(), [11], 'the Store does not reload over the warning')
-    await press('Done')
-    assert.deepEqual(installed(), [11, 999])
-  })
-})
-
-test('a Store update whose access rows change is reviewed, even with an empty contract diff', async () => {
-  const { dom, restore } = useDom()
-  const installs = []
-  let root
-  try {
-    root = await mountApp(dom, async (path, options) => {
-      if (path === '/api/apps/') return json([voiceRow])
-      if (path === '/api/apps/update-batches') return json({ batches: [] })
-      if (/^\/api\/apps\/999\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'none' })
-      // The builder row comes from project_templates, outside the contract.
-      if (/^\/api\/apps\/999\/update-candidate-preview/.test(path)) return json({ ...candidate(999), capability_preview: {
-        ...capabilityPreview,
-        access_rows: [{ id: 'project_builders', title: 'Build projects', text: 'Can start project builds.', level: null, rank: 1, critical: false }],
-        installed_access_rows: [],
-      } })
-      if (/^\/api\/apps\/11\/update-check/.test(path)) return json({ update_available: false, pending_update_state: 'none' })
-      if (path === '/api/apps/install') { installs.push(JSON.parse(options.body)); return json({ id: 999, mode: 'updated' }) }
-      return null
-    })
-    const doc = dom.window.document
-    const group = doc.querySelector('.st-lib-accessgroup[aria-label="Changes access"]')
-    assert.ok(group?.querySelector('.st-selfupd-row'), 'the Store is listed under Changes access')
-    await act(async () => { doc.querySelector('button[aria-label="Update all 1 app"]').click(); await wait(30) })
-    assert.equal(installs.length, 0, 'a changed access row is never installed without review')
-    assert.match(doc.querySelector('.st-selfupd-sheet')?.textContent || '', /changes what the App Store can access/)
-  } finally {
-    if (root) await act(async () => root.unmount())
-    restore()
-    await rm(buildDir, { recursive: true, force: true })
-  }
-})
-
-test('a Store candidate without a pinned source is never installed without review', async () => {
-  const { dom, restore } = useDom()
-  const installs = []
-  let root
-  try {
-    root = await mountApp(dom, async (path, options) => {
-      if (path === '/api/apps/') return json([voiceRow])
-      if (path === '/api/apps/update-batches') return json({ batches: [] })
-      if (/^\/api\/apps\/999\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'none', access_change: 'unchanged' })
-      if (/^\/api\/apps\/999\/update-candidate-preview/.test(path)) return json({ ...candidate(999), source_digest: null })
-      if (/^\/api\/apps\/11\/update-check/.test(path)) return json({ update_available: false, pending_update_state: 'none' })
-      if (path === '/api/apps/install') { installs.push(JSON.parse(options.body)); return json({ id: 999, mode: 'updated' }) }
-      return null
-    })
-    const doc = dom.window.document
-    assert.ok(!doc.querySelector('.st-lib-accessgroup[aria-label="Same access as now"]'), 'an unpinned candidate is not called same access')
-    await act(async () => { doc.querySelector('button[aria-label="Update all 1 app"]').click(); await wait(30) })
+test('an App Store release that started its code over installs only after its own yes', async () => {
+  // In its row.
+  await withStoreFollow({ apps: [], storePreview: () => restarted(999) }, async ({ doc, installs, tapRow }) => {
+    await tapRow('store')
+    assert.match(spotText(doc, 'store'), /Update App Store anyway\?[\s\S]*Cleaned up the repository/)
+    await tapRow('store', 'Not now')
     assert.equal(installs.length, 0)
-    assert.ok(doc.querySelector('.st-selfupd-sheet'), 'the sheet opens instead')
-  } finally {
-    if (root) await act(async () => root.unmount())
-    restore()
-    await rm(buildDir, { recursive: true, force: true })
-  }
-})
-
-test('when the update check and the preview disagree, the Store row and the same-access count agree', async () => {
-  const { dom, restore } = useDom()
-  let root
-  try {
-    root = await mountApp(dom, (path) => {
-      if (path === '/api/apps/') return json([voiceRow, memoryRow])
-      if (path === '/api/apps/update-batches') return json({ batches: [] })
-      // A newer check reports a changed candidate; the preview is older.
-      if (/^\/api\/apps\/999\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'none', access_change: 'changed', candidate_source_digest: 'd'.repeat(64) })
-      if (/^\/api\/apps\/999\/update-candidate-preview/.test(path)) return json(candidate(999))
-      const id = Number(path.match(/^\/api\/apps\/(11|12)\//)?.[1])
-      if (id && path.includes('/update-check')) return json({
-        update_available: true, upstream_version: '2.0.0', pending_update_state: 'none',
-        access_change: id === 11 ? 'unchanged' : 'widens',
-      })
-      if (id && path.includes('/update-candidate-preview')) return json(candidate(id))
-      return null
+    await tapRow('store')
+    await tapRow('store', 'Update anyway')
+    assert.equal(installs.length, 1)
+    assert.equal(installs[0].accept_history_restart, true)
+  })
+  // With Update all: it covers the other apps only.
+  for (const answer of ['Not now', 'Update anyway']) {
+    await withStoreFollow({ storePreview: () => restarted(999) }, async ({ doc, installs, updateAll, tapRow }) => {
+      await updateAll()
+      assert.equal(updateButton(doc, 'voice').getAttribute('aria-label'), 'Voice is updated')
+      assert.equal(installs.length, 0)
+      assert.match(spotText(doc, 'store'), /Update App Store anyway\?/)
+      await tapRow('store', answer)
+      assert.deepEqual(installs.map(body => body.accept_history_restart), answer === 'Not now' ? [] : [true])
     })
-    const doc = dom.window.document
-    const same = doc.querySelector('.st-lib-accessgroup[aria-label="Same access as now"]')
-    assert.ok(!same.querySelector('.st-selfupd-row'), 'the Store is not listed as same access')
-    assert.match(same.querySelector('.st-lib-grouptitle').textContent, /Same access as now 1/)
-    assert.ok(same.querySelector('button[aria-label="Review and update the app that keeps the same access"]'), 'the shortcut counts the same apps as its group')
-    assert.ok(doc.querySelector('.st-lib-accessgroup[aria-label="Changes access"] .st-selfupd-row'), 'the Store is listed where the check puts it')
-  } finally {
-    if (root) await act(async () => root.unmount())
-    restore()
-    await rm(buildDir, { recursive: true, force: true })
   }
 })
 
-test('a restarted history explains itself in plain words and only Accept new history applies it', async () => {
-  const { dom, restore } = useDom()
-  const { UpdateReviewModal } = await modalModule()
-  const root = createRoot(dom.window.document.getElementById('root'))
-  const calls = { confirm: 0, accept: [], retry: [], agent: [] }
-  const props = { onClose() {}, onConfirm() { calls.confirm++ }, onAcceptHistory(id) { calls.accept.push(id) }, onRetry(id) { calls.retry.push(id) }, onAskAgent(entries) { calls.agent.push(entries) }, onResolveOne() {}, onOpenChat() {} }
-  const doc = dom.window.document
-  const sectionOf = id => [...doc.querySelectorAll('.st-update-review-section')].find(section => section.querySelector('h3').textContent === id)
-  try {
-    const review = { phase: 'review', entries: [
-      entry('offered', 'history_restart', { historyRestart: { declared: true, reason: '<b>Rebuilt</b> from scratch' } }),
-      entry('refused', 'failed', { error: 'History restarted.', retryable: false, errorCode: 'upstream_history_restarted', historyRestart: null }),
-    ] }
-    await act(async () => root.render(React.createElement(UpdateReviewModal, { ...props, review })))
-    assert.equal(doc.querySelector('.st-update-review-actions button.st-btn-primary'), null, 'no ordinary Confirm for a restarted history')
-    assert.match(doc.querySelector('.st-update-review-subtitle').textContent, /need your decision/)
-    const offered = sectionOf('offered')
-    assert.match(offered.textContent, /The publisher restarted this app’s history\./)
-    assert.match(offered.textContent, /They say: <b>Rebuilt<\/b> from scratch/, 'the reason is plain text')
-    assert.equal(offered.querySelector('b'), null)
-    assert.match(offered.textContent, /Möbius can’t check this version against yours automatically\./)
-    assert.equal(offered.querySelector('.st-update-status').textContent, 'New history')
-    const refused = sectionOf('refused')
-    assert.match(refused.textContent, /This version doesn’t continue the history of the one you have\./,
-      'without a declaration it does not claim the publisher did it')
-    assert.doesNotMatch(refused.textContent, /The publisher restarted/)
-    assert.doesNotMatch(refused.textContent, /They say/)
-    assert.deepEqual([...refused.querySelectorAll('button')].map(button => button.textContent), ['Accept new history'], 'no Try again or Ask agent pair')
-    const accept = offered.querySelector('button[aria-label="Accept new history for offered"]')
-    assert.ok(accept)
-    await act(async () => accept.click())
-    await act(async () => refused.querySelector('button').click())
-    assert.deepEqual(calls.accept, ['offered'.length, 'refused'.length])
-    assert.equal(calls.confirm, 0)
-    assert.deepEqual([calls.retry, calls.agent], [[], []])
-  } finally {
-    await act(async () => root.unmount()); restore()
-    await rm(buildDir, { recursive: true, force: true })
-  }
+test('an App Store release without a pinned source is never installed', async () => {
+  await withStoreFollow({ storeCheck: { access_change: 'unchanged' }, storePreview: () => json({ ...candidate(999), source_digest: null }) },
+    async ({ doc, installed, tapRow }) => {
+      await tapRow('store')
+      assert.deepEqual(installed(), [])
+      assert.match(spotText(doc, 'store'), /could not be checked/)
+    })
 })
 
-test('Store: a restarted history stays out of the batch; accepting sends the reviewed commit with the flag', async () => {
+test('wider access only the update check knows about still asks before the App Store updates', async () => {
+  await withStoreFollow({ storeCheck: { access_change: 'widens' } }, async ({ doc, installed, tapRow }) => {
+    await tapRow('store')
+    assert.deepEqual(installed(), [])
+    assert.match(spotText(doc, 'store'), /App Store wants more access/)
+    await tapRow('store', 'Allow and update')
+    assert.deepEqual(installed(), [999])
+  })
+})
+
+// Voice restarted its history; Memory is an ordinary update.
+const historyRoutes = ({ submitted, installs }) => async (path, options) => {
+  if (path === '/api/apps/') return json([voiceRow, memoryRow])
+  if (path === '/api/apps/update-batches' && options.method === 'POST') {
+    const payload = JSON.parse(options.body)
+    submitted.push(payload)
+    return json({ id: payload.id, phase: 'complete', entries: payload.updates.map(update => ({ app_id: update.app_id, name: 'App', status: 'updated', error: '', warnings: [], version: '2.0.0' })) })
+  }
+  if (path === '/api/apps/update-batches') return json({ batches: [] })
+  if (/^\/api\/apps\/(11|12)\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'none' })
+  if (/^\/api\/apps\/11\/update-candidate-preview/.test(path)) return json({ ...candidate(11), history_restart: { declared: true, reason: '<b>Fresh</b> start' } })
+  if (/^\/api\/apps\/12\/update-candidate-preview/.test(path)) return json(candidate(12))
+  if (path === '/api/apps/install') {
+    installs.push(JSON.parse(options.body))
+    return json({ id: 11, slug: 'voice', name: 'Voice', version: '2.0.0', mode: 'update' })
+  }
+  return null
+}
+
+test('Update all leaves out an app that started its code over, then asks about it on its own', async () => {
   const { dom, restore } = useDom()
   const submitted = [], installs = []
   let root
   try {
-    root = await mountApp(dom, async (path, options) => {
-      if (path === '/api/apps/') return json([voiceRow, memoryRow])
-      if (path === '/api/apps/update-batches' && options.method === 'POST') {
-        const payload = JSON.parse(options.body)
-        submitted.push(payload)
-        return json({ id: payload.id, phase: 'complete', entries: payload.updates.map(update => ({ app_id: update.app_id, name: 'App', status: 'updated', error: '', warnings: [], version: '2.0.0' })) })
-      }
-      if (path === '/api/apps/update-batches') return json({ batches: [] })
-      if (/^\/api\/apps\/(11|12)\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'none' })
-      if (/^\/api\/apps\/11\/update-candidate-preview/.test(path)) return json({ ...candidate(11), history_restart: { declared: true, reason: 'Fresh start' } })
-      if (/^\/api\/apps\/12\/update-candidate-preview/.test(path)) return json(candidate(12))
-      if (path === '/api/apps/install') {
-        installs.push(JSON.parse(options.body))
-        return json({ id: 11, slug: 'voice', name: 'Voice', version: '2.0.0', mode: 'update' })
-      }
-      return null
-    })
+    root = await mountApp(dom, historyRoutes({ submitted, installs }))
     const doc = dom.window.document
-    await act(async () => { doc.querySelector('button[aria-label^="Update all"]').click(); await wait(30) })
-    assert.match(doc.querySelector('.st-update-review').textContent, /They say: Fresh start/)
-    assert.match(doc.querySelector('.st-update-review-actions button.st-btn-primary').textContent, /· 1$/, 'only the ordinary update is counted')
-    await act(async () => { doc.querySelector('.st-update-review-actions button.st-btn-primary').click(); await wait(30) })
+    await updateAll(doc, () => wait(50))
     assert.deepEqual(submitted.map(payload => payload.updates.map(update => update.app_id)), [[12]])
-    assert.equal(installs.length, 0)
-    await act(async () => { doc.querySelector('button[aria-label="Accept new history for Voice"]').click(); await wait(30) })
+    assert.equal(installs.length, 0, 'nothing goes in before the owner says so')
+    assert.match(spotText(doc, 'voice'), /Update Voice anyway\?/)
+    assert.match(spotText(doc, 'voice'), /They say: <b>Fresh<\/b> start/, 'the publisher’s words are shown as plain text')
+    await pressSpot(doc, 'voice', 'Update anyway', () => wait(30))
     assert.equal(submitted.length, 1, 'acceptance never goes through a batch')
     assert.equal(installs.length, 1)
     assert.equal(installs[0].update_app_id, 11)
     assert.equal(installs[0].reviewed_upstream_commit, 'b'.repeat(40))
     assert.equal(installs[0].accept_history_restart, true)
+    assert.equal(updateButton(doc, 'voice').getAttribute('aria-label'), 'Voice is updated')
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+test('one app that started its code over asks in its row; Not now installs nothing', async () => {
+  const { dom, restore } = useDom()
+  const submitted = [], installs = []
+  let root
+  try {
+    root = await mountApp(dom, historyRoutes({ submitted, installs }))
+    const doc = dom.window.document
+    await updateOne(doc, 'voice', () => wait(30))
+    assert.match(spotText(doc, 'voice'), /Update Voice anyway\?/)
+    assert.doesNotMatch(spotText(doc, 'voice'), /more access/)
+    await pressSpot(doc, 'voice', 'Not now', () => wait(10))
+    assert.doesNotMatch(spotText(doc, 'voice'), /anyway/)
+    assert.equal(installs.length + submitted.length, 0)
+    await updateOne(doc, 'voice', () => wait(30))
+    await pressSpot(doc, 'voice', 'Update anyway', () => wait(30))
+    assert.equal(submitted.length, 0)
+    assert.equal(installs[0]?.accept_history_restart, true)
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+// The first submission's answer is lost and the server does not list it yet.
+const lostRoutes = ({ submitted, previews, accepted }) => async (path, options) => {
+  if (path === '/api/apps/') return json([voiceRow, memoryRow])
+  if (path === '/api/apps/update-batches' && options.method === 'POST') {
+    const payload = JSON.parse(options.body)
+    submitted.push(payload)
+    if (submitted.length === 1) throw new TypeError('Failed to fetch')
+    const snapshot = { id: payload.id, phase: 'complete', updated_at: new Date().toISOString(), entries: payload.updates.map(update => ({
+      app_id: update.app_id, name: 'App', status: 'updated', error: '', error_code: null, retryable: false, warnings: [], version: '2.0.0', resolver_chat_id: null,
+    })) }
+    accepted.set(payload.id, snapshot)
+    return json(snapshot)
+  }
+  if (path === '/api/apps/update-batches') return json({ batches: [...accepted.values()] })
+  if (path.startsWith('/api/apps/update-batches/')) {
+    const id = path.split('/')[4]
+    return accepted.has(id) ? json(accepted.get(id)) : json({ detail: 'App update batch not found.' }, 404)
+  }
+  if (/^\/api\/apps\/(11|12)\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'none' })
+  if (/^\/api\/apps\/(11|12)\/update-candidate-preview/.test(path)) {
+    const id = Number(path.match(/apps\/(\d+)/)[1])
+    previews.push(id)
+    return json(candidate(id))
+  }
+  if (path === '/api/apps/install') throw new Error('A reviewed update must not be applied by the browser')
+  return null
+}
+
+test('Update all whose answer was lost waits in Updates and is sent again unchanged', async () => {
+  const { dom, restore } = useDom()
+  const submitted = [], previews = [], accepted = new Map()
+  let root
+  try {
+    root = await mountApp(dom, lostRoutes({ submitted, previews, accepted }))
+    const doc = dom.window.document
+    const focus = () => act(async () => { dom.window.dispatchEvent(new dom.window.Event('focus')); await wait(20) })
+    await updateAll(doc, () => wait(40))
+    // Later reads find nothing yet: the approval stays pending.
+    await focus(); await focus()
+    const again = () => [...doc.querySelectorAll('.st-up button')].find(node => /Your last updates may not have started/.test(node.textContent))
+    assert.ok(again(), 'Updates keeps the pending approval')
+    assert.equal(updateButton(doc, 'voice').disabled, true)
+    assert.equal(submitted.length, 1, 'looking again never resubmits')
+    previews.length = 0
+    await act(async () => { again().click(); await wait(40) })
+    assert.equal(submitted.length, 2)
+    assert.deepEqual(submitted[1], submitted[0], 'the same approval under the same id')
+    assert.deepEqual(previews, [], 'no new check ran')
+    assert.equal(updateButton(doc, 'voice').getAttribute('aria-label'), 'Voice is updated')
+    assert.ok(!again())
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+test('one app whose answer was lost sends the same request on the next tap', async () => {
+  const { dom, restore } = useDom()
+  const submitted = [], previews = [], accepted = new Map()
+  let root
+  try {
+    root = await mountApp(dom, lostRoutes({ submitted, previews, accepted }))
+    const doc = dom.window.document
+    await updateOne(doc, 'voice', () => wait(20))
+    assert.match(spotText(doc, 'voice'), /Could not confirm whether the updates started/)
+    await updateOne(doc, 'voice', () => wait(20))
+    assert.equal(submitted.length, 2)
+    assert.deepEqual(submitted[1], submitted[0])
+    assert.deepEqual(previews, [11], 'checked once')
   } finally {
     if (root) await act(async () => root.unmount())
     restore()
