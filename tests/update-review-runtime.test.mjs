@@ -434,6 +434,29 @@ test('every app fills at once and lands with its own update, and the result wait
   }
 })
 
+test('an app Möbius took over keeps its colour while the others still update', async () => {
+  const { dom, restore } = useDom()
+  dom.window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
+  const { UpdateFlow, FILL_MS } = await modalModule()
+  const doc = dom.window.document
+  const root = createRoot(doc.getElementById('root'))
+  const render = entries => act(async () => root.render(React.createElement(UpdateFlow, { review: { phase: 'applying', batchId: 'b', entries }, onClose() {}, onConfirm() {}, onDecide() {} })))
+  const states = () => [...doc.querySelectorAll('.st-flow-icon')].map(icon => icon.dataset.state)
+  const fill = index => Number(doc.querySelectorAll('.st-flow-full')[index].style.getPropertyValue('--fill'))
+  try {
+    await render([entry('one', 'applying'), entry('two', 'applying'), entry('three', 'queued')])
+    await render([entry('one', 'conflict', { handing: true }), entry('two', 'failed', { error: 'boom' }), entry('three', 'applying')])
+    await act(async () => { await wait(FILL_MS + 700) })
+    assert.deepEqual(states(), ['fixing', 'empty', 'filling'], 'only a failed one empties')
+    assert.ok(fill(0) > 0.95 && fill(1) < 0.05, `${fill(0)} ${fill(1)}`)
+    assert.match(flowText(doc), /0 of 3 done · Möbius has one/)
+    assert.equal(flowStep(doc), 'go')
+  } finally {
+    await act(async () => root.unmount()); restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
 test('what changed is one tap away before confirming, with access and code kept collapsed', async () => {
   const { dom, restore } = useDom()
   const { UpdateFlow } = await modalModule()

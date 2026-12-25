@@ -3288,6 +3288,8 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
 .st-flow-icon[data-state="empty"] .st-flow-full { clip-path: inset(100% 0 0); }
 /* Every app at once (see useFill): each fills from the bottom up, then pops. */
 .st-flow-icon[data-state="filling"] .st-flow-full { clip-path: inset(calc((1 - var(--fill, 0)) * 100%) 0 0); }
+/* With Möbius: in full colour, breathing, while the others go on. */
+.st-flow-icon[data-state="fixing"] .st-flow-full { animation: st-flow-breathe 2.6s ease-in-out infinite; }
 .st-flow-icon[data-state="landed"] { animation: st-flow-pop .45s cubic-bezier(.3, 1.6, .5, 1); }
 .st-flow-icon > .st-flow-tick {
   inset: auto -7% -7% auto; display: grid; place-items: center; width: 36%; height: 36%; border-radius: 50%;
@@ -3297,6 +3299,7 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
 .st-flow-icons:is(.is-check, .is-ready) { z-index: 2; overflow: visible; }
 .st-flow-more:disabled { opacity: 0; }
 @keyframes st-flow-tick { from { opacity: 0; scale: .3; } }
+@keyframes st-flow-breathe { 50% { opacity: .5; } }
 @keyframes st-flow-pop { 40% { scale: 1.12; } }
 @keyframes st-flow-rise { from { opacity: 0; transform: translateY(10px); } }
 .st-flow-words { animation: st-flow-rise .35s ease both; }

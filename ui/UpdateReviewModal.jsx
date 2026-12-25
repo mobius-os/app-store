@@ -129,6 +129,8 @@ const isFinished = entry => FINISHED_ENTRY_STATUSES.includes(entry.status)
 // Blocked by the owner's own changes, or failed, and Möbius is already on it.
 const isFixing = entry => (entry.status === 'conflict' && (!!entry.resolver || !!entry.handing))
   || (entry.status === 'failed' && !!entry.fix?.failure)
+// While the others still update, a blocked one is always on its way to Möbius.
+const withMobius = entry => entry.status === 'conflict' || isFixing(entry)
 
 // What the page shows now: the step, and the app in the middle (if any).
 export function updateFlowStep({ entries = [], phase = 'review', error = '', batchId = null, applied = false }) {
@@ -191,11 +193,14 @@ function usePlay(entries, live) {
 }
 
 // Fills one icon from the bottom up: it creeps on while the server works, never
-// jumps, and lands full once the update is in. One that failed empties again.
-function useFill({ on, status, onLand }) {
+// jumps, and lands full once the update is in or Möbius has it. One that failed
+// empties again.
+function useFill({ on, status, keeps, onLand }) {
   const ref = useRef(null)
   const statusRef = useRef(status)
   statusRef.current = status
+  const keepsRef = useRef(keeps)
+  keepsRef.current = keeps
   const landRef = useRef(onLand)
   landRef.current = onLand
   useEffect(() => {
@@ -209,7 +214,7 @@ function useFill({ on, status, onLand }) {
     const tick = now => {
       const passed = Math.max(0, now - start)
       if (!landing && FINISHED_ENTRY_STATUSES.includes(statusRef.current)) {
-        landing = { from: fill, at: passed, ms: Math.max(FILL_MS - passed, LAND_MS), to: statusRef.current === 'updated' ? 1 : 0 }
+        landing = { from: fill, at: passed, ms: Math.max(FILL_MS - passed, LAND_MS), to: statusRef.current === 'updated' || keepsRef.current ? 1 : 0 }
       }
       const part = landing ? Math.min(1, (passed - landing.at) / landing.ms) : 0
       if (landing) fill = landing.from + (landing.to - landing.from) * (1 - (1 - part) ** 2)
@@ -293,7 +298,7 @@ function useTakeoff(id, index) {
 
 function FlowIcon({ entry, index, place, state, moving, onLand, token }) {
   const flight = useTakeoff(entry.item.id, index)
-  const ref = useFill({ on: moving && state === 'filling', status: entry.status, onLand })
+  const ref = useFill({ on: moving && state === 'filling', status: entry.status, keeps: withMobius(entry), onLand })
   // The list's small copy shows until the large icon has loaded.
   const small = installedIconUrl(entry.installedApp || entry.prepared?.installedApp)
   return (
@@ -325,7 +330,7 @@ function FlowIcons({ entries, step, focus, play, token, phone }) {
         const at = line.indexOf(entry)
         const place = iconPlace({ index: Math.max(at, 0), count: line.length, phone, offset: middle < 0 ? null : at - middle })
         const hidden = at < 0 || (lone && at !== middle)
-        const state = step !== 'go' || at < 0 ? 'full' : !play.has(entry) ? 'filling' : entry.status === 'updated' ? 'landed' : 'empty'
+        const state = step !== 'go' || at < 0 ? 'full' : !play.has(entry) ? 'filling' : entry.status === 'updated' ? 'landed' : withMobius(entry) ? 'fixing' : 'empty'
         return (
           <FlowIcon key={entry.item.id} entry={entry} index={index} token={token} state={state}
             moving={play.moving} onLand={() => play.land(entry.item.id)}
@@ -563,10 +568,11 @@ export function UpdateFlow({
     if (step === 'go') {
       const storeLeft = play.waiting.some(entry => entry.store)
       const change = noteRef.current[news?.item.id]
+      const handed = entries.filter(entry => withMobius(entry) && play.has(entry))
       return {
         say: <Say titleRef={titleRef} title={play.total === 1 && news ? `Updating ${appName(news)}` : `Updating ${apps(play.total)}`}
           note={error || (review.local || storeLeft ? 'Keep the Store open until this finishes' : 'You can leave, it keeps going')}>
-          {play.total > 1 ? <p className="st-flow-count">{play.done} of {play.total} done</p> : null}
+          {play.total > 1 ? <p className="st-flow-count">{play.done} of {play.total} done{handed.length ? ` · Möbius has ${handed.length === 1 ? appName(handed[0]) : handed.length}` : ''}</p> : null}
           <p key={news?.item.id} className="is-why is-note" aria-hidden="true">{news?.store ? 'The App Store goes last, then it reloads by itself.'
             : !news ? 'Almost there.' : `${play.total > 1 ? `${appName(news)}: ` : ''}${change || 'Getting the new version'}`}</p>
         </Say>,
