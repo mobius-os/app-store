@@ -552,7 +552,8 @@ def recorded_listings(state):
 
 INVITE_STATE = "invite-notifications.json"
 REVIEW_STATE = "review-notifications.json"
-REVIEW_LOOKS, REVIEW_LOOK_SECONDS = 40, 90
+# An hour while a review is running; a few minutes while nothing answers.
+REVIEW_LOOKS, UNANSWERED_LOOKS, REVIEW_LOOK_SECONDS = 40, 3, 90
 
 
 def pending_invites():
@@ -616,22 +617,20 @@ def already_notified(state_path):
 def notify_reviews(dry_run: bool, announced: set[str]) -> set[str]:
   """One push for each version of the owner's apps the Store approved or not.
   Answers the versions that still wait for their review."""
-  items = (request("GET", "/api/community/publications?limit=100") or {}).get("items") or []
-  reviews = [item.get("review") or {} for item in items]
-  waiting = {review["commit_sha"] for review in reviews if review.get("status") == "in_review"}
+  payload = request("GET", "/api/community/publications?limit=100") or {}
+  if payload.get("registry_unavailable"):
+    raise OSError("only this device's own list answered")
+  reviews = [item.get("review") or {} for item in payload.get("items") or []]
   decided = {
     f"{review['commit_sha']}:{review['status']}": review
     for review in reviews
     if review.get("status") in ("approved", "rejected")
     and {"commit_sha", "name", "version", "note"} <= review.keys()
   }
-  if not decided:
-    return waiting
   state_path = f"/api/storage/apps/{APP_ID}/store/{REVIEW_STATE}"
-  notified = already_notified(state_path)
+  notified = already_notified(state_path) if decided else set()
   if notified is None:
     raise OSError("the versions announced before can't be read")
-  notified |= announced
   target = f"/shell/?app={APP_ID}&intent=yours"
   for key in sorted(decided.keys() - notified):
     review = decided[key]
@@ -646,12 +645,40 @@ def notify_reviews(dry_run: bool, announced: set[str]) -> set[str]:
     }
     if dry_run:
       print(json.dumps(payload, indent=2))
-    else:
+      continue
+    if key not in announced:
       request("POST", "/api/notifications/send", payload)
       announced.add(key)
-      notified.add(key)
-      request("PUT", state_path, {"notified": sorted(notified)})
-  return waiting
+    notified.add(key)
+    request("PUT", state_path, {"notified": sorted(notified)})
+  return {review["commit_sha"] for review in reviews if review.get("status") == "in_review"}
+
+
+def follow_reviews(dry_run: bool) -> None:
+  """Announce decisions, and stay while a review is running.
+
+  The Store also starts this job when it publishes a version, and most reviews
+  take minutes. It stays for an hour after the last version came in; the next
+  run announces a later decision.
+  """
+  announced: set[str] = set()
+  waiting: set[str] = set()
+  looks = 0
+  while looks < (REVIEW_LOOKS if waiting else UNANSWERED_LOOKS):
+    before = waiting
+    try:
+      waiting = notify_reviews(dry_run, announced)
+      if not waiting:
+        return
+    except urllib.error.HTTPError as error:
+      if error.code < 500:  # an older Möbius, or the job's sign-in ran out
+        return
+    except (OSError, ValueError, KeyError):
+      pass  # a look that failed says nothing about the review
+    if dry_run:
+      return
+    looks = 0 if waiting - before else looks + 1
+    time.sleep(REVIEW_LOOK_SECONDS)
 
 
 def notify_invites(dry_run: bool) -> None:
@@ -674,14 +701,6 @@ def notify_invites(dry_run: bool) -> None:
   # Only invites still pending are kept, so the record stays as small as the
   # invite list. A fresh invitation after a decline or expiry has a new id.
   request("PUT", state_path, {"notified": sorted(invite["id"] for invite in pending)})
-
-
-def look_at_reviews(dry_run: bool, announced: set[str], before: set[str]) -> set[str]:
-  """``notify_reviews``, where a look that failed says nothing new."""
-  try:
-    return notify_reviews(dry_run, announced)
-  except (OSError, ValueError, KeyError, urllib.error.HTTPError):
-    return before
 
 
 def notify_updates(dry_run: bool) -> None:
@@ -748,24 +767,11 @@ def main() -> int:
   APP_ID = str(args.app_id or APP_ID)
   if not TOKEN or not APP_ID:
     return 0
-  try:
-    notify_invites(args.dry_run)
-  except (OSError, ValueError, urllib.error.HTTPError):
-    pass
-  announced: set[str] = set()
-  waiting = look_at_reviews(args.dry_run, announced, set())
-  try:
-    notify_updates(args.dry_run)
-  except (OSError, ValueError, urllib.error.HTTPError):
-    pass
-  # The Store also starts this job when it publishes a version, and most reviews
-  # take minutes. So it stays while one is running, for an hour after the last
-  # version came in; a later decision is announced by the next run.
-  looks = 0
-  while waiting and looks < REVIEW_LOOKS and not args.dry_run:
-    time.sleep(REVIEW_LOOK_SECONDS)
-    before, waiting = waiting, look_at_reviews(False, announced, waiting)
-    looks = 0 if waiting - before else looks + 1
+  for notify in (notify_invites, notify_updates, follow_reviews):
+    try:
+      notify(args.dry_run)
+    except (OSError, ValueError, urllib.error.HTTPError):
+      pass
   return 0
 
 

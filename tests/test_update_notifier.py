@@ -619,6 +619,8 @@ class ReviewNotifierTests(unittest.TestCase):
         reviews = next(answers, [])
         if isinstance(reviews, Exception):
           raise reviews
+        if isinstance(reviews, dict):
+          return reviews
         return {"items": [{"local_app_id": f"app:{n}", "review": review} for n, review in enumerate(reviews)]}
       if path.endswith("/review-notifications.json"):
         if method == "PUT":
@@ -679,19 +681,28 @@ class ReviewNotifierTests(unittest.TestCase):
   def test_the_wait_ends_an_hour_after_the_last_version(self):
     first, second = self.review("in_review"), self.review("in_review", "2.0.0")
     self.run_job([first], {}, sent := [], later=[[first]] * 9 + [[first, second]] * 99)
-    self.assertEqual((sent, len(self.waits)), ([], 10 + notifier.REVIEW_LOOKS))
+    self.assertEqual((sent, len(self.waits)), ([], 11 + notifier.REVIEW_LOOKS))
     self.run_job([first], {}, sent, "--dry-run", later=[[first]] * 99)
     self.assertEqual(self.waits, [])
 
   def test_a_failed_look_does_not_end_the_wait_or_repeat_a_notice(self):
-    down, waiting, approved = urllib.error.URLError("timed out"), self.review("in_review", "2.0.0"), self.review("approved")
-    for unwritable in (0, 3):
+    waiting, approved = self.review("in_review", "2.0.0"), self.review("approved")
+    for down in (urllib.error.URLError("timed out"), self.refused(502), {"items": [], "registry_unavailable": {"code": "x"}}):
       storage, sent = {}, []
-      self.run_job([waiting], storage, sent, unwritable=unwritable, later=[down, [approved, waiting], [approved, waiting], down, [approved]])
+      self.run_job(down, storage, sent, unwritable=2, later=[[waiting], down, [approved, waiting], down, [approved, waiting], [approved]])
       self.assertEqual([push["title"] for push in sent], ["Pocket List 1.1.0 is live in the Store"])
-    # The first look finds nothing out, so there is nothing to wait for.
-    self.run_job(down, {}, sent := [], later=[[approved]])
-    self.assertEqual((sent, self.waits), ([], []))
+      self.assertEqual(len(storage["reviews"]["notified"]), 1, "a save that failed is made up for")
+
+  def test_the_job_does_not_stay_without_an_answer(self):
+    self.run_job(self.refused(503), {}, sent := [], later=[self.refused(503)] * 99)
+    self.assertEqual((sent, len(self.waits)), ([], notifier.UNANSWERED_LOOKS))
+    # An older Möbius has no such list, and the job's sign-in runs out after hours.
+    for looks in ([], [[self.review("in_review")]]):
+      self.run_job(*(looks or [self.refused(404)]), {}, sent, later=[self.refused(401), [self.review("approved")]])
+      self.assertEqual((sent, len(self.waits)), ([], len(looks)))
+
+  def refused(self, code):
+    return urllib.error.HTTPError("/api/community/publications", code, "refused", {}, None)
 
   def test_updates_are_checked_before_the_wait(self):
     order = []
