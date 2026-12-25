@@ -44,10 +44,13 @@ class UpdateNotifierTests(unittest.TestCase):
 
     self.assertEqual(urls, {7: workout_url, 8: social_url})
 
-  def test_an_app_installed_before_a_rename_is_found_while_the_registry_leaves_that_out(self):
+  def test_an_app_installed_before_a_rename_is_found(self):
     old = "https://raw.githubusercontent.com/mobius-os/app-artifacts/main/mobius.json"
     app = {"id": 6, "manifest_url": old, "source_manifest": {"id": "artifacts", "url": old}}
-    row = {"id": "app_pages", "repository": "mobius-os/app-pages", "manifest": {"id": "pages"}}
+    row = {
+      "id": "app_pages", "repository": "mobius-os/app-pages",
+      "manifest": {"id": "pages", "previous_id": "artifacts", "previous_manifest_url": old},
+    }
 
     self.assertEqual(official_candidate_urls([app], [row]), {
       6: "https://raw.githubusercontent.com/mobius-os/app-pages/main/mobius.json",
@@ -681,13 +684,13 @@ class ReviewNotifierTests(unittest.TestCase):
   def test_the_wait_ends_an_hour_after_the_last_version(self):
     first, second = self.review("in_review"), self.review("in_review", "2.0.0")
     self.run_job([first], {}, sent := [], later=[[first]] * 9 + [[first, second]] * 99)
-    self.assertEqual((sent, len(self.waits)), ([], 11 + notifier.REVIEW_LOOKS))
+    self.assertEqual((sent, len(self.waits)), ([], 10 + notifier.REVIEW_LOOKS))
     self.run_job([first], {}, sent, "--dry-run", later=[[first]] * 99)
     self.assertEqual(self.waits, [])
 
   def test_a_failed_look_does_not_end_the_wait_or_repeat_a_notice(self):
     waiting, approved = self.review("in_review", "2.0.0"), self.review("approved")
-    for down in (urllib.error.URLError("timed out"), self.refused(502), {"items": [], "registry_unavailable": {"code": "x"}}):
+    for down in (urllib.error.URLError("timed out"), self.refused(502), self.refused(429), {"items": [], "registry_unavailable": {"code": "x"}}):
       storage, sent = {}, []
       self.run_job(down, storage, sent, unwritable=2, later=[[waiting], down, [approved, waiting], down, [approved, waiting], [approved]])
       self.assertEqual([push["title"] for push in sent], ["Pocket List 1.1.0 is live in the Store"])
@@ -695,7 +698,7 @@ class ReviewNotifierTests(unittest.TestCase):
 
   def test_the_job_does_not_stay_without_an_answer(self):
     self.run_job(self.refused(503), {}, sent := [], later=[self.refused(503)] * 99)
-    self.assertEqual((sent, len(self.waits)), ([], notifier.UNANSWERED_LOOKS))
+    self.assertEqual((sent, len(self.waits)), ([], notifier.UNANSWERED_LOOKS - 1))
     # An older Möbius has no such list, and the job's sign-in runs out after hours.
     for looks in ([], [[self.review("in_review")]]):
       self.run_job(*(looks or [self.refused(404)]), {}, sent, later=[self.refused(401), [self.review("approved")]])

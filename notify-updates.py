@@ -46,8 +46,8 @@ STORE_SELF_MANIFEST_URL = "https://raw.githubusercontent.com/mobius-os/app-store
 # from their main branch.
 OFFICIAL_REPOSITORY = re.compile(r"^mobius-os/[A-Za-z0-9_.-]+$", re.I)
 PREVIOUS_REPOSITORIES = {"social": ["hamzamerzic/app-social"]}
-# What the registry leaves out for now (domain.js listedManifest says when to delete it).
-OFFICIAL_FACTS = json.loads(Path(__file__).with_name("official-facts.json").read_text())
+# Our apps the registry can't list yet (domain.js withUnlistedOfficialApps says why).
+UNLISTED_OFFICIAL_APPS = json.loads(Path(__file__).with_name("unlisted-official-apps.json").read_text())
 
 
 def listed_rows(payload) -> list[dict]:
@@ -64,7 +64,7 @@ def official_items():
   except (OSError, ValueError):
     return []
   listed = {row.get("repository") for row in rows}
-  rows += [row for row in OFFICIAL_FACTS["not_listed"] if row["repository"] not in listed]
+  rows += [row for row in UNLISTED_OFFICIAL_APPS if row["repository"] not in listed]
   items = []
   for row in rows:
     repository = str(row.get("repository") or "")
@@ -72,7 +72,7 @@ def official_items():
     if OFFICIAL_REPOSITORY.match(repository) and manifest.get("id"):
       items.append({
         "manifest_url": f"https://raw.githubusercontent.com/{repository}/main/mobius.json",
-        "manifest": {**OFFICIAL_FACTS["left_out"].get(repository, {}), **manifest},
+        "manifest": manifest,
         "previous_repositories": PREVIOUS_REPOSITORIES.get(manifest["id"], []),
       })
   return items
@@ -664,20 +664,21 @@ def follow_reviews(dry_run: bool) -> None:
   announced: set[str] = set()
   waiting: set[str] = set()
   looks = 0
-  while looks < (REVIEW_LOOKS if waiting else UNANSWERED_LOOKS):
+  while True:
     before = waiting
     try:
       waiting = notify_reviews(dry_run, announced)
       if not waiting:
         return
     except urllib.error.HTTPError as error:
-      if error.code < 500:  # an older Möbius, or the job's sign-in ran out
+      # An older Möbius, or the job's sign-in ran out. Too many requests passes.
+      if error.code < 500 and error.code != 429:
         return
     except (OSError, ValueError, KeyError):
       pass  # a look that failed says nothing about the review
-    if dry_run:
-      return
     looks = 0 if waiting - before else looks + 1
+    if dry_run or looks >= (REVIEW_LOOKS if waiting else UNANSWERED_LOOKS):
+      return
     time.sleep(REVIEW_LOOK_SECONDS)
 
 
