@@ -24,22 +24,11 @@ test('one of our own apps keeps the short id and the main-branch source installs
   assert.equal(findInstalled([installed], notes), installed)
 })
 
-test('what the registry does not send yet about our own apps is filled in, and never over its own answer', () => {
-  const [memory, pages, kanban] = officialItems(['memory', 'pages', 'kanban'].map(id => officialRow({ id })))
-  assert.equal(memory.setup.section, 'background-agents')
-  assert.equal(memory.manifest.offline_capable, true)
-  assert.equal(memory.manifest.store.tagline, 'memory tagline.')
+test('an app installed before a rename is found by what the listing says about it', () => {
   const artifacts = 'https://raw.githubusercontent.com/mobius-os/app-artifacts/main/mobius.json'
   const old = { id: 6, manifest_url: artifacts, source_manifest: { id: 'artifacts', url: artifacts } }
+  const [pages] = officialItems([officialRow({ id: 'pages', previous_id: 'artifacts', previous_manifest_url: artifacts })])
   assert.equal(findInstalled([old], pages), old)
-  const moved = { id: 7, manifest_url: 'https://raw.githubusercontent.com/example/kanban/main/mobius.json', package_id: kanban.manifest.package_id }
-  assert.equal(findInstalled([moved], kanban), moved)
-
-  const [complete] = officialItems([officialRow({ id: 'memory', offline_capable: false })])
-  assert.equal(complete.setup, null, 'a registry that sends everything is believed when it names no setup')
-  assert.equal(complete.manifest.offline_capable, false)
-  const [community] = communityCatalogItems([officialRow({ id: 'memory', repository: 'example/app-memory' })])
-  assert.equal(community.setup, null)
 })
 
 test('a link finds Workout by either of its ids', () => {

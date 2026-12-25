@@ -1,0 +1,39 @@
+[
+  {
+    "id": "atlas",
+    "repository": "mobius-os/app-atlas",
+    "repository_url": "https://github.com/mobius-os/app-atlas",
+    "publisher": {
+      "kind": "github",
+      "login": "mobius-os"
+    },
+    "manifest": {
+      "id": "atlas",
+      "name": "Atlas",
+      "description": "Spin the globe, tap the countries you've visited, and watch your map fill in.",
+      "version": "1.10.5",
+      "author": "mobius-os",
+      "license": "MIT AND CC-BY-3.0-IGO",
+      "icon": "icon-v2.png",
+      "offline_capable": true,
+      "store": {
+        "tagline": "Mark where you've been on a living 3D globe.",
+        "description": "Spin the globe, tap the countries you've visited, and watch your map fill in.",
+        "screenshots": [
+          {
+            "src": "static/store/atlas-screen.webp",
+            "alt": "Atlas app with a photographic globe, example visited countries in green and wishlist countries in orange",
+            "label": "Mark where you have been and where you want to go."
+          }
+        ],
+        "featured": false,
+        "category": "travel"
+      }
+    },
+    "latest_revision": {
+      "commit_sha": "306606ed4d024aa23b4dbbd3fd39d9643c23d4c6",
+      "manifest_url": "https://raw.githubusercontent.com/mobius-os/app-atlas/306606ed4d024aa23b4dbbd3fd39d9643c23d4c6/mobius.json",
+      "raw_base": "https://raw.githubusercontent.com/mobius-os/app-atlas/306606ed4d024aa23b4dbbd3fd39d9643c23d4c6/"
+    }
+  }
+]
