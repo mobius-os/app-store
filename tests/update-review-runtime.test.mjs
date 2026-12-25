@@ -435,7 +435,7 @@ test('Update all runs every button at once: each app ticks off, goes to Möbius 
     assert.equal(updateButton(doc, 'voice').getAttribute('aria-label'), 'Voice is updated')
     assert.ok(busy('maps'), 'the others go on')
     assert.ok(spotOf(doc, 'memory').querySelector('.st-lines .is-now').textContent, 'a changing line says Möbius is at work')
-    await act(async () => doc.querySelector('button[aria-label="See the chat about Memory"]').click())
+    await act(async () => { doc.querySelector('button[aria-label="See the chat about Memory"]').click(); await wait(20) })
     assert.deepEqual(chats, ['resolver-chat'])
     assert.equal(updatesTitle(doc), 'Updating 1 app')
     await land({ 13: 'failed' })
@@ -702,7 +702,7 @@ test('leaving a running batch keeps it going; coming back shows it from the stre
     assert.equal(updatesTitle(doc), 'Updating 2 apps', 'coming back shows the running updates again')
     batch = { ...batch, phase: 'complete', entries: batch.entries.map(entry => ({ ...entry, status: 'updated', version: '2.0.0' })) }
     await act(async () => { streamController.enqueue(frame(batch)); await wait(20) })
-    assert.equal(updatesTitle(doc), 'You’re all set')
+    assert.equal(updatesTitle(doc), 'Finishing up')
     assert.equal(updateButton(doc, 'memory').getAttribute('aria-label'), 'Memory is updated')
     assert.equal(submitted, 1)
   } finally {
@@ -1460,7 +1460,7 @@ test('Update all sends the other apps first and installs the App Store last, by 
     assert.equal(submitted.length, 1, 'the other apps go to the server batch')
     assert.deepEqual(submitted[0].updates.map(update => update.app_id), [11], 'the Store is not part of the server batch')
     assert.equal(installs.length, 1, 'the Store installs after the batch, without another tap')
-    assert.equal(updatesTitle(doc), 'You’re all set')
+    assert.equal(updatesTitle(doc), 'Finishing up')
   } finally {
     if (root) await act(async () => root.unmount())
     restore()

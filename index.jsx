@@ -2298,7 +2298,8 @@ export default function App({ appId, token }) {
     fixes.end(settled)
     const done = settled.filter(id => checks[id].available === false)
       .map(id => storeDisplayName(installedRef.current.find(app => app.id === id)?.name || 'The app'))
-    if (done.length) setToast({ kind: 'success', message: done.length === 1 ? `${done[0]} is updated.` : `${done.length} apps are updated.` })
+    // The Updates list ticks it off in its row.
+    if (done.length && !updatesListInView) setToast({ kind: 'success', message: done.length === 1 ? `${done[0]} is updated.` : `${done.length} apps are updated.` })
     refreshInstalled().catch(() => {})
   })
 

@@ -47,6 +47,8 @@ export function useGlide() {
     }
     if (calm) return
     for (const [, old] of left) if (old.row.animate && old.width) slideOut(ref.current, old)
+    // What takes an emptied list's place waits until the last row is out.
+    if (left.length && !rows.length) for (const page of ref.current.children) if (!page.inert) page.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 320, delay: LEAVE_MS, easing: 'ease-out', fill: 'backwards' })
   })
   return ref
 }
