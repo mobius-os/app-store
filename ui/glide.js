@@ -34,15 +34,16 @@ export function useGlide() {
     for (const row of rows) {
       const id = row.dataset.glide
       const old = before?.get(id)
-      // Still on its way: it arrives where it was headed, then moves on.
-      if (old && row.getAnimations?.().some(move => move.id === 'glide')) { next.set(id, old); continue }
       const rect = row.getBoundingClientRect()
-      const place = { x: rect.left - box.left, y: rect.top - box.top, width: rect.width, height: rect.height, row }
+      const moving = row.getAnimations?.().find(move => move.id === 'glide')
+      const { m41 = 0, m42 = 0 } = moving ? new DOMMatrixReadOnly(getComputedStyle(row).transform) : {}
+      const place = { x: rect.left - box.left - m41, y: rect.top - box.top - m42, width: rect.width, height: rect.height, row }
       next.set(id, place)
       if (!before || calm || !row.animate) continue
-      const [x, y] = old ? [old.x - place.x, old.y - place.y] : [0, 0]
-      if (old && Math.abs(x) < 1 && Math.abs(y) < 1) continue
-      row.animate(old ? [{ transform: `translate(${x}px, ${y}px)` }, { transform: 'none' }]
+      if (old && Math.abs(old.x - place.x) < 1 && Math.abs(old.y - place.y) < 1) continue
+      // One still on its way turns towards its new place from where it is.
+      moving?.cancel()
+      row.animate(old ? [{ transform: `translate(${old.x - place.x + m41}px, ${old.y - place.y + m42}px)` }, { transform: 'none' }]
         : [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { ...GLIDE, id: 'glide', ...(old && left.length ? { delay: LEAVE_MS * .6, fill: 'backwards' } : {}) })
     }
     if (calm) return
