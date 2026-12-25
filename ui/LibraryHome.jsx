@@ -17,6 +17,7 @@ import { FixChatButton, UpdateButton, WorkingLines, workingFor } from './Library
 import { ASKING_TITLE, FIXING_TITLE, PAUSED_TITLE, UpdateNote, fixingReason, rememberIcons } from './UpdateReviewModal.jsx'
 import { sharedByText } from '../private-sharing.js'
 import { offersNewHistory } from '../update-batch.js'
+import { useGlide } from './glide.js'
 
 // Library: the last opened app as a cover, then every installed app in one
 // plain list, and the Updates page. It only arranges what Library already
@@ -299,7 +300,7 @@ function UpdateRow({ id, name, icon, version, changes, blocked, update, open, on
     .filter(Boolean).join(' · ')
   return (
     <div className="st-up-item" data-open={open || undefined}>
-      <div className="st-up-row" data-library-item={id} tabIndex={-1}>
+      <div className="st-up-row" data-library-item={id} data-glide={id} tabIndex={-1}>
         <button type="button" className="st-lib-row-open" aria-expanded={open} aria-controls={`st-up-${id}`} onClick={() => onToggle(id)}>
           {icon}
           <span className="st-lib-row-copy">
@@ -362,7 +363,7 @@ function FixingList({ id, title, text, rows, as: Heading, onOpenFix }) {
       <p>{text}</p>
       <ul className="st-up-list">
         {rows.map(({ id: rowId, icon, name, fix }) => (
-          <li key={rowId}>
+          <li key={rowId} data-glide={rowId}>
             {icon}
             <span className="st-lib-row-copy">
               <span className="st-lib-row-name">{name}{fix?.at && !fix.asking && !fix.paused ? <i className="st-up-since">{workingFor(fix.at)}</i> : null}</span>
@@ -381,6 +382,7 @@ export function LibraryUpdates({
   onUpdateAll, batches, onOpenBatch, onOpenFix, allSet,
 }) {
   const [open, setOpen] = useState(openId)
+  const glideRef = useGlide()
   useEffect(() => { if (openId) setOpen(openId) }, [openId])
   const toggle = id => setOpen(current => (current === id ? null : id))
   const checkOf = item => updateChecks?.[lifecycleById.get(item.id)?.installedApp?.id]
@@ -411,7 +413,7 @@ export function LibraryUpdates({
   const paused = fixing.filter(row => row.fix?.paused)
   const working = fixing.filter(row => !row.fix?.asking && !row.fix?.paused)
   return (
-    <div className="st-libpane st-up">
+    <div ref={glideRef} className="st-libpane st-up">
       {unknown.map(batch => (
         <button key={batch.id} type="button" className="st-lib-go" onClick={() => onOpenBatch(batch.id)}>
           Check whether your last update started<ChevronRight width={16} height={16} aria-hidden="true" />
