@@ -129,6 +129,24 @@ test('Back from a listing review returns to Publish update on the published app 
   }
 })
 
+test('Your apps never says nothing is published before the Store has answered', async () => {
+  const panel = await mountPublisher({ props: { publicationsRead: false, privateSharing: { available: true, sharesByAppId: new Map(), onOpen() {} } } })
+  const claims = /haven’t published|0 published apps|Not in the Store/
+  try {
+    assert.match(panel.text(), /Loading your apps…/)
+    assert.doesNotMatch(panel.text(), claims)
+    await panel.update({ publicationsRead: false, publicationStatesError: 'Unavailable' })
+    assert.match(panel.text(), /could not be refreshed/)
+    assert.doesNotMatch(panel.text(), /haven’t published|0 published apps/)
+    await panel.update({ publicationsRead: true, publicationStates: { [app.id]: { id: 'pub-1', status: 'live', community_app_id: 'pocket-list' } } })
+    assert.match(panel.text(), /1 published app .*Pocket List.*Live/s)
+    await panel.update({ publicationsRead: true, publicationStates: {} })
+    assert.match(panel.text(), /You haven’t published an app yet/)
+  } finally {
+    await panel.close()
+  }
+})
+
 test('with nothing new to publish, the page offers a quiet Edit listing until the app changes', async () => {
   const tree = '1'.repeat(40)
   const states = accepted => ({ [app.id]: { id: 'pub-1', status: 'live', community_app_id: 'pocket-list', accepted_tree_sha: accepted } })
