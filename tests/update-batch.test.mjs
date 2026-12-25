@@ -12,7 +12,7 @@ const gate = () => { let resolve; const promise = new Promise(r => { resolve = r
 const items = count => Array.from({ length: count }, (_, i) => ({ id: i + 1, manifest_url: `https://example.test/${i + 1}/mobius.json` }))
 const prepared = item => ({ item, installedApp: { id: item.id }, preview: {
   source_digest: 'a'.repeat(64), upstream_commit: 'b'.repeat(40),
-}, capabilityReview: { preview: { capability_digest: 'c'.repeat(64), access_rows: [], installed_access_rows: [] } } })
+}, capabilityReview: { preview: { capability_digest: 'c'.repeat(64), access_rows: [], installed_access_rows: [], capability_diff: { unknown_previous: false, added: [], removed: [], changed: [] } } } })
 const snapshot = (id, statuses, phase = 'complete') => ({ id, phase, entries: statuses.map((status, i) => ({
   app_id: i + 1, name: `App ${i + 1}`, status, error: status === 'failed' ? 'Build failed' : '',
   error_code: status === 'failed' ? 'invalid_package' : null, retryable: false, warnings: [], version: null, resolver_chat_id: null,
@@ -223,6 +223,41 @@ test('an update the owner asked for goes straight on to Möbius when their chang
   assert.ok(batch.state.entries.slice(1).every(entry => entry.resolver))
   batch.reconcile({ 2: { available: false, pendingUpdateState: 'none' }, 3: { available: false, pendingUpdateState: 'none' } })
   assert.deepEqual(status(batch), ['updated', 'updated', 'updated'], 'done as soon as Möbius finishes')
+})
+
+test('skipping the last app that asks lets Möbius start on the blocked ones', async () => {
+  const { batch, submitted, resolved } = harness({ prepare: async item => (item.id === 3
+    ? { ...prepared(item), preview: { ...prepared(item).preview, pending_update_state: 'needs_resolution' } } : prepared(item)) })
+  await batch.check(items(3))
+  batch.decide(1, 'skipped')
+  await tick()
+  assert.deepEqual(resolved, [], 'one app can still be confirmed')
+  batch.decide(2, 'skipped')
+  await tick()
+  assert.deepEqual([resolved, submitted], [[[3]], []])
+  assert.equal(batch.state.entries.find(entry => entry.item.id === 3).resolver.chat_id, 'chat')
+})
+
+test('wider access without its own answer is never confirmed, whatever the page shows', async () => {
+  const widens = { unknown_previous: false, widens: true, added: ['data.manage_apps'], removed: [], changed: [] }
+  const { batch, submitted } = harness({ prepare: async item => {
+    const result = prepared(item)
+    if (item.id === 2) result.capabilityReview.preview.capability_diff = widens
+    return result
+  } })
+  await batch.check(items(2))
+  await batch.confirm()
+  assert.deepEqual(submitted, [])
+  batch.decide(2, 'allowed')
+  await batch.confirm()
+  assert.deepEqual(submitted[0].updates.map(update => update.app_id), [1, 2])
+})
+
+test('a fix that stopped can be asked for again', async () => {
+  const { batch, resolved } = harness({}, conflicts(1))
+  await batch.fix(1)
+  await batch.fix(1, { again: true })
+  assert.deepEqual(resolved, [[1], [1]])
 })
 
 test('an older batch opened again fixes nothing by itself', async () => {

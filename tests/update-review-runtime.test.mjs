@@ -559,6 +559,9 @@ test('the update page shows one step at a time', async () => {
   assert.equal(step({ entries: [entry('a'), asking('b', { decision: 'allowed' })] }).step, 'ready')
   assert.equal(step({ entries: [asking('b', { decision: 'skipped' })] }).step, 'none', 'nothing is left to update')
   assert.equal(step({ entries: [entry('a')], error: 'Refused' }).step, 'stopped')
+  assert.deepEqual(step({ entries: [entry('a'), asking('b')], error: 'Refused' }), { step: 'ask', focus: 'b' }, 'Try again would send an unanswered question along')
+  assert.equal(step({ entries: [entry('a', 'failed', { fix: { chatId: 'c', failure: true } })] }).step, 'fixing')
+  assert.equal(step({ entries: [entry('a', 'failed', { fix: { chatId: 'c' } })] }).step, 'problem')
   assert.deepEqual(step({ phase: 'submitting', entries: [asking('s', { decision: 'skipped' }), entry('a')] }), { step: 'go', focus: null })
   assert.deepEqual(step({ batchId: 'b', entries: [entry('a', 'updated'), entry('b', 'failed')] }), { step: 'problem', focus: 'b' })
   assert.equal(step({ batchId: 'b', entries: [entry('a', 'updated'), entry('b')] }).step, 'ready', 'a release checked again is confirmed again')
@@ -910,6 +913,120 @@ test('a fix is trusted for an hour, and for as long as Möbius works on it or wa
     assert.equal(state({ ...old, at: now }, { chatId: 'newer', running: true }).chatId, 'newer')
   } finally { await rm(buildDir, { recursive: true, force: true }) }
 })
+
+test('all set counts only what the last check could look at', async () => {
+  const { dom, restore } = useDom()
+  Object.defineProperty(dom.window.document, 'visibilityState', { value: 'visible', configurable: true })
+  const answers = { 11: { update_available: false, pending_update_state: 'none' }, 12: null }
+  let root
+  try {
+    root = await mountApp(dom, async path => {
+      if (path === '/api/apps/') return json([voiceRow, memoryRow])
+      if (path === '/api/apps/update-batches') return json({ batches: [] })
+      const id = path.match(/^\/api\/apps\/(11|12)\/update-check/)?.[1]
+      if (id) return answers[id] ? json(answers[id]) : json({}, 502)
+      return null
+    })
+    const said = () => dom.window.document.querySelector('.st-lib-allset').textContent
+    assert.match(said(), /^No updates found1 app is up to date.*1 app couldn’t be checked$/)
+    const { LibraryAllSet } = await bundle(join('ui', 'LibraryHome.jsx'), 'library-home')
+    const { renderToStaticMarkup } = await import('react-dom/server')
+    const text = props => renderToStaticMarkup(React.createElement(LibraryAllSet, props)).replace(/<[^>]+>/g, '')
+    assert.equal(text({ count: 3 }), 'You’re all setAll 3 apps are up to date')
+    assert.equal(text({ count: 0, unchecked: 3 }), 'Couldn’t check for updates3 apps couldn’t be checked. The Store tries again by itself.')
+    assert.equal(text({ count: 0, checking: true }), 'Checking for updates')
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+test('a fix that stopped without finishing offers the update again', async () => {
+  const { dom, restore } = useDom()
+  Object.defineProperty(dom.window.document, 'visibilityState', { value: 'visible', configurable: true })
+  const realNow = Date.now
+  const posts = []
+  let root
+  try {
+    root = await mountApp(dom, async (path, options) => {
+      if (options.method === 'POST') posts.push(path)
+      if (path === '/api/apps/') return json([voiceRow])
+      if (path === '/api/apps/update-batches') return json({ batches: [] })
+      if (/^\/api\/apps\/11\/update-check/.test(path)) return json({ update_available: true, pending_update_state: posts.length ? 'needs_resolution' : 'none' })
+      if (/^\/api\/apps\/11\/update-candidate-preview/.test(path)) return json({ ...candidate(11), pending_update_state: 'needs_resolution' })
+      if (path === '/api/apps/conflict-resolver-batch') return json({ chat_id: 'resolver-chat', created: true })
+      return null
+    })
+    const doc = dom.window.document
+    await updateOne(doc, 'voice', () => wait(20))
+    assert.match(doc.querySelector('.st-up-fixing').textContent, /Voice/)
+    Date.now = () => realNow() + 2 * 3600_000
+    await act(async () => { dom.window.dispatchEvent(new dom.window.Event('focus')); await wait(20) })
+    assert.equal(doc.querySelector('.st-up-fixing'), null)
+    assert.equal(updateButton(doc, 'voice').textContent, 'Update')
+    await updateOne(doc, 'voice', () => wait(20))
+    assert.equal(posts.filter(path => /conflict-resolver/.test(path)).length, 2)
+    assert.match(doc.querySelector('.st-up-fixing').textContent, /Voice/)
+  } finally {
+    Date.now = realNow
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+for (const refused of ['at the check', 'by the server']) {
+  test(`Möbius fixes an update refused ${refused} once, and says so without blaming the owner’s changes`, async () => {
+    const { dom, restore } = useDom()
+    const chats = []
+    let tried = false
+    let root
+    try {
+      root = await mountApp(dom, async (path, options) => {
+        if (path === '/api/apps/') return json([voiceRow, memoryRow])
+        if (path === '/api/apps/update-batches' && options.method === 'POST') {
+          const { id, updates } = JSON.parse(options.body)
+          return json({ id, phase: 'complete', entries: updates.map(({ app_id }) => ({ app_id, name: 'App', warnings: [], version: null,
+            ...(app_id === 11 ? { status: 'failed', error: 'Build failed', error_code: 'invalid_package', retryable: false } : { status: 'updated', error: '' }) })) })
+        }
+        if (path === '/api/apps/update-batches') return json({ batches: [] })
+        const id = Number(path.match(/^\/api\/apps\/(11|12)\//)?.[1])
+        // Once looked at closely, the release is known not to fit this app.
+        if (id && path.includes('/update-check')) return json(id === 11 && tried
+          ? { update_available: null, pending_update_state: 'none', candidate_rejected: { code: 'identity_mismatch', message: 'This release is a different app.' } }
+          : { update_available: !(id === 12 && tried), pending_update_state: 'none' })
+        if (id === 11 && refused === 'at the check' && path.includes('/update-candidate-preview')) {
+          tried = true
+          return json({ detail: { code: 'identity_mismatch', message: 'This release is a different app.' } }, 409)
+        }
+        if (id && path.includes('/update-candidate-preview')) return json(candidate(id))
+        if (/^\/api\/(app-chats|chats)/.test(path) && options.method === 'POST') { chats.push(path); return json({ id: 'fix-chat' }) }
+        return null
+      })
+      const doc = dom.window.document
+      await act(async () => { doc.querySelector('button[aria-label^="Update all"]').click(); await wait(40) })
+      await press(doc, mainButton(doc).querySelector('.st-fillp-hold')?.textContent || mainButton(doc).textContent, () => wait(60))
+      tried = true
+      assert.equal(flowStep(doc), 'problem')
+      await press(doc, 'Let Möbius fix it', () => wait(60))
+      const started = chats.length
+      assert.ok(started > 0)
+      assert.equal(flowStep(doc), 'fixing', 'the page does not offer the same fix twice')
+      assert.match(flowText(doc), /Voice didn’t update, so Möbius is finding out why/)
+      assert.doesNotMatch(flowText(doc), /You changed/)
+      await press(doc, 'Done')
+      await act(async () => { dom.window.dispatchEvent(new dom.window.Event('focus')); await wait(40) })
+      const fixing = doc.querySelector('.st-up-fixing').textContent
+      assert.match(fixing, /This update didn’t go through, so Möbius is finding out why and fixing it[\s\S]*Voice/)
+      assert.equal(chats.length, started)
+    } finally {
+      if (root) await act(async () => root.unmount())
+      restore()
+      await rm(buildDir, { recursive: true, force: true })
+    }
+  })
+}
 
 test('a candidate the platform would not apply says why where the owner tapped', async () => {
   const { dom, restore } = useDom()

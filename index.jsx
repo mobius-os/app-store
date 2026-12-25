@@ -1,4 +1,4 @@
-import { mapWithConcurrency, createUpdateBatch, newestBatchSnapshot, normalizeBatchSnapshot, offersNewHistory, startFixes } from './update-batch.js'
+import { mapWithConcurrency, createUpdateBatch, needsQuestion, newestBatchSnapshot, normalizeBatchSnapshot, offersNewHistory, startFixes } from './update-batch.js'
 import { openDetailEntry, closeDetailEntry, backDetailEntry } from './store-navigation.js'
 import { focusReturnOf, focusTransition, installFocusRings, viewHeading } from './focus-return.js'
 import { restoredStoreLocation, storeLocation } from './store-location.js'
@@ -161,7 +161,7 @@ import { selfUpdateEntry, useSelfUpdate, waitsForOwner, withSelfUpdate } from '.
 import { confirmsWithoutRelease, createLibraryUpdates } from './library-updates.js'
 import { useFixWatch, useFixes } from './ui/LibraryUpdateInfo.jsx'
 import { UninstallConfirmModal } from './ui/UninstallConfirmModal.jsx'
-import { FIXING_TITLE, UpdateFlow, UpdateAgentChooser, needsQuestion, updateState } from './ui/UpdateReviewModal.jsx'
+import { FIXING_TITLE, UpdateFlow, UpdateAgentChooser, updateState } from './ui/UpdateReviewModal.jsx'
 import { useCompactMenuLayout, useMobiusBars, usePhoneLayout } from './ui/phoneChrome.js'
 import { ChevronLeft, Compass, Grid, Search, Stack, X } from '@openai/apps-sdk-ui/components/Icon'
 import { CategoryIcon, Gamepad } from './ui/CategoryBrowse.jsx'
@@ -2459,7 +2459,7 @@ export default function App({ appId, token }) {
   // like a blocked one: the app says Möbius is working on it until it lands.
   const handleAskAgentAboutError = async (item, error, preview = null) => {
     const installedApp = item && findInstalled(installed, item)
-    if (!installedApp || !error || agentErrorItemId) return
+    if (!installedApp || !error || agentErrorItemId || fixes.active[installedApp.id]) return
     setAgentErrorItemId(item.id)
     try {
       const chat = await createAppChat(`Fix the ${item.manifest?.name || item.id} update`, token, { ownerVisible: true, archiveOnGoalComplete: true, scope: updateFixScope(installedApp.id) })
@@ -2657,7 +2657,7 @@ export default function App({ appId, token }) {
         systemSetupReady,
       })
       // While Möbius fixes its update, the app is an ordinary installed app.
-      byId.set(item.id, ['conflict', 'update'].includes(state.key) && fixes.active[state.installedApp?.id] ? {
+      byId.set(item.id, ['conflict', 'update', 'rejected'].includes(state.key) && fixes.active[state.installedApp?.id] ? {
         ...state, key: 'fixing', statusLabel: FIXING_TITLE, actionLabel: 'Open', actionKind: 'open', cardVariant: 'installed', hasUpdate: false,
       } : state)
     }
@@ -2849,9 +2849,15 @@ export default function App({ appId, token }) {
   // Confirmed, but other updates still run (or may) with their page closed:
   // the Store waits in the list rather than taking the page over.
   const selfHeld = !!selfStep?.confirmed && !updateTransaction && runningBatches.length > 0
+  const FIX_STOPPED = 'Möbius stopped before the update was finished'
+  // An app that failed its check has no prepared release to name it.
+  const fixOf = entry => fixes.active[(entry.installedApp || entry.prepared?.installedApp)?.id] || null
+  // Its own result still says Möbius took over, but that work has ended
+  // without the update: the app is offered again.
+  const fixStopped = entry => entry.status === 'conflict' && !!entry.resolver && !fixOf(entry)
   const plainFlow = withSelfUpdate(updateFlowReview, selfUpdate, appId, selfStep?.here || selfHeld ? null : selfStep)
   const updateFlow = plainFlow && {
-    ...plainFlow, entries: plainFlow.entries.map(entry => ({ ...entry, fix: fixes.active[entry.prepared?.installedApp?.id] || null })),
+    ...plainFlow, entries: plainFlow.entries.map(entry => (fixStopped(entry) ? { ...entry, resolver: null, error: entry.error || FIX_STOPPED } : { ...entry, fix: fixOf(entry) })),
   }
   const updatesDisabled = busy || !!installedLoadError || !!updateFlow || checkingAllUpdates
   const selfSpot = selfStep?.here ? withSelfUpdate(null, selfUpdate, appId, selfStep) : null
@@ -2862,7 +2868,8 @@ export default function App({ appId, token }) {
     const lifecycle = lifecycleById.get(item?.id)
     const app = lifecycle?.installedApp
     if (!app) return null
-    const review = spots[item.id] || null
+    const spot = spots[item.id]
+    const review = spot && !(spot.phase === 'review' && spot.entries.some(fixStopped)) ? spot : null
     const start = fixStarts[app.id]
     const blocked = lifecycle.key === 'conflict'
     const state = start && start !== 'starting' && !review ? { kind: 'failed', text: start, label: 'Try again' } : updateState({
@@ -2945,6 +2952,7 @@ export default function App({ appId, token }) {
     else updateBatchRef.current?.decide(entry.item.id, decision)
   }
   const confirmUpdates = () => {
+    if (updateFlow?.entries.some(needsQuestion)) return
     setSelfStep(step => (step && step.decision !== 'skipped' ? { ...step, confirmed: true } : step))
     void updateBatchRef.current?.confirm()
   }
@@ -3108,6 +3116,12 @@ export default function App({ appId, token }) {
       icon: <IconBox item={{ ...item, installed_icon_url: installedIconUrl(lifecycleById.get(item.id).installedApp) }} token={token} />,
     })),
   ]
+  // What the last check knows: apps it called current, and those it could not
+  // look at. Apps with no source of updates count as neither.
+  const libraryChecked = useMemo(() => {
+    const checks = sourceBackedInstalledApps(libraryInstalledItems.map(item => lifecycleById.get(item.id)?.installedApp)).map(app => updateChecks[app.id])
+    return { count: checks.filter(check => check?.available === false).length, unchecked: checks.filter(check => typeof check?.available !== 'boolean').length, checking: !initialChecksSettled }
+  }, [libraryInstalledItems, lifecycleById, updateChecks, initialChecksSettled])
   const lastCheckedAt = useMemo(() => Object.values(updateChecks || {})
     .map(check => check?.checkedAt).filter(Boolean).sort().pop() || null, [updateChecks])
   const libraryPublished = useMemo(() => publishedEntries(installed, publicationStates, publicationListings), [installed, publicationStates, publicationListings])
@@ -3887,7 +3901,7 @@ export default function App({ appId, token }) {
                     <UpdateFlow review={updateFlow} agentReviewing={agentReviewingUpdate} token={token} phone={phone}
                       onTone={setUpdateTone} onDecide={decideUpdate} onConfirm={confirmUpdates} onClose={closeUpdateFlow}
                       onRetry={retryUpdate} onAcceptHistory={acceptHistory} onPlaying={setFlowPlaying}
-                      onFix={entry => (entry.store ? selfUpdate.resolve() : updateBatchRef.current?.fix(entry.prepared.installedApp.id))}
+                      onFix={entry => (entry.store ? selfUpdate.resolve() : updateBatchRef.current?.fix(entry.prepared.installedApp.id, { again: true }))}
                       onAskAgent={entries => (entries[0].status === 'failed'
                         ? handleAskAgentAboutError(entries[0].item, entries[0].error, entries[0].prepared?.preview || null) : handleAgentUpdateReview(entries))}
                       onOpenBatch={handleOpenRunningBatch} onOpenFix={openFix} />
@@ -3897,7 +3911,7 @@ export default function App({ appId, token }) {
                       disabled={updatesDisabled} openId={highlightedItemId}
                       onUpdateAll={handleUpdateAll}
                       batches={updateBatches} onOpenBatch={openStoredUpdateBatch} onOpenFix={openFix}
-                      allSet={{ count: libraryInstalledItems.length, checkedAt: lastCheckedAt }} />
+                      allSet={{ ...libraryChecked, checkedAt: lastCheckedAt }} />
                   )) : null}
                   {libraryHomeOpen || (showLibraryTabs && libraryTab === 'update') ? null : <CatalogList
                     libraryTab={tab === 'library' ? libraryTab : null}

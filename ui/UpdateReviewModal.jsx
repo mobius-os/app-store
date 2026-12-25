@@ -1,8 +1,8 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown, ChevronRight } from '@openai/apps-sdk-ui/components/Icon'
 import { loadUpdateAgentChoices, visibleUpdateAgentChoices } from '../api.js'
-import { accessRowsAskMore, capabilityDiffNeedsReview, storeDisplayName } from '../domain.js'
-import { FINISHED_ENTRY_STATUSES, failedEntryActions, historyRestartReviewed, offersNewHistory, updateBatchBusy } from '../update-batch.js'
+import { storeDisplayName } from '../domain.js'
+import { FINISHED_ENTRY_STATUSES, failedEntryActions, historyRestartReviewed, needsQuestion, offersNewHistory, updateBatchBusy, wantsMoreAccess } from '../update-batch.js'
 import { parseUnifiedDiff } from './diff/parseUnifiedDiff.js'
 import FileDiffList from './diff/FileDiffList.jsx'
 import { CapabilityContract, accessQuestion, capabilityChangeRows } from './CapabilityContract.jsx'
@@ -116,8 +116,6 @@ export function UpdateAgentChooser({ token, title, onStart, onCancel }) {
 // Store's own update; leaving the page never cancels server work.
 
 const accessOf = entry => entry.prepared?.capabilityReview?.preview
-const wantsMoreAccess = entry => entry.widens === true || capabilityDiffNeedsReview(accessOf(entry)?.capability_diff) || accessRowsAskMore(accessOf(entry))
-export const needsQuestion = entry => entry.status === 'ready' && !entry.decision && wantsMoreAccess(entry)
 // Access that changes at all, also where nothing more is asked for.
 const accessDiffers = entry => {
   const diff = accessOf(entry)?.capability_diff
@@ -128,8 +126,9 @@ const accessDiffers = entry => {
 // own answer afterwards.
 const takesPart = entry => entry.decision !== 'skipped' && entry.status !== 'history_restart'
 const isFinished = entry => FINISHED_ENTRY_STATUSES.includes(entry.status)
-// Blocked by the owner's own changes, and Möbius is already on it.
-const isFixing = (entry, phase) => entry.status === 'conflict' && (!!entry.resolver || phase === 'resolving')
+// Blocked by the owner's own changes, or failed, and Möbius is already on it.
+const isFixing = (entry, phase) => (entry.status === 'conflict' && (!!entry.resolver || phase === 'resolving'))
+  || (entry.status === 'failed' && !!entry.fix?.failure)
 
 // What the page shows now: the step, and the app in the middle (if any).
 export function updateFlowStep({ entries = [], phase = 'review', error = '', batchId = null, applied = false }) {
@@ -140,10 +139,11 @@ export function updateFlowStep({ entries = [], phase = 'review', error = '', bat
   const waiting = entries.some(entry => entry.status === 'ready' && entry.decision !== 'skipped')
   const results = entries.some(entry => entry.status === 'updated') || applied || (!!batchId && !waiting)
   const fixing = entries.filter(entry => isFixing(entry, phase))
-  const problems = entries.filter(entry => entry.status === 'failed' || entry.status === 'history_restart' || (entry.status === 'conflict' && !isFixing(entry, phase)))
-  if (error && (waiting || (!results && !problems.length))) return { step: 'stopped', focus: null }
+  const problems = entries.filter(entry => ['failed', 'history_restart', 'conflict'].includes(entry.status) && !isFixing(entry, phase))
+  // A question comes before "Try again", which would send its app along.
   const question = entries.find(needsQuestion)
   if (question) return { step: 'ask', focus: question.item.id }
+  if (error && (waiting || (!results && !problems.length))) return { step: 'stopped', focus: null }
   if (waiting) return { step: 'ready', focus: null }
   const alone = list => (list.length === 1 ? list[0].item.id : null)
   if (problems.length) return { step: 'problem', focus: alone(problems) }
@@ -385,7 +385,15 @@ function UpdateDetails({ entry, token }) {
 }
 
 export const FIXING_TITLE = 'Möbius is working on it'
-export const FIXING_TEXT = 'You changed this app yourself, so Möbius is fitting the update around your changes. Your version keeps working until it’s done.'
+// Why Möbius is at work on these updates: the owner's own changes, or an
+// update that did not go through.
+export function fixingReason(fixes, subject = '') {
+  const many = fixes.length > 1
+  const failed = fixes.filter(fix => fix?.failure).length
+  if (!failed) return `You changed ${subject || (many ? 'these apps' : 'this app')} yourself, so Möbius is fitting the ${many ? 'updates' : 'update'} around your changes.`
+  if (failed === fixes.length) return `${subject ? `${subject} didn’t update` : many ? 'These updates didn’t go through' : 'This update didn’t go through'}, so Möbius is finding out why and fixing it.`
+  return 'These updates need some extra work, so Möbius is finishing them for you.'
+}
 // It stopped at something only the owner can decide.
 export const ASKING_TITLE = 'Möbius needs your answer'
 export const ASKING_TEXT = 'It has a question about this update and waits for you. Your version keeps working meanwhile.'
@@ -615,8 +623,7 @@ export function UpdateFlow({
       const chat = fixing.find(entry => entry.fix?.chatId)?.fix
       return {
         say: <Say titleRef={titleRef} working title={FIXING_TITLE} note={rest}>
-          <p>{fixing.length === 1 ? `You changed ${appName(fixing[0])} yourself, so Möbius is fitting the update around your changes.`
-            : `You changed ${list(fixing.map(appName))} yourself, so Möbius is fitting the updates around your changes.`}</p>
+          <p>{fixingReason(fixing.map(entry => entry.fix), list(fixing.map(appName)))}</p>
           <p className="is-why">Your {fixing.length === 1 ? 'version keeps' : 'versions keep'} working until it’s done. If Möbius has a question, it waits in the chat.</p>
         </Say>,
         actions: <>{chat ? <Quiet onClick={() => onOpenFix(chat)}>See chat</Quiet> : null}<Main onClick={onClose}>Done</Main></>,
@@ -705,7 +712,7 @@ export function UpdateNote({ name, state, fix = null, inRow = false, disabled = 
     <div className="st-up-note is-fixing" role="status">
       <b>{fix?.asking ? ASKING_TITLE : FIXING_TITLE}{fix?.at && !fix.asking ? <i>{workingFor(fix.at)}</i> : null}</b>
       {fix?.asking ? null : <WorkingLines />}
-      <p>{fix?.asking ? ASKING_TEXT : FIXING_TEXT}</p>
+      <p>{fix?.asking ? ASKING_TEXT : `${fixingReason([fix])} Your version keeps working until it’s done.`}</p>
       {fix?.chatId ? <div className="st-flow-actions"><FixChatButton name={name} fix={fix} onOpen={onOpenFix} className="st-flow-quiet" /></div> : null}
     </div>
   )

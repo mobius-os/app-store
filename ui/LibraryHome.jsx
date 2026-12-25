@@ -14,7 +14,7 @@ import { listingHero } from './Spotlight.jsx'
 import { SectionHead } from './StoreSections.jsx'
 import { SharedAccessRemoved } from './PrivateInvites.jsx'
 import { FixChatButton, UpdateButton, WorkingLines, workingFor } from './LibraryActions.jsx'
-import { ASKING_TITLE, FIXING_TITLE, UpdateNote, rememberIcons } from './UpdateReviewModal.jsx'
+import { ASKING_TITLE, FIXING_TITLE, UpdateNote, fixingReason, rememberIcons } from './UpdateReviewModal.jsx'
 import { sharedByText } from '../private-sharing.js'
 import { offersNewHistory } from '../update-batch.js'
 
@@ -437,7 +437,7 @@ export function LibraryUpdates({
         </>
       ) : fixing.length ? null : <LibraryAllSet {...allSet} />}
       <FixingList id="st-up-fixing" as={Heading} title={FIXING_TITLE} rows={working} onOpenFix={onOpenFix}
-        text={`You changed ${working.length === 1 ? 'this app' : 'these apps'} yourself, so Möbius is fitting the ${working.length === 1 ? 'update' : 'updates'} around your changes. If it has a question, it waits in the chat.`} />
+        text={`${fixingReason(working.map(row => row.fix))} If it has a question, it waits in the chat.`} />
     </div>
   )
 }
@@ -662,15 +662,25 @@ function sinceText(value, now = Date.now()) {
   return new Date(now).toDateString() === date.toDateString() ? `checked today at ${time}` : `checked ${date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`
 }
 
-// No update is waiting: say so, calmly, with the real count and the real time
-// of the last check.
-function LibraryAllSet({ count, checkedAt }) {
+// No update is waiting: say so, calmly, with the real time of the last check.
+// `count` is only the apps that check called up to date; `unchecked` are the
+// ones it could not look at, so nothing is claimed about them.
+export function LibraryAllSet({ count, unchecked = 0, checking = false, checkedAt }) {
   const since = sinceText(checkedAt)
+  if (checking) return <section className="st-lib-allset" aria-label="Updates"><h2>Checking for updates</h2></section>
+  const missed = unchecked === 1 ? '1 app couldn’t be checked' : `${unchecked} apps couldn’t be checked`
+  if (unchecked && !count) return (
+    <section className="st-lib-allset" aria-label="Updates">
+      <h2>Couldn’t check for updates</h2>
+      <p>{missed}. The Store tries again by itself.</p>
+    </section>
+  )
   return (
     <section className="st-lib-allset" aria-label="Updates">
       <Check className="st-flow-mark" width={44} height={44} aria-hidden="true" />
-      <h2>You’re all set</h2>
-      <p>{count === 1 ? '1 app is up to date' : `All ${count} apps are up to date`}{since ? ` · ${since}` : ''}</p>
+      <h2>{unchecked ? 'No updates found' : 'You’re all set'}</h2>
+      {count ? <p>{count === 1 ? '1 app is up to date' : `${unchecked ? '' : 'All '}${count} apps are up to date`}{since ? ` · ${since}` : ''}</p> : null}
+      {unchecked ? <p>{missed}</p> : null}
     </section>
   )
 }

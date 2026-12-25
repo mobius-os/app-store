@@ -1,4 +1,4 @@
-import { hasAccessRows, historyRestartOf } from './domain.js'
+import { accessRowsAskMore, capabilityDiffNeedsReview, hasAccessRows, historyRestartOf } from './domain.js'
 import { sleep } from './sleep.js'
 
 // Reviewed "Update all" runs on the server. The Store checks every candidate,
@@ -105,6 +105,14 @@ export function failedEntryActions(entry) {
 // An app waiting for that acceptance, offered by the check or by a refusal.
 export const offersNewHistory = entry => entry?.status === 'history_restart' || failedEntryActions(entry).acceptHistory
 
+export function wantsMoreAccess(entry) {
+  const access = entry.prepared?.capabilityReview?.preview
+  return entry.widens === true || capabilityDiffNeedsReview(access?.capability_diff) || accessRowsAskMore(access)
+}
+
+// A checked release that asks for more access waits for the owner's answer.
+export const needsQuestion = entry => entry.status === 'ready' && !entry.decision && wantsMoreAccess(entry)
+
 // Whether the owner can accept this entry's restarted history now: its
 // reviewed release is still in hand. Without that release, accepting starts
 // with a fresh check.
@@ -191,6 +199,7 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
     state = { ...state, ...patch }
     if (!disposed) onChange?.(state)
   }
+  const hasReady = () => state.entries.some(entry => entry.status === 'ready' && entry.decision !== 'skipped')
   const idle = () => !disposed && state.phase === 'review'
   // The installed app id once known; a check that failed before matching an
   // installed app keeps its catalog item id (often a string such as 'voice').
@@ -314,12 +323,13 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
       if (!entry || seen.has(appId(entry))) return false
       seen.add(appId(entry)); return true
     })] })
-    if (!state.entries.some(entry => entry.status === 'ready')) await fixBlocked()
+    if (!hasReady()) await fixBlocked()
   }
   async function confirm() {
     if (!idle()) return
     const approved = state.entries.filter(entry => entry.status === 'ready' && entry.decision !== 'skipped')
-    if (!approved.length) return
+    // Wider access is never confirmed along with the rest: each has its own yes.
+    if (!approved.length || approved.some(needsQuestion)) return
     // Known missing batch routes go straight to the per-app fallback. Posting
     // first would show "Starting", and a close then would leave the fallback
     // running in a dialog nobody can reopen.
@@ -401,9 +411,9 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
     }
     await Promise.resolve().then(refresh).then(result => { if (!result) refreshFailed() }).catch(refreshFailed)
   }
-  async function fix(ids) {
+  async function fix(ids, { again = false } = {}) {
     if (!idle()) return
-    const blocked = state.entries.filter(entry => entry.status === 'conflict' && !entry.resolver && ids.includes(appId(entry)))
+    const blocked = state.entries.filter(entry => entry.status === 'conflict' && (again || !entry.resolver) && ids.includes(appId(entry)))
     if (!blocked.length) return
     emit({ phase: 'resolving' })
     const { started, failed } = await startFixes(blocked.map(appId), resolve)
@@ -425,6 +435,8 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
     decide(itemId, decision) {
       if (!idle()) return
       emit({ entries: state.entries.map(entry => entry.item.id === itemId && entry.status === 'ready' ? { ...entry, decision } : entry) })
+      // Nothing is left to confirm: the blocked ones need not wait for it.
+      if (decision === 'skipped' && !hasReady()) void fixBlocked()
     },
     recover(snapshot) {
       mergeSnapshot(snapshot)
@@ -494,7 +506,8 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
       asked = true
       await applyEach([entry], { acceptHistoryRestart: true })
     },
-    fix(id) { return fix([Number(id)]) },
+    // `again`: an earlier fix stopped before it finished.
+    fix(id, options) { return fix([Number(id)], options) },
     // A fix finishes on its own. The shared update check is the authority on
     // whether that app is now current.
     reconcile(checks) {
