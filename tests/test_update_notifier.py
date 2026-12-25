@@ -481,6 +481,15 @@ class LibraryUpdatesTests(unittest.TestCase):
     self.assertEqual(platform.badge["count"], 1)
     self.assertEqual(platform.sent, [])
 
+  def test_a_set_that_changed_since_todays_push_waits_for_the_next_day(self):
+    platform = FakeMoebius([installed(7, "Notes")], {7: READY})
+    for day, digest, pushes in (("01", "a", 1), ("01", "b", 1), ("02", "b", 2), ("03", "b", 2)):
+      platform.checks[7] = {**READY, "candidate_source_digest": digest}
+      with mock.patch.object(notifier.time, "strftime", return_value=f"2026-01-{day}"):
+        platform.run()
+      self.assertEqual(len(platform.sent), pushes, f"day {day}, set {digest}")
+      self.assertEqual(platform.badge["count"], 1)
+
   def test_a_moebius_without_badges_still_gets_the_push(self):
     error = urllib.error.HTTPError("/api/apps/39/badge", 404, "Not Found", {}, None)
     platform = FakeMoebius([installed(7, "Atlas")], {7: READY}, badge_error=error).run()
