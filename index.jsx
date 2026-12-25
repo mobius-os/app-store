@@ -10,17 +10,16 @@ import { useStoredList } from './stored-list.js'
 // source_files; the multi-file installer fetches each path and Rolldown bundles
 // from this entry, resolving the relative imports below at compile time.
 //
-//   constants.js  — curated catalog, self-update constants, trusted hosts,
+//   constants.js  — self-update constants, categories, trusted hosts,
 //                    and permission explanation tables
 //   theme.js      — the single app stylesheet (CSS)
 //   domain.js     — pure + DOM-level URL, version, schedule, and update-message logic
-//   api.js        — catalog fetch, install/update, app list, and chat API helpers
+//   api.js        — app listings, install/update, app list, and chat API helpers
 //   ui/*.jsx      — one React component per file
 //
 // Only App lives here: it owns top-level catalog/install/navigation state and
 // mounts marketplace browsing, publishing, app details, update review, and toast.
 import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react'
-import { CATALOG, CATALOG_URL } from './constants.js'
 import { CSS } from './theme.js'
 import {
   buildUpdateFailureMessage,
@@ -53,7 +52,6 @@ import {
   filterCatalog,
   findInstalled,
   isSystemCatalogItem,
-  mergeCatalogEntries,
   needsYouReason as libraryNeedsReason,
   storeCategory,
   storeDisplayName,
@@ -78,12 +76,9 @@ import {
   resolveCatalogItemIntent,
   setInstalledMatchViewer,
   sourceBackedInstalledApps,
-  needsLiveManifestFirst,
-  showsSnapshotManifest,
   sortCatalogForDisplay,
   storeListingLink,
   updateCandidateUrlsByInstalledId,
-  installedCatalogItemId,
   installedCommunityListingLookups,
   resolveInstalledCommunityListings,
   mergeInstalledCommunityListings,
@@ -102,12 +97,13 @@ import {
   loadUpdateBatches,
   loadUpdateBatch,
   watchUpdateBatch,
-  fetchCatalog,
   fetchManifest,
   fetchUninstalledApps,
   fetchUpdateCheck,
   hasConnectedProvider,
   installApp,
+  loadOfficialApps,
+  savedOfficialApps,
   loadCommunityApps,
   loadCommunityApp,
   loadCommunityReviews,
@@ -124,6 +120,7 @@ import {
   loadUpdateCandidatePreview,
   findPublishedSource,
   publishLocalAppToGithub,
+  announceReviewWhenDecided,
   publishEditorialSpotlight,
   registerCommunityRevision,
   saveCommunityReview,
@@ -188,7 +185,6 @@ export {
   catalogUpdateItemForInstalled,
   canonicalIdentityKey,
   CARD_DESCRIPTION_LIMIT,
-  catalogAudience,
   catalogCardDescription,
   catalogCategory,
   catalogKind,
@@ -213,7 +209,6 @@ export {
   filterCatalog,
   findInstalled,
   isSystemCatalogItem,
-  mergeCatalogEntries,
   mergeCommunityCatalog,
   mergeOfficialCommunityFeedback,
   otherInstalledCatalogItems,
@@ -230,8 +225,6 @@ export {
   isTrustedHost,
   scheduleSummary,
   sourceBackedInstalledApps,
-  needsLiveManifestFirst,
-  showsSnapshotManifest,
   sortCatalogForDisplay,
   updateBatchDisposition,
   updateCandidateUrlsByInstalledId,
@@ -239,7 +232,6 @@ export {
 } from './domain.js'
 export { STORE_VERSION } from './constants.js'
 export {
-  fetchCatalog,
   fetchManifest,
   fetchUpdateCheck,
   installApp,
@@ -266,13 +258,10 @@ export {
 } from './api.js'
 export { capabilityChangeRows, capabilityRows, changedCapabilityPaths } from './ui/CapabilityContract.jsx'
 export { appIcon, installedIconUrl } from './ui/IconBox.jsx'
-export { catalogAssetFilename, catalogAssetUrl, storeAssetSource, storeAssetUrl } from './ui/StoreImage.jsx'
+export { storeAssetSource, storeAssetUrl } from './ui/StoreImage.jsx'
 export { createPublicationPreviewGate } from './ui/PublisherTab.jsx'
 
-// Snapshot-less catalogs (catalog.json is now a pure discovery index) hydrate
-// every entry's manifest from its repo on open — ~16 fetches — so a 3-wide pool
-// left first paint needlessly slow. 6 keeps concurrency modest against the raw
-// CDN while roughly halving the hydrate wall time.
+// How many installed apps have their manifest read, or their update checked, at once.
 const MANIFEST_FETCH_CONCURRENCY = 6
 const DISCOVERY_TABS = new Set(['browse', 'apps', 'games', 'search'])
 // Bottom-bar icons for phones; the same sections as the header tabs. The SDK
@@ -293,7 +282,7 @@ const COMMUNITY_BROWSE_WINDOW = 96
 // Discover holds its shelves for the first browse window so they do not
 // reshuffle, but never longer than this: a slow or stalled registry (its proxy
 // waits up to 45 s a page) must not keep the landing page blank. After the cap
-// the bundled shelves show and shared listings join them when they arrive.
+// the saved shelves show and shared listings join them when they arrive.
 const COMMUNITY_SETTLE_CAP_MS = 4_000
 const SAVED_KEY = 'saved.json'
 const cleanSavedIds = value => (Array.isArray(value)
@@ -534,9 +523,8 @@ export default function App({ appId, token }) {
   }))
   const [categorySort, setCategorySort] = useState('top')
   const [creatorFilter, setCreatorFilter] = useState({ name: '', value: 'all' })
-  const [catalog, setCatalog] = useState(() =>
-    CATALOG.map(c => ({ ...c, manifest: c.manifest || null, error: null }))
-  )
+  // Möbius's own apps: the copy this device kept, until the registry answers.
+  const [catalog, setCatalog] = useState(savedOfficialApps)
   const [communityCatalog, setCommunityCatalog] = useState([])
   const [communityRankings, setCommunityRankings] = useState({})
   const [communityError, setCommunityError] = useState('')
@@ -578,7 +566,7 @@ export default function App({ appId, token }) {
   // Retry an old interrupted install receipt once when its detail opens.
   const communityReceiptAttemptsRef = useRef(new Set())
   const [otherInstalledCatalog, setOtherInstalledCatalog] = useState([])
-  // Mirror of the hydrated curated catalog for foreground cleanup. Keeping it
+  // Mirror of the official apps for foreground cleanup. Keeping it
   // out of the refresh callback's dependencies avoids rebinding browser event
   // listeners after every manifest refresh.
   const catalogRef = useRef(catalog)
@@ -949,112 +937,58 @@ export default function App({ appId, token }) {
     return read
   }, [token, refreshUpdateChecks, libraryUpdates])
 
-  // Initial fetch: catalog manifests + installed apps.
+  // A failed read keeps the saved copy.
+  const refreshOfficialApps = useCallback(async () => {
+    const official = await loadOfficialApps(token).catch(() => null)
+    setCatalogLoadError(!official)
+    if (!official) return
+    catalogRef.current = official
+    setCatalog(official)
+    // An app page opened from the saved copy takes the listing in place.
+    const listed = new Map(official.map(({ id, manifest, picture_base }) => [id, { manifest, picture_base }]))
+    setDetail(current => listed.has(current?.id) ? { ...current, ...listed.get(current.id) } : current)
+  }, [token])
+
+  // Initial fetch: Möbius's own apps + installed apps.
   // Every await is guarded so a single failing network call can't leave the
   // grid stuck on the skeleton: loadInstalledApps rejects (not just returns
-  // []) on a transport-level error, and the per-manifest hydrate already
-  // catches per-item — so the only thing that could strand loadingCatalog
-  // is an unguarded reject. The finally clears the skeleton unconditionally.
+  // []) on a transport-level error. The finally clears it unconditionally.
   useEffect(() => {
     let cancelled = false
     setInitialChecksSettled(false)
     setInitialProviderSettled(false)
     async function load() {
       try {
-        // Start the dynamic registry immediately, but do not put it on the
-        // first-paint critical path. The baked snapshot catalog is already a
-        // complete, usable floor; only the installed-app list may delay the
-        // initial cards. Provider setup status decorates actions after paint
-        // and must not hold the whole catalog behind its retry path.
-        const remoteCatalogPromise = fetchCatalog(CATALOG_URL, token)
-          .catch(() => null)
+        // Start the registry read immediately, but keep it off the first-paint
+        // path: the saved copy is complete and usable, so only the installed-app
+        // list may delay the initial cards. Provider setup status decorates
+        // actions after paint and must not hold the whole catalog behind its
+        // retry path.
+        const officialPromise = refreshOfficialApps()
         const providerStatusPromise = loadProviderStatus(token)
-        const apps = await refreshInstalled() || []
+        await refreshInstalled()
         if (cancelled) return
         setSetupCompletions(readSetupCompletions())
         setSystemSetupComplete(readSystemSetupReady())
-        if (CATALOG.every((entry) => entry.manifest)) {
-          setLoadingCatalog(false)
-        }
+        if (catalogRef.current.length) setLoadingCatalog(false)
         providerStatusPromise.then((nextProviderStatus) => {
           if (cancelled) return
           if (nextProviderStatus) setProviderStatus(nextProviderStatus)
           setInitialProviderSettled(true)
         })
-        // Resolve the catalog SOURCE by MERGING the web registry (catalog.json,
-        // fetched via the proxy) OVER the baked CATALOG — never replacing it.
-        // Baked is the floor: an app in the baked list can never vanish because
-        // the registry is stale/partial (which would drop it from Browse + its
-        // update/rehydrate flows). The registry overrides a known app's URL
-        // fields and can ADD new apps. This is what lets a newly-published app
-        // appear without a store-app redeploy — appending it to catalog.json on
-        // main is enough. On fetch failure /
-        // empty result, the baked CATALOG carries the store untouched.
-        const remote = await remoteCatalogPromise
+        await officialPromise
         if (cancelled) return
-        setCatalogLoadError(remote === null)
-        const entries = mergeCatalogEntries(CATALOG, remote?.apps)
-        // A baked manifest gives every discovery card a fast first paint, but
-        // it must not freeze a listing at the last Store release. Installed
-        // apps refresh here, before the startup source check; every other
-        // listing refreshes in the background once the catalog has settled.
-        const hydrated = await mapWithConcurrency(
-          entries,
-          MANIFEST_FETCH_CONCURRENCY,
-          async (c) => {
-            if (!needsLiveManifestFirst(c, apps)) {
-              return { ...c, error: null }
-            }
-            try {
-              const manifest = await fetchManifest(c.manifest_url, token)
-              return { ...c, manifest, error: null }
-            } catch (e) {
-              // A failed live read keeps the baked manifest: the card stays as
-              // it painted. Only an entry with nothing to show reports it.
-              // The trade-off: a permanent failure (a 404 for a moved or
-              // deleted repository) is not shown here either. For an installed
-              // app the update check still reports its source; installing a
-              // listing reports the failure when it fetches the release.
-              return c.manifest
-                ? { ...c, error: null }
-                : { ...c, manifest: null, error: e.message || String(e) }
-            }
-          },
-        )
-        if (cancelled) return
-        catalogRef.current = hydrated
         catalogReadyRef.current = true
-        setCatalog(hydrated)
         lastUpdateCheckRef.current = Date.now()
         // Always run the startup check with the live catalog and a fresh
         // installed list, even if an event superseded the first-paint read.
         void refreshInstalled({ checkAll: true })
-        void refreshSnapshotListings(entries.filter((c) => !needsLiveManifestFirst(c, apps)))
       } finally {
         if (!cancelled) {
           setLoadingCatalog(false)
           setCatalogHydrated(true)
         }
       }
-    }
-    // Replace each remaining snapshot with its live manifest in one commit, so
-    // the grid re-renders once; an open detail page takes it in place. A
-    // failed read keeps the snapshot, which the detail view labels as cached.
-    async function refreshSnapshotListings(listings) {
-      const live = new Map()
-      await mapWithConcurrency(listings, MANIFEST_FETCH_CONCURRENCY, async (c) => {
-        try {
-          live.set(c.id, await fetchManifest(c.manifest_url, token))
-        } catch {
-          // Keep the snapshot; the next Store open tries again.
-        }
-      })
-      if (cancelled || live.size === 0) return
-      const withLive = (c) => (
-        c && live.has(c.id) && showsSnapshotManifest(c) ? { ...c, manifest: live.get(c.id) } : c
-      )
-      setCatalog((current) => current.map(withLive))
-      setDetail(withLive)
     }
     load()
     return () => {
@@ -1069,7 +1003,7 @@ export default function App({ appId, token }) {
       pendingCheckIdsRef.current.clear()
       fullCheckPendingRef.current = false
     }
-  }, [appId, token, refreshInstalled])
+  }, [appId, token, refreshInstalled, refreshOfficialApps])
 
   // Reflection counts real opens from app_ready, so it fires once the first
   // usable catalog has painted, not after the background registry refresh,
@@ -1227,12 +1161,21 @@ export default function App({ appId, token }) {
   }, [openCategory, communityHasMore, communityReads, token])
   const wholeCategory = openCategory && communityHasMore && categoryListings.id === openCategory ? categoryListings.items : null
 
+  // Our own apps could not be read and this device has no saved copy of them,
+  // so one that is missing is unknown, not gone.
+  const officialUnread = catalogLoadError && !catalog.length
+  // Nothing from the Store at all: say so, rather than fill Discover with the
+  // apps installed here.
+  const storeUnreachable = discoveryTab && !query.trim() && officialUnread && !communityCatalog.length
+
   const refreshCommunityRef = useRef(refreshCommunity)
   useLayoutEffect(() => { refreshCommunityRef.current = refreshCommunity }, [refreshCommunity])
   useEffect(() => {
-    if (!DISCOVERY_TABS.has(tab)) return undefined
-    return watchCatalogFreshness(() => refreshCommunityRef.current({ background: true }))
-  }, [discoveryTab])
+    return watchCatalogFreshness(() => {
+      if (discoveryTab) refreshCommunityRef.current({ background: true })
+      if (!catalogRef.current.length) refreshOfficialApps()
+    })
+  }, [discoveryTab, refreshOfficialApps])
 
 
   const refreshGithubIdentity = useCallback(async () => {
@@ -1284,6 +1227,7 @@ export default function App({ appId, token }) {
     try {
       const result = await registerCommunityRevision(token, release)
       const listed = result?.app || result
+      if (listed?.status === 'in_review') void announceReviewWhenDecided(token, appId)
       setPublication({
         ...listed,
         name: listed?.manifest?.name || release.repository,
@@ -1302,7 +1246,7 @@ export default function App({ appId, token }) {
     } finally {
       setPublishingId(null)
     }
-  }, [publishingId, refreshCommunity, refreshPublicationStates, token])
+  }, [appId, publishingId, refreshCommunity, refreshPublicationStates, token])
 
   const handlePublishLocal = useCallback(async (localAppId, repositoryName, reviewedCommit = '') => {
     if (publishingId) return false
@@ -1312,6 +1256,7 @@ export default function App({ appId, token }) {
     try {
       const result = await publishLocalAppToGithub(token, localAppId, repositoryName)
       const listed = result?.app || result
+      if (listed?.status === 'in_review') void announceReviewWhenDecided(token, appId)
       setPublication({
         ...listed,
         name: listed?.manifest?.name || repositoryName,
@@ -1331,25 +1276,19 @@ export default function App({ appId, token }) {
     } finally {
       setPublishingId(null)
     }
-  }, [githubIdentity, publishingId, refreshCommunity, refreshPublicationStates, token])
+  }, [appId, githubIdentity, publishingId, refreshCommunity, refreshPublicationStates, token])
 
   const updateCommunityFeedback = useCallback((communityId, updater) => {
-    const update = (items) => items.map((item) => (
-      item.community?.id === communityId
-        ? { ...item, community: updater(item.community) }
-        : item
-    ))
+    const updateItem = (item) => {
+      if (communityFeedbackOf(item)?.id !== communityId) return item
+      const key = item.community_feedback ? 'community_feedback' : 'community'
+      return { ...item, [key]: updater(item[key]) }
+    }
+    const update = (items) => items.map(updateItem)
+    setCatalog(update)
     setCommunityCatalog(update)
     setCategoryListings((listing) => ({ ...listing, items: update(listing.items) }))
-    setDetail((item) => {
-      if (item?.community?.id === communityId) {
-        return { ...item, community: updater(item.community) }
-      }
-      if (item?.community_feedback?.id === communityId) {
-        return { ...item, community_feedback: updater(item.community_feedback) }
-      }
-      return item
-    })
+    setDetail(updateItem)
   }, [])
 
   // A listing's review eligibility for this owner. The return from Settings
@@ -1613,25 +1552,6 @@ export default function App({ appId, token }) {
       window.removeEventListener('pageshow', onForeground)
     }
   }, [refreshInstalled, refreshSetupState])
-
-  // Re-fetch a single catalog manifest. Wired into CatalogCard's
-  // "Try again" affordance — replaces the previous behavior where a
-  // failed manifest stayed dead until the whole app reloaded.
-  const retryCatalogItem = useCallback(async (item) => {
-    setCatalog(prev => prev.map(c =>
-      c.id === item.id ? { ...c, manifest: null, error: null, _retrying: true } : c
-    ))
-    try {
-      const manifest = await fetchManifest(item.manifest_url, token)
-      setCatalog(prev => prev.map(c =>
-        c.id === item.id ? { ...c, manifest, error: null, _retrying: false } : c
-      ))
-    } catch (e) {
-      setCatalog(prev => prev.map(c =>
-        c.id === item.id ? { ...c, manifest: null, error: e.message || String(e), _retrying: false } : c
-      ))
-    }
-  }, [token])
 
   // Wire the moebius:open-app postMessage with a toast fallback for
   // the (defensive) standalone case. The shell handler validates the
@@ -2600,8 +2520,24 @@ export default function App({ appId, token }) {
     }
   }, [detail, activeCollection])
 
-  // Back from a Library route returns an app page to where it was scrolled.
   const detailOpen = Boolean(detail)
+  // On an app page the cover runs up behind the header (the title bar on a
+  // phone), so the page needs to know how tall it is. See "Header over the
+  // cover" in theme.js.
+  const headerRef = useRef(null)
+  const [headerOver, setHeaderOver] = useState(null)
+  useLayoutEffect(() => {
+    const header = headerRef.current
+    if (!detailOpen || !header) return undefined
+    const measure = () => header.parentElement.style.setProperty('--st-head', `${header.offsetHeight}px`)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(header)
+    return () => observer.disconnect()
+  }, [detailOpen, phone, barsHidden])
+  const overCover = detail ? headerOver || 'page' : undefined
+
+  // Back from a Library route returns an app page to where it was scrolled.
   useLayoutEffect(() => {
     if (!detailOpen || detailReturnScrollRef.current == null) return
     const scroller = document.querySelector('.st-scroll.is-detail')
@@ -2644,9 +2580,9 @@ export default function App({ appId, token }) {
   // Discover, Apps, Games or Search.
   const discoveryCatalog = useMemo(() => {
     const listedAppIds = new Set(listedCatalog.map(item => findInstalled(installed, item)?.id))
-    const privateItemIds = new Set([...privateSharing.sharedBy.keys()].map(installedCatalogItemId))
+    const privateAppIds = new Set([...privateSharing.sharedBy.keys()].map(String))
     return dedupeCatalogDiscovery(displayCatalog.filter(item => (
-      !privateItemIds.has(item.id)
+      !privateAppIds.has(String(item.installed_app_id))
       && (item.collection !== 'other-installed' || !listedAppIds.has(findInstalled(installed, item)?.id))
     )))
   }, [displayCatalog, installed, listedCatalog, privateSharing.sharedBy])
@@ -3038,8 +2974,8 @@ export default function App({ appId, token }) {
   const [savedLookups, setSavedLookups] = useState({})
   const savedReadsRef = useRef(new Set())
   const savedApps = useMemo(
-    () => resolveSavedApps(savedIds, displayCatalog, savedLookups, { catalogHydrated }),
-    [savedIds, displayCatalog, savedLookups, catalogHydrated],
+    () => resolveSavedApps(savedIds, displayCatalog, savedLookups, { catalogHydrated, unreachable: officialUnread }),
+    [savedIds, displayCatalog, savedLookups, catalogHydrated, officialUnread],
   )
   useEffect(() => {
     if (!savedOpen) return
@@ -3053,7 +2989,7 @@ export default function App({ appId, token }) {
       if (savedReadsRef.current.has(id)) continue
       savedReadsRef.current.add(id)
       loadCommunityApp(token, id.slice('community:'.length))
-        .then((row) => communityCatalogItems([row]).find((item) => item.id === id) || 'gone',
+        .then((row) => communityCatalogItems([row])[0] || 'gone',
           (error) => error?.status === 404 ? 'gone' : 'failed')
         .then((result) => {
           savedReadsRef.current.delete(id)
@@ -3272,8 +3208,8 @@ export default function App({ appId, token }) {
   }, [intentDestination, tab, category, shelfCategories, query, activeCollection, detail?.id, libraryHighlight?.itemId])
 
   const destinationResolution = useMemo(() =>
-    resolveCatalogItemIntent(displayCatalog, intentDestination?.itemId, installed),
-  [displayCatalog, intentDestination?.itemId, installed])
+    resolveCatalogItemIntent(displayCatalog, intentDestination?.itemId, installed, { unreachable: officialUnread }),
+  [displayCatalog, intentDestination?.itemId, installed, officialUnread])
 
   useEffect(() => {
     // An intent is a one-shot command. Metadata refreshes may make a waiting
@@ -3334,7 +3270,8 @@ export default function App({ appId, token }) {
         if (lookup) {
           try {
             const row = await loadCommunityApp(token, destination.itemId.slice('community:'.length), { signal })
-            item = communityCatalogItems([row]).find(candidate => candidate.id === destination.itemId)
+            // One of our own apps answers under its short id.
+            item = communityCatalogItems([row])[0]
             if (!item?.manifest && !destination.collectionId) return
           } catch (error) {
             if (signal.aborted || (error.status !== 404 && !destination.collectionId)) return
@@ -3523,7 +3460,7 @@ export default function App({ appId, token }) {
           installError={cardErrors[detail.id]}
           canRetryInstall={!!cardErrorRetries[detail.id]}
           onBack={backDetail}
-          showBack={!(phone && barsHidden)}
+          onHeaderOver={setHeaderOver}
           onInstall={handleInstall}
           actionsLoading={Boolean(detailActionLoading)}
           libraryRoute={libraryRouteFor(detail.id)}
@@ -3660,7 +3597,7 @@ export default function App({ appId, token }) {
                   onChange={(event) => enterSearch(event.target.value)}
                   onFocus={() => setSearchFocused(true)}
                   onClick={() => setSearchFocused(true)}
-                  placeholder="Search Store"
+                  placeholder="Search"
                   autoComplete="off"
                   spellCheck={false}
                 />
@@ -3707,10 +3644,10 @@ export default function App({ appId, token }) {
     <div className="st-root" {...ownerInteraction}>
       <style>{CSS}</style>
       <h1 className="st-sr-only">App Store</h1>
-      {/* The shell owns the menu; Store supplies the title and, on detail, Back.
+      {/* The shell owns the menu; Store supplies the title.
           When the shell declines immersive mode it already supplies the bar. */}
       {phone && barsHidden ? (
-        <div className={`st-phonebar${menuVisible ? ' has-shell-menu' : ''}`}>
+        <div className={`st-phonebar${menuVisible ? ' has-shell-menu' : ''}`} ref={headerRef} data-over={overCover}>
           <div className="st-storebar">
             <div className="st-storebar-start">
               {!menuVisible ? (
@@ -3723,15 +3660,11 @@ export default function App({ appId, token }) {
               <img src={`/api/apps/${appId}/icon?size=64`} alt="" width={26} height={26} />
               <span>App Store</span>
             </div>
-            <div className="st-storebar-end">
-              {detail ? <button type="button" className="st-backlink" onClick={backDetail}>
-                <ChevronLeft width={18} height={18} aria-hidden="true" /> Back
-              </button> : null}
-            </div>
           </div>
         </div>
       ) : null}
-      {phone || creatorOpen ? null : <div className="st-header" data-compact-menu={menuVisible || undefined}>
+      {phone || creatorOpen ? null : <div className="st-header" data-compact-menu={menuVisible || undefined} ref={headerRef}
+        data-over={overCover}>
         <div className="st-title-row">
           <div className="st-store-brand">
             <img
@@ -3927,7 +3860,7 @@ export default function App({ appId, token }) {
                     </div>
                   ) : null}
                   {libraryHomeOpen ? (libraryPickItem ? (
-              <LibraryAppPage item={libraryPickItem} lifecycleById={lifecycleById} routeFor={libraryRouteFor} token={token} storeAppId={appId}
+              <LibraryAppPage item={libraryPickItem} lifecycleById={lifecycleById} routeFor={libraryRouteFor} token={token}
                 action={libraryPickAction}
                 accessChange={updateChecks[lifecycleById.get(libraryPickItem.id)?.installedApp?.id]?.accessChange}
                 ownCollections={libraryAllCollections.filter(c => !c.suggested)} suggested={librarySuggested}
@@ -3967,7 +3900,7 @@ export default function App({ appId, token }) {
                       </button>
                     ) : null}
                     appId={appId}
-                    items={tab === 'library' ? libraryCatalog : visibleCatalog}
+                    items={tab === 'library' ? libraryCatalog : storeUnreachable ? [] : visibleCatalog}
                     installed={installed}
                     updateChecks={updateChecks}
                     onPick={item => { if (!item.manifest) return; if (query.trim()) rememberSearch(query); openDetailFromPage(item) }}
@@ -3976,7 +3909,6 @@ export default function App({ appId, token }) {
                     onOpenLibraryRoute={openLibraryRoute}
                     onRateApp={tab === 'library' ? (item => { if (item.manifest) openDetailFromPage(item, 'reviews') }) : undefined}
                     onUninstall={tab === 'library' ? handleUninstall : undefined}
-                    onRetry={retryCatalogItem}
                     onUpdate={handleCatalogUpdate}
                     onOpenInstalled={handleOpenInstalled}
                     onRetryInstalled={handleRetryInstalled}
@@ -3992,8 +3924,9 @@ export default function App({ appId, token }) {
                     agentErrorItemId={agentErrorItemId}
                     onReviewUpdate={handleReviewUpdate}
                     token={token}
-                    emptyTitle={tab === 'library' ? 'No installed apps match' : 'No matches'}
-                    emptyText={tab === 'library' ? 'Try another search, or browse the Store for something new.' : 'Try a different search or filter.'}
+                    emptyTitle={tab === 'library' ? 'No installed apps match' : storeUnreachable ? 'The Store can’t be reached' : 'No matches'}
+                    emptyText={tab === 'library' ? 'Try another search, or browse the Store for something new.'
+                      : storeUnreachable ? 'Check your connection. The Store will try again by itself.' : 'Try a different search or filter.'}
                     setupCompletions={setupCompletions}
                     systemSetupReady={systemSetupReady}
                     loadingMore={discoveryTab && communityLoading && communityOffset > 0}

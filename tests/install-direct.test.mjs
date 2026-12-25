@@ -48,6 +48,8 @@ const item = {
   manifest_url: 'https://raw.githubusercontent.com/mobius-os/app-maps/main/mobius.json',
   manifest: { id: 'maps', name: 'Maps', version: '1.0.0', description: 'Find places.', author: 'mobius-os', license: 'MIT' },
 }
+// Listing pictures of an installed app load straight from its own package.
+const withPictures = { ...item, manifest_url: undefined, local_asset_base: '/app-assets/by-id/7/static/' }
 
 test('a pending update check reserves the detail action without flashing Open', async () => {
   const { dom, restore } = useDom()
@@ -152,7 +154,7 @@ test('the page names the maker beside the button and shows only real ratings and
   const doc = dom.window.document
   const root = createRoot(doc.getElementById('root'))
   const opened = []
-  const base = { ...item, manifest_url: undefined, category: 'create' }
+  const base = { ...item, manifest_url: undefined, manifest: { ...item.manifest, store: { category: 'create' } } }
   const props = { installed: [], onBack() {}, onInstall() {}, token: 't',
     onOpenDeveloper: developer => opened.push(['developer', developer]),
     onOpenCategory: category => opened.push(['category', category]) }
@@ -212,19 +214,19 @@ test('the cover is the listing banner, and falls back to the app icon when there
   const { DetailView } = await bundleDetailView()
   const doc = dom.window.document
   const root = createRoot(doc.getElementById('root'))
-  const show = listing => act(async () => root.render(React.createElement(DetailView, {
-    item: { ...item, manifest_url: undefined, category: 'create', listing }, installed: [], storeAppId: 1, onBack() {}, onInstall() {}, token: 't',
+  const show = store => act(async () => root.render(React.createElement(DetailView, {
+    item: { ...withPictures, manifest: { ...item.manifest, store } }, installed: [], storeAppId: 1, onBack() {}, onInstall() {}, token: 't',
   })))
   const event = type => new dom.window.Event(type)
   try {
     await show({ screenshots: ['screen.png'] })
     assert.ok(doc.querySelector('.st-cover.is-icon .st-cover-icon'), 'a screenshot never becomes the cover')
-    await show({ hero: 'maps-hero.png' })
+    await show({ hero: 'maps-hero.webp' })
     const art = doc.querySelector('.st-cover.is-art img')
-    assert.match(art.getAttribute('src'), /maps-hero\.webp$/)
+    assert.match(art.getAttribute('src'), /^\/app-assets\/by-id\/7\/static\/maps-hero\.webp$/)
     await act(async () => art.dispatchEvent(event('load')))
     assert.equal(doc.querySelector('.st-cover').dataset.state, 'ready')
-    await show({ hero: 'connect-hero.png' })
+    await show({ hero: 'connect-hero.webp' })
     await act(async () => doc.querySelector('.st-cover.is-art img').dispatchEvent(event('error')))
     assert.ok(doc.querySelector('.st-cover.is-icon .st-cover-icon'))
   } finally {
@@ -239,7 +241,7 @@ test('a long description opens as a few lines and expands into the maker’s own
   const doc = dom.window.document
   const root = createRoot(doc.getElementById('root'))
   const show = (id, description) => act(async () => root.render(React.createElement(DetailView, {
-    item: { ...item, id, manifest_url: undefined, listing: { tagline: 'Find places.', description } }, installed: [], storeAppId: 1, onBack() {}, onInstall() {}, token: 't',
+    item: { ...item, id, manifest_url: undefined, manifest: { ...item.manifest, store: { tagline: 'Find places.', description } } }, installed: [], storeAppId: 1, onBack() {}, onInstall() {}, token: 't',
   })))
   const desc = () => doc.querySelector('#st-detail-desc')
   try {
@@ -310,8 +312,10 @@ test("What's new starts folded, keeps the notes and history link, and resets for
     await act(async () => disclosure.querySelector('summary').click())
     assert.equal(disclosure.open, false)
     await act(async () => disclosure.querySelector('summary').click())
+    doc.querySelector('.st-scroll.is-detail').scrollTop = 900
     await show({ ...item, id: 'another-app', manifest_url: undefined,
       community: { repository_update: { commit_sha: '1234567890abcdef' } } })
+    assert.equal(doc.querySelector('.st-scroll.is-detail').scrollTop, 0, 'a new app opens at its own cover')
     disclosure = doc.querySelector('.st-whats-new')
     assert.equal(disclosure.open, false, 'a new app does not inherit the previous app’s expanded section')
     assert.match(disclosure.querySelector('.st-wn-note').textContent, /1234567/)
@@ -336,8 +340,8 @@ test('screenshot viewers keep keyboard focus inside and return it to the opening
   try {
     for (const count of [1, 2]) {
       await act(async () => root.render(React.createElement(DetailView, {
-        key: count, item: { ...item, manifest_url: undefined,
-          listing: { screenshots: Array.from({ length: count }, (_, n) => ({ src: 'screen-' + n + '.png', alt: 'Screen ' + (n + 1) })) } },
+        key: count, item: { ...withPictures, manifest: { ...item.manifest,
+          store: { screenshots: Array.from({ length: count }, (_, n) => ({ src: 'screen-' + n + '.png', alt: 'Screen ' + (n + 1) })) } } },
         installed: [], storeAppId: 1, onBack() {}, onInstall() {}, token: 't',
       })))
       const opener = doc.querySelector('.st-shot')
@@ -388,7 +392,7 @@ test('failed screenshots retry in place in the thumbnail and viewer without losi
     container.querySelector('img').dispatchEvent(new dom.window.Event(kind)))
   try {
     await act(async () => root.render(React.createElement(DetailView, {
-      item: { ...item, manifest_url: undefined, listing: { screenshots: ['one.png'] } },
+      item: { ...withPictures, manifest: { ...item.manifest, store: { screenshots: ['one.png'] } } },
       storeAppId: 1, installed: [], onBack() {}, onInstall() {}, token: 't',
     })))
     const thumb = doc.querySelector('.st-shot')

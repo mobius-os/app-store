@@ -1,0 +1,168 @@
+{
+  "left_out": {
+    "mobius-os/app-beat-machine": {
+      "offline_capable": true
+    },
+    "mobius-os/app-contribute": {
+      "embeds_agent": true,
+      "offline_capable": true,
+      "store": {
+        "setup": {
+          "required": true,
+          "scope": "app",
+          "label": "GitHub connection",
+          "description": "Connect GitHub in the app before submitting or publishing contribution work."
+        }
+      }
+    },
+    "mobius-os/app-habits": {
+      "offline_capable": true
+    },
+    "mobius-os/app-integrations": {
+      "previous_id": "connections",
+      "previous_manifest_url": "https://raw.githubusercontent.com/mobius-os/app-connections/main/mobius.json"
+    },
+    "mobius-os/app-kanban": {
+      "package_id": "urn:uuid:5130825e-905c-4527-8ad0-4bdd2a7357c0",
+      "offline_capable": true
+    },
+    "mobius-os/app-memory": {
+      "offline_capable": true,
+      "store": {
+        "setup": {
+          "required": true,
+          "scope": "system",
+          "section": "background-agents",
+          "label": "Background agent",
+          "description": "Connect at least one AI provider and set a primary/fallback background model in Möbius Settings so Memory can run its scheduled consolidation."
+        }
+      }
+    },
+    "mobius-os/app-news": {
+      "embeds_agent": true,
+      "offline_capable": true,
+      "store": {
+        "setup": {
+          "required": true,
+          "scope": "app",
+          "label": "Digest setup",
+          "description": "Choose the topics, schedule, and primary/fallback model in the app before relying on scheduled reports."
+        }
+      }
+    },
+    "mobius-os/app-notes": {
+      "offline_capable": true
+    },
+    "mobius-os/app-pages": {
+      "previous_id": "artifacts",
+      "previous_manifest_url": "https://raw.githubusercontent.com/mobius-os/app-artifacts/main/mobius.json"
+    },
+    "mobius-os/app-reflection": {
+      "embeds_agent": true,
+      "offline_capable": true,
+      "store": {
+        "setup": {
+          "required": true,
+          "scope": "system",
+          "section": "background-agents",
+          "label": "Background agent",
+          "description": "Connect at least one AI provider and set a primary/fallback background model in Möbius Settings. Reflection can override it inside the app."
+        }
+      }
+    },
+    "mobius-os/app-tandem": {
+      "offline_capable": true,
+      "store": {
+        "setup": {
+          "required": true,
+          "scope": "app",
+          "label": "Generation model",
+          "description": "Pick the language pair, reading level, and generation model inside the app before creating stories."
+        }
+      }
+    }
+  },
+  "not_listed": [
+    {
+      "id": "social",
+      "repository": "mobius-os/app-social",
+      "repository_url": "https://github.com/mobius-os/app-social",
+      "publisher": {
+        "kind": "github",
+        "login": "mobius-os"
+      },
+      "manifest": {
+        "id": "social",
+        "name": "Social",
+        "description": "Federated social for Möbius people — private messages between instances, a community board, and people search.",
+        "version": "0.8.0",
+        "author": "hamzamerzic",
+        "license": "MIT",
+        "icon": "icon.png",
+        "package_id": "urn:uuid:33fae9ec-b2fb-4351-8a4e-85bcc362b546",
+        "previous_id": "common",
+        "offline_capable": false,
+        "store": {
+          "tagline": "Your people, across every Möbius.",
+          "description": "Social gives every Möbius a direct way to reach people on other instances. Find someone by handle, send private one-to-one messages, create group conversations, or post to a shared community board.\n\nMessages travel directly between each person's Möbius and each side keeps its own copy. Everyone can read the global Community board; join to search People, message, or post. Private conversations stay on the participants’ own instances.",
+          "screenshots": [
+            {
+              "src": "static/store/messages.png",
+              "alt": "Social's empty Messages view with actions to find people or start a group.",
+              "label": "Private conversations between instances"
+            },
+            {
+              "src": "static/store/people.png",
+              "alt": "Social's People view with a search field for finding someone by handle.",
+              "label": "Find anyone by their Möbius handle"
+            }
+          ],
+          "featured": false,
+          "category": "news"
+        }
+      },
+      "latest_revision": {
+        "commit_sha": "b9429a757f329d5dc24be9c908705343f26b69df",
+        "manifest_url": "https://raw.githubusercontent.com/mobius-os/app-social/b9429a757f329d5dc24be9c908705343f26b69df/mobius.json",
+        "raw_base": "https://raw.githubusercontent.com/mobius-os/app-social/b9429a757f329d5dc24be9c908705343f26b69df/"
+      }
+    },
+    {
+      "id": "atlas",
+      "repository": "mobius-os/app-atlas",
+      "repository_url": "https://github.com/mobius-os/app-atlas",
+      "publisher": {
+        "kind": "github",
+        "login": "mobius-os"
+      },
+      "manifest": {
+        "id": "atlas",
+        "name": "Atlas",
+        "description": "Spin the globe, tap the countries you've visited, and watch your map fill in.",
+        "version": "1.10.5",
+        "author": "mobius-os",
+        "license": "MIT AND CC-BY-3.0-IGO",
+        "icon": "icon-v2.png",
+        "offline_capable": true,
+        "store": {
+          "tagline": "Mark where you've been on a living 3D globe.",
+          "description": "Spin the globe, tap the countries you've visited, and watch your map fill in.",
+          "screenshots": [
+            {
+              "src": "static/store/atlas-screen.webp",
+              "alt": "Atlas app with a photographic globe, example visited countries in green and wishlist countries in orange",
+              "label": "Mark where you have been and where you want to go."
+            }
+          ],
+          "featured": false,
+          "category": "travel"
+        }
+      },
+      "latest_revision": {
+        "commit_sha": "306606ed4d024aa23b4dbbd3fd39d9643c23d4c6",
+        "manifest_url": "https://raw.githubusercontent.com/mobius-os/app-atlas/306606ed4d024aa23b4dbbd3fd39d9643c23d4c6/mobius.json",
+        "raw_base": "https://raw.githubusercontent.com/mobius-os/app-atlas/306606ed4d024aa23b4dbbd3fd39d9643c23d4c6/"
+      }
+    }
+  ]
+}

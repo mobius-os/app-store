@@ -9,6 +9,7 @@ import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { act } from 'react'
 import { ASSET_CACHE, MICROPHONE, platformContract, platformPreview } from './capability-fixtures.mjs'
+import { isOfficialRead, OFFICIAL_ROWS } from './official-apps.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const buildDir = join(here, '.build-review-runtime')
@@ -58,10 +59,9 @@ function useDom() {
   }
 }
 
-// The whole Store, against a fetch fixture. `routes` answers first; the
-// catalog and manifests are served from the bundled snapshots.
+// The whole Store, against a fetch fixture. `routes` answers first; the registry
+// lists Möbius's own apps.
 async function mountApp(dom, routes) {
-  const { MANIFEST_SNAPSHOTS } = await import('../manifest-snapshots.js')
   globalThis.fetch = async (url, options = {}) => {
     const path = String(url)
     if (path === '/api/models') return json({ providers: { codex: [{ id: 'test', label: 'Test agent' }] } })
@@ -69,13 +69,7 @@ async function mountApp(dom, routes) {
     if (path === '/api/auth/providers/status') return json({ codex: { configured: true } })
     const answer = await routes(path, options)
     if (answer) return answer
-    if (path.startsWith('/api/proxy?')) {
-      const remote = decodeURIComponent(path.split('url=')[1] || '')
-      if (remote.endsWith('/catalog.json')) return json({ schema: 1, apps: [] })
-      if (remote.includes('app-voice')) return json(MANIFEST_SNAPSHOTS.voice)
-      if (remote.includes('app-memory')) return json(MANIFEST_SNAPSHOTS.memory)
-      if (remote.includes('app-contribute')) return json(MANIFEST_SNAPSHOTS.contribute)
-    }
+    if (isOfficialRead(path)) return json({ items: OFFICIAL_ROWS })
     return json({}, 404)
   }
   const { default: App } = await bundle('index.jsx', `app-${Math.random().toString(36).slice(2)}`)

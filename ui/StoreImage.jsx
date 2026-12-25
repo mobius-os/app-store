@@ -4,7 +4,7 @@ import { proxyUrl } from '../api.js'
 import { useNearView } from './nearView.js'
 
 const remoteImages = new Map()
-const CATALOG_ASSET_RE = /^[a-z0-9][a-z0-9._-]*\.(?:png|webp|jpe?g)$/i
+
 const EDITORIAL_ASSET_PATH_RE = /^\/v1\/community\/editorial\/assets\/[0-9a-f]{64}\.(?:png|webp|jpe?g|avif)$/
 
 function hostedEditorialAssetUrl(value) {
@@ -84,7 +84,8 @@ export function storeAssetUrls(item, logicalPath) {
       urls.push(`${item.local_asset_base}${source.slice('static/'.length)}`)
     }
   }
-  if (item?.raw_base) urls.push(`${item.raw_base}${source}`)
+  const base = item?.picture_base || item?.raw_base
+  if (base) urls.push(`${base}${source}`)
   const github = githubRawAssetUrl(item, source)
   if (github) urls.push(github)
   return urls
@@ -94,75 +95,91 @@ export function storeAssetUrl(item, logicalPath) {
   return storeAssetUrls(item, logicalPath)[0] || ''
 }
 
-export function catalogAssetFilename(value) {
-  const filename = String(value || '').trim()
-  return CATALOG_ASSET_RE.test(filename) ? filename : ''
-}
-
-// Catalogs (bundled and hosted) name curated artwork by its original .png
-// filename. This package ships those files re-encoded as WebP, so map the
-// known names to the packaged file; unknown names pass through unchanged.
-const PACKAGED_WEBP_ASSETS = new Set([
-  'artifacts-screen', 'beat-machine-hero', 'beat-machine-screen', 'connect-hero',
-  'connect-screen', 'connections-screen', 'cuberun-screen', 'habits-screen',
-  'integrations-suggestions-screen', 'maps-hero', 'maps-screen', 'news-screen',
-  'notes-screen', 'openrouter-home-screen', 'openrouter-models-screen',
-  'openrouter-picker-screen', 'openrouter-rankings-screen', 'skills-screen',
-  'tandem-screen', 'tasks-screen', 'voice-hero', 'voice-screen', 'workflows-screen',
-])
-
-export function isPackagedCatalogAsset(filename) {
-  const match = /^(.+)\.png$/i.exec(catalogAssetFilename(filename))
-  return !!match && PACKAGED_WEBP_ASSETS.has(match[1])
-}
-
 // Where the subject of a banner sits. Most keep it to the right, as Spotlight
 // expects; this one is centred. Narrow screens crop the sides to this point.
-const CATALOG_ART_FOCUS = { 'connect-hero.png': '57% 45%' }
-export function catalogArtFocus(filename) { return CATALOG_ART_FOCUS[filename] }
-
-export function packagedCatalogAssetName(filename) {
-  const match = /^(.+)\.png$/i.exec(filename)
-  return match && PACKAGED_WEBP_ASSETS.has(match[1]) ? `${match[1]}.webp` : filename
+export function artFocus(path) {
+  return String(path || '').endsWith('/connect-hero.webp') ? '57% 45%' : undefined
 }
 
-// A curated listing's gallery. `screenshots` is read by every Store build, so
-// it may only name art that older Store packages ship too; images added later
-// go in `packaged_screenshots`, which older builds ignore and this build shows
-// only when its own package carries the file.
-export function catalogListingScreenshots(listing) {
-  const shots = Array.isArray(listing?.screenshots) ? listing.screenshots : []
-  const packaged = Array.isArray(listing?.packaged_screenshots) ? listing.packaged_screenshots : []
-  return [
-    ...shots,
-    ...packaged.filter((shot) => isPackagedCatalogAsset(shot?.src)),
-  ]
+// The header sits on the top of an app page's cover. Its faintest text is the
+// tabs: white or black at these strengths, the --muted that theme.js sets on [data-over].
+export const HEADER_INK = { light: { value: 255, soft: .84 }, dark: { value: 0, soft: .74 } }
+
+const channelLight = (value) => { const v = value / 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4 }
+const luminance = (rgb) => .2126 * channelLight(rgb[0]) + .7152 * channelLight(rgb[1]) + .0722 * channelLight(rgb[2])
+
+function softContrast({ value, soft }, art) {
+  const text = luminance(art.map((channel) => channel + (value - channel) * soft))
+  const behind = luminance(art)
+  return (Math.max(text, behind) + .05) / (Math.min(text, behind) + .05)
 }
 
-export function catalogAssetUrl(storeAppId, filename) {
-  const id = Number(storeAppId)
-  const safeFilename = catalogAssetFilename(filename)
-  if (!Number.isInteger(id) || id <= 0 || !safeFilename) return ''
-  return `/app-assets/by-id/${id}/previews/${encodeURIComponent(packagedCatalogAssetName(safeFilename))}`
+// Returns the text colour that stays readable across the strip of art behind
+// the header ('light' or 'dark'), or 'solid' when neither does or the picture
+// can't be read, so the header keeps its own bar.
+export function headerInkFor(strip) {
+  let light = Infinity
+  let dark = Infinity
+  for (let i = 0; i + 3 < strip.length; i += 4) {
+    if (strip[i + 3] < 250) return 'solid'
+    const art = [strip[i], strip[i + 1], strip[i + 2]]
+    light = Math.min(light, softContrast(HEADER_INK.light, art))
+    dark = Math.min(dark, softContrast(HEADER_INK.dark, art))
+  }
+  const best = Math.max(light, dark)
+  if (!Number.isFinite(best) || best < 4.5) return 'solid'
+  return light >= dark ? 'light' : 'dark'
 }
 
-// Curated official artwork belongs to the App Store package rather than the
-// app it depicts. Keeping this route separate from StoreImage means community
-// artwork remains bound to the exact app revision the owner reviews.
+// The part of a picture shown in the top `height` pixels of a box it covers
+// (object-fit: cover), in the picture's own pixels. `position` is the computed
+// object-position: wide and narrow boxes crop different parts away.
+export function coverStrip(picture, box, position, height) {
+  const scale = Math.max(box.width / picture.width, box.height / picture.height)
+  const [left, top] = position.split(' ')
+  const cropped = (offset, shown, whole) => {
+    const pixels = offset.endsWith('%') ? (shown - whole * scale) * parseFloat(offset) / 100 : parseFloat(offset)
+    return -pixels / scale
+  }
+  return {
+    x: cropped(left, box.width, picture.width), y: cropped(top, box.height, picture.height),
+    width: box.width / scale, height: height / scale,
+  }
+}
+
+// The app frame has its own origin, so pixels are only readable from a copy
+// requested with CORS. The cover waits for this answer before it fades in, so a
+// slow copy gives up (null) and the header keeps its own bar.
+const INK_WAIT_MS = 1500
+export function readableCopy(src) {
+  return new Promise((resolve) => {
+    setTimeout(() => resolve(null), INK_WAIT_MS)
+    const image = document.createElement('img')
+    image.crossOrigin = 'anonymous'
+    image.onerror = () => resolve(null)
+    image.onload = () => resolve(image)
+    image.src = src
+  })
+}
+
+// Which text colour reads on `shown`, the cover's picture as laid out now, in
+// its top `height` pixels. `copy` is its readable copy.
+export function headerInkOver(shown, copy, height) {
+  if (!copy) return 'solid'
+  try {
+    const strip = coverStrip({ width: copy.naturalWidth, height: copy.naturalHeight },
+      { width: shown.clientWidth, height: shown.clientHeight }, getComputedStyle(shown).objectPosition, height)
+    const canvas = document.createElement('canvas')
+    canvas.width = 24
+    canvas.height = 3
+    const context = canvas.getContext('2d')
+    context.drawImage(copy, strip.x, strip.y, strip.width, strip.height, 0, 0, 24, 3)
+    return headerInkFor(context.getImageData(0, 0, 24, 3).data)
+  } catch { return 'solid' }
+}
+
 function retrySource(url, retry) {
   return retry ? `${url}${url.includes('?') ? '&' : '?'}image_retry=${retry}` : url
-}
-
-export function CatalogStoreImage({ storeAppId, path, alt = '', className = '', loading = 'lazy', retry = 0, onLoad, onFailure }) {
-  const url = catalogAssetUrl(storeAppId, path)
-  const [failed, setFailed] = useState(false)
-
-  useEffect(() => setFailed(false), [url])
-  useEffect(() => { if (!url || failed) onFailure?.() }, [url, failed, onFailure])
-
-  if (!url || failed) return <span className={`${className} st-store-image-placeholder`} aria-hidden="true" />
-  return <img src={retrySource(url, retry)} alt={alt} className={className} loading={loading} decoding="async"
-    onLoad={onLoad} onError={() => setFailed(true)} />
 }
 
 export function StoreImage({ item, path, token, alt = '', className = '', loading = 'lazy', retry = 0, onLoad, onFailure }) {

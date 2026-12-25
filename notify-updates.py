@@ -23,6 +23,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -40,35 +41,44 @@ UPDATE_CHECK_SOCKET_TIMEOUT_SECONDS = 120
 STORE_SELF_MANIFEST_URL = "https://raw.githubusercontent.com/mobius-os/app-store/main/mobius.json"
 
 
-def catalog_items():
-  """The curated catalog as the Library matches it against installed apps:
-  each listing with its baked manifest (manifest-snapshots.js)."""
+# Möbius's own apps, as the Library matches them against installed apps
+# (domain.js officialItem): listed in the registry like every app, and updated
+# from their main branch.
+OFFICIAL_REPOSITORY = re.compile(r"^mobius-os/[A-Za-z0-9_.-]+$", re.I)
+PREVIOUS_REPOSITORIES = {"social": ["hamzamerzic/app-social"]}
+# What the registry leaves out for now (domain.js listedManifest says when to delete it).
+OFFICIAL_FACTS = json.loads(Path(__file__).with_name("official-facts.json").read_text())
+
+
+def listed_rows(payload) -> list[dict]:
+  """The rows of a registry answer, whatever shape it came in."""
+  found = payload.get("items") if isinstance(payload, dict) else payload
+  return [row for row in found if isinstance(row, dict)] if isinstance(found, list) else []
+
+
+def official_items():
+  """Every official app's listing, or none when the registry can't be read:
+  an install that tracks a branch is then checked against its own source."""
   try:
-    payload = json.loads((Path(__file__).with_name("catalog.json")).read_text())
+    rows = listed_rows(request("GET", "/api/community/apps?q=mobius-os&limit=100&offset=0"))
   except (OSError, ValueError):
     return []
-  try:
-    snapshot_source = (Path(__file__).with_name("manifest-snapshots.js")).read_text()
-    marker = "export const MANIFEST_SNAPSHOTS = "
-    _, separator, snapshot_json = snapshot_source.partition(marker)
-    snapshots = json.loads(snapshot_json) if separator else {}
-  except (OSError, ValueError):
-    snapshots = {}
+  listed = {row.get("repository") for row in rows}
+  rows += [row for row in OFFICIAL_FACTS["not_listed"] if row["repository"] not in listed]
   items = []
-  for item in payload.get("apps", []) if isinstance(payload, dict) else []:
-    catalog_id = str(item.get("id") or "")
-    manifest = snapshots.get(catalog_id)
-    if catalog_id and item.get("manifest_url"):
+  for row in rows:
+    repository = str(row.get("repository") or "")
+    manifest = row.get("manifest") if isinstance(row.get("manifest"), dict) else {}
+    if OFFICIAL_REPOSITORY.match(repository) and manifest.get("id"):
       items.append({
-        "id": catalog_id,
-        "manifest_url": str(item["manifest_url"]),
-        "manifest": manifest if isinstance(manifest, dict) else {},
-        "previous_repositories": item.get("previous_repositories") or [],
+        "manifest_url": f"https://raw.githubusercontent.com/{repository}/main/mobius.json",
+        "manifest": {**OFFICIAL_FACTS["left_out"].get(repository, {}), **manifest},
+        "previous_repositories": PREVIOUS_REPOSITORIES.get(manifest["id"], []),
       })
   return items
 
 
-# Which installed app a catalog or registry listing is, by the same identities
+# Which installed app a registry listing is, by the same identities
 # as the Library (domain.js findInstalled): the immutable package id, the exact
 # installed source, the repository of a root manifest, then a declared rename
 # (previous_id with its previous_manifest_url, or a previous repository). A
@@ -152,10 +162,10 @@ def find_installed(apps, item):
   return None
 
 
-def catalog_candidate_urls(apps) -> dict[int, str]:
-  """The curated update source of each installed app a catalog listing is."""
+def official_candidate_urls(apps) -> dict[int, str]:
+  """The update source of each installed app that is one of Möbius's own."""
   urls = {}
-  for item in catalog_items():
+  for item in official_items():
     app = find_installed(apps, item)
     if app and int(app["id"]) not in urls:
       urls[int(app["id"])] = item["manifest_url"]
@@ -254,9 +264,7 @@ def community_candidate_url(app, listings, rows) -> str:
   if not repository or not manifest_id:
     return ""
   query = urllib.parse.urlencode({"q": manifest_id, "limit": "50", "offset": "0"})
-  payload = request("GET", f"/api/community/apps?{query}") or {}
-  found = payload if isinstance(payload, list) else payload.get("items") if isinstance(payload, dict) else []
-  for item in filter(None, map(community_item, found if isinstance(found, list) else [])):
+  for item in filter(None, map(community_item, listed_rows(request("GET", f"/api/community/apps?{query}")))):
     item_repository = item["repository"].lower() if REPOSITORY_NAME.match(item["repository"]) else (
       repository_identity(canonical_identity_key(item["manifest_url"], item["manifest"].get("id") or item["id"]))
     )
@@ -289,7 +297,7 @@ def check_installed_apps(listings=None):
   apps = request("GET", "/api/apps/") or []
   # The Library's own rows: every installed app with a source but the Store.
   rows = [app for app in apps if app.get("source_manifest") and int(app.get("id") or 0) != int(APP_ID)]
-  catalog_urls = catalog_candidate_urls(rows)
+  official_urls = official_candidate_urls(rows)
   candidates = [app for app in apps if app.get("manifest_url")]
 
   def probe(app):
@@ -304,7 +312,7 @@ def check_installed_apps(listings=None):
     try:
       candidate_url = (
         STORE_SELF_MANIFEST_URL if is_store
-        else catalog_urls.get(int(app["id"])) or community_candidate_url(app, listings, rows)
+        else official_urls.get(int(app["id"])) or community_candidate_url(app, listings, rows)
       )
     except (OSError, ValueError):
       candidate_url, release_known = "", False
@@ -544,6 +552,8 @@ def recorded_listings(state):
 
 INVITE_STATE = "invite-notifications.json"
 REVIEW_STATE = "review-notifications.json"
+# An hour while a review is running; a few minutes while nothing answers.
+REVIEW_LOOKS, UNANSWERED_LOOKS, REVIEW_LOOK_SECONDS = 40, 3, 90
 
 
 def pending_invites():
@@ -604,22 +614,23 @@ def already_notified(state_path):
   return {str(item) for item in remembered} if isinstance(remembered, list) else set()
 
 
-def notify_reviews(dry_run: bool) -> None:
-  """One push for each version of the owner's apps the Store approved or not."""
-  items = (request("GET", "/api/community/publications?limit=100") or {}).get("items") or []
-  reviews = [item.get("review") or {} for item in items]
+def notify_reviews(dry_run: bool, announced: set[str]) -> set[str]:
+  """One push for each version of the owner's apps the Store approved or not.
+  Answers the versions that still wait for their review."""
+  payload = request("GET", "/api/community/publications?limit=100") or {}
+  if payload.get("registry_unavailable"):
+    raise OSError("only this device's own list answered")
+  reviews = [item.get("review") or {} for item in payload.get("items") or []]
   decided = {
     f"{review['commit_sha']}:{review['status']}": review
     for review in reviews
     if review.get("status") in ("approved", "rejected")
     and {"commit_sha", "name", "version", "note"} <= review.keys()
   }
-  if not decided:
-    return
   state_path = f"/api/storage/apps/{APP_ID}/store/{REVIEW_STATE}"
-  notified = already_notified(state_path)
-  if notified is None or not decided.keys() - notified:
-    return
+  notified = already_notified(state_path) if decided else set()
+  if notified is None:
+    raise OSError("the versions announced before can't be read")
   target = f"/shell/?app={APP_ID}&intent=yours"
   for key in sorted(decided.keys() - notified):
     review = decided[key]
@@ -634,10 +645,40 @@ def notify_reviews(dry_run: bool) -> None:
     }
     if dry_run:
       print(json.dumps(payload, indent=2))
-    else:
+      continue
+    if key not in announced:
       request("POST", "/api/notifications/send", payload)
-      notified.add(key)
-      request("PUT", state_path, {"notified": sorted(notified)})
+      announced.add(key)
+    notified.add(key)
+    request("PUT", state_path, {"notified": sorted(notified)})
+  return {review["commit_sha"] for review in reviews if review.get("status") == "in_review"}
+
+
+def follow_reviews(dry_run: bool) -> None:
+  """Announce decisions, and stay while a review is running.
+
+  The Store also starts this job when it publishes a version, and most reviews
+  take minutes. It stays for an hour after the last version came in; the next
+  run announces a later decision.
+  """
+  announced: set[str] = set()
+  waiting: set[str] = set()
+  looks = 0
+  while looks < (REVIEW_LOOKS if waiting else UNANSWERED_LOOKS):
+    before = waiting
+    try:
+      waiting = notify_reviews(dry_run, announced)
+      if not waiting:
+        return
+    except urllib.error.HTTPError as error:
+      if error.code < 500:  # an older Möbius, or the job's sign-in ran out
+        return
+    except (OSError, ValueError, KeyError):
+      pass  # a look that failed says nothing about the review
+    if dry_run:
+      return
+    looks = 0 if waiting - before else looks + 1
+    time.sleep(REVIEW_LOOK_SECONDS)
 
 
 def notify_invites(dry_run: bool) -> None:
@@ -662,36 +703,24 @@ def notify_invites(dry_run: bool) -> None:
   request("PUT", state_path, {"notified": sorted(invite["id"] for invite in pending)})
 
 
-def main() -> int:
-  global APP_ID
-  parser = argparse.ArgumentParser()
-  parser.add_argument("app_id", nargs="?", default=APP_ID)
-  parser.add_argument("--dry-run", action="store_true")
-  args = parser.parse_args()
-  APP_ID = str(args.app_id or APP_ID)
-  if not TOKEN or not APP_ID:
-    return 0
-  for notify in (notify_invites, notify_reviews):
-    try:
-      notify(args.dry_run)
-    except (OSError, ValueError, urllib.error.HTTPError):
-      pass
+def notify_updates(dry_run: bool) -> None:
+  """Check every installed app, and one push for each new set of updates."""
   try:
-    generation, listings = claim_library_updates(args.dry_run)
+    generation, listings = claim_library_updates(dry_run)
   except (OSError, ValueError, urllib.error.HTTPError):
     generation, listings = None, {}
   try:
     present, checked = check_installed_apps(listings)
   except (OSError, ValueError, urllib.error.HTTPError):
-    return 0
+    return
   if generation is not None:
     try:
-      report_library_updates(generation, present, checked, args.dry_run)
+      report_library_updates(generation, present, checked, dry_run)
     except (OSError, ValueError, urllib.error.HTTPError):
       pass
   updates = available_updates(checked)
   if not updates:
-    return 0
+    return
   signature = hashlib.sha256(json.dumps(updates, sort_keys=True).encode()).hexdigest()
   state_path = f"/api/storage/apps/{APP_ID}/store/update-notification.json"
   try:
@@ -699,7 +728,7 @@ def main() -> int:
   except urllib.error.HTTPError as error:
     previous = {} if error.code == 404 else None
   if previous is None or previous.get("signature") == signature:
-    return 0
+    return
   count = len(updates)
   names = ", ".join(item["name"] for item in updates[:3])
   if count > 3:
@@ -722,11 +751,27 @@ def main() -> int:
       },
     ],
   }
-  if args.dry_run:
+  if dry_run:
     print(json.dumps(payload, indent=2))
-    return 0
+    return
   request("POST", "/api/notifications/send", payload)
   request("PUT", state_path, {"signature": signature, "updates": updates})
+
+
+def main() -> int:
+  global APP_ID
+  parser = argparse.ArgumentParser()
+  parser.add_argument("app_id", nargs="?", default=APP_ID)
+  parser.add_argument("--dry-run", action="store_true")
+  args = parser.parse_args()
+  APP_ID = str(args.app_id or APP_ID)
+  if not TOKEN or not APP_ID:
+    return 0
+  for notify in (notify_invites, notify_updates, follow_reviews):
+    try:
+      notify(args.dry_run)
+    except (OSError, ValueError, urllib.error.HTTPError):
+      pass
   return 0
 
 

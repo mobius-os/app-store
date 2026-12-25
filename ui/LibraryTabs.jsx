@@ -79,11 +79,12 @@ export function LibraryTabs({ active, counts, onChange, tabs = LIBRARY_TABS }) {
     const strip = stripRef.current
     const selected = strip?.querySelector('[aria-selected="true"]')
     if (!selected) return
-    // Reveal the active tab without scrolling the surrounding Library.
+    // Reveal the active tab, clear of the edge fade, without scrolling the surrounding Library.
+    const fade = 20
     const edge = strip.getBoundingClientRect()
     const tab = selected.getBoundingClientRect()
-    if (tab.left < edge.left) strip.scrollLeft += tab.left - edge.left
-    if (tab.right > edge.right) strip.scrollLeft += tab.right - edge.right
+    if (tab.left < edge.left + fade) strip.scrollLeft += tab.left - edge.left - fade
+    if (tab.right > edge.right - fade) strip.scrollLeft += tab.right - edge.right + fade
     updateEdgesRef.current?.()
   }, [active, counts?.needs, counts?.update, counts?.installed, counts?.saved, counts?.invites, tabs])
   const onKeyDown = (event) => {

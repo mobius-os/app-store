@@ -1,6 +1,7 @@
-import { LISTING_LIMITS, setStoreCategories } from './constants.js'
+import { setStoreCategories } from './constants.js'
 import { sleep } from './sleep.js'
-import { publicationListingFacts, textWithinByteLimit, validateManifestUrl } from './domain.js'
+import { loadCommunityWindow } from './catalog-freshness.js'
+import { isOfficialItem, publicationListingFacts, validateManifestUrl, withUnlistedOfficialApps } from './domain.js'
 
 export const SETUP_COMPLETIONS_KEY = 'mobius:setup-complete:v1'
 export const SYSTEM_SETUP_READY_KEY = 'mobius:system-setup-ready:v1'
@@ -71,6 +72,44 @@ export async function loadCommunityApps(token, { query = '', limit = 50, offset 
   const payload = await communityResponse(response, 'Community apps could not be loaded.')
   setStoreCategories(payload?.categories)
   return payload
+}
+
+// Möbius's own apps in full, whichever browse page they fall on: the registry
+// finds them by their publisher. This device keeps the last answer, so the Store
+// opens with them at once and still shows them offline.
+const OFFICIAL_APPS_KEY = 'store:official-apps:v1'
+
+export function savedOfficialApps() {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(OFFICIAL_APPS_KEY))
+    return Array.isArray(saved) ? saved.filter(item => isOfficialItem(item) && item.manifest) : []
+  } catch {
+    return []
+  }
+}
+
+export async function loadOfficialApps(token, opts = {}) {
+  const retries = opts.retries ?? 2
+  const delayMs = opts.retryDelayMs ?? 350
+  const { items } = await withReadDeadline(opts, async ({ signal, wait }) => {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await loadCommunityWindow(
+          params => loadCommunityApps(token, { ...params, query: 'mobius-os', signal }),
+          { limit: 100, target: Infinity },
+        )
+      } catch (error) {
+        const retryable = retryableFetchStatus(error?.status) || retryableFetchError(error)
+        if (signal.aborted || !retryable || attempt === retries
+          || !await wait(retryDelay(null, attempt, delayMs))) throw error
+      }
+    }
+  })
+  const listed = items.filter(isOfficialItem)
+  if (!listed.length) throw new Error('The Store returned no official apps.')
+  const official = withUnlistedOfficialApps(listed)
+  try { window.localStorage.setItem(OFFICIAL_APPS_KEY, JSON.stringify(official)) } catch {}
+  return official
 }
 
 export async function loadCommunityApp(token, appId, { signal } = {}) {
@@ -350,6 +389,12 @@ export async function publishLocalAppToGithub(token, appId, repositoryName) {
   // cannot pin one, so callers compare it with the revision the owner reviewed.
   const published = response.headers.get('X-Mobius-Accepted-Source-Commit') || payload?.accepted_commit || ''
   return { ...payload, published_commit: String(published).toLowerCase() }
+}
+
+// The Store's own job stays until the review is decided and then tells the
+// creator. Without this the notice comes with its next daily run.
+export function announceReviewWhenDecided(token, storeAppId) {
+  return fetch(`/api/apps/${storeAppId}/run-job`, { method: 'POST', headers: communityHeaders(token) }).catch(() => {})
 }
 
 // Looks on GitHub for the accepted version under this repository name, for a
@@ -716,173 +761,6 @@ export async function fetchManifest(url, token, opts = {}) {
 
     throw lastError || new Error('Manifest fetch failed')
   })
-}
-
-// Fetch the web registry (catalog.json) via the proxy and return a validated
-// list of catalog entries, or throw. Schema 1 is the only supported contract;
-// each entry must carry a string id and https
-// manifest_url + raw_base; malformed entries are dropped rather than trusted.
-// Top-level `name`/`description`/`summary` (sanitized) pass through as
-// discovery copy. `collection` gives curated catalogs a stable browse shelf;
-// callers derive a shelf from categories when it is absent.
-// Release manifests never belong in the live registry. The caller merges these
-// discovery fields over the checked-in CATALOG, preserving its generated
-// snapshot for known apps and fetching only genuinely new entries. Resolves to
-// `{ apps }`.
-export async function fetchCatalog(url, token, opts = {}) {
-  const retries = opts.retries ?? 2
-  const delayMs = opts.retryDelayMs ?? 350
-  const body = await withReadDeadline(opts, async ({ signal, wait }) => {
-    let r
-    let lastError = null
-    for (let attempt = 0; attempt <= retries; attempt++) {
-      try {
-        r = await fetch(proxyUrl(url), {
-          cache: 'no-cache',
-          signal,
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
-        })
-      } catch (error) {
-        lastError = new Error(transientFetchMessage('Catalog'))
-        if (signal.aborted || !retryableFetchError(error) || attempt === retries
-          || !await wait(retryDelay(null, attempt, delayMs))) throw lastError
-        continue
-      }
-      if (r.ok || !retryableFetchStatus(r.status) || attempt === retries) break
-      if (!await wait(retryDelay(r, attempt, delayMs))) break
-    }
-    if (!r) throw lastError || new Error('Catalog fetch failed')
-    if (!r.ok) throw new Error(`Catalog fetch failed: ${r.status}`)
-    return await jsonWithin(r, signal, 'Catalog')
-  })
-  if (body?.schema !== 1 || !Array.isArray(body.apps)) {
-    throw new Error('Catalog schema is unsupported')
-  }
-  const raw = body.apps
-  const httpsStr = (v) => typeof v === 'string' && /^https:\/\//.test(v)
-  const sameHost = (a, b) => { try { return new URL(a).host === new URL(b).host } catch { return false } }
-  const cleanString = (value) => typeof value === 'string' ? value.trim() || undefined : undefined
-  const cleanList = (list) => {
-    if (!Array.isArray(list)) return []
-    const seen = new Set()
-    const out = []
-    for (const raw of list) {
-      if (typeof raw !== 'string') continue
-      const value = cleanString(raw)
-      if (!value) continue
-      const key = value.toLowerCase()
-      if (seen.has(key)) continue
-      seen.add(key)
-      out.push(value)
-    }
-    return out
-  }
-  const normalizeSetup = (setup) => {
-    if (!setup || typeof setup !== 'object' || Array.isArray(setup)) return null
-    const scope = ['system', 'app', 'none'].includes(setup.scope) ? setup.scope : 'app'
-    const rawSection = cleanString(setup.section)
-    const section = ['ai-providers', 'background-agents', 'image-generation', 'models'].includes(rawSection)
-      ? rawSection
-      : (scope === 'system' ? 'background-agents' : '')
-    const fields = cleanList(setup.fields)
-    return {
-      required: setup.required === true,
-      scope,
-      section,
-      label: cleanString(setup.label) || (scope === 'system' ? 'System setup' : 'Setup'),
-      description: cleanString(setup.description) || '',
-      action: cleanString(setup.action) || (scope === 'system' ? 'Open Settings' : 'Open app'),
-      fields,
-    }
-  }
-  const cleanAsset = (value) => typeof value === 'string'
-    && /^[a-z0-9][a-z0-9._-]*\.(?:png|webp|jpe?g)$/i.test(value.trim())
-    ? value.trim()
-    : undefined
-  const normalizeListing = (listing) => {
-    if (!listing || typeof listing !== 'object' || Array.isArray(listing)) return null
-    const hero = cleanAsset(typeof listing.hero === 'string' ? listing.hero : listing.hero?.path)
-    const cleanShots = (list, limit) => {
-      const shots = []
-      if (!Array.isArray(list)) return shots
-      for (const rawShot of list.slice(0, Math.max(0, limit))) {
-        const src = cleanAsset(typeof rawShot === 'string' ? rawShot : rawShot?.src)
-        if (!src) continue
-        shots.push({
-          src,
-          alt: textWithinByteLimit(rawShot?.alt, LISTING_LIMITS.altBytes) || '',
-          label: textWithinByteLimit(rawShot?.label, LISTING_LIMITS.captionBytes) || '',
-        })
-      }
-      return shots
-    }
-    const screenshots = cleanShots(listing.screenshots, LISTING_LIMITS.screenshots)
-    // Store builds released before this list existed drop it here, so it can
-    // name curated art that only newer Store packages ship.
-    const packagedScreenshots = cleanShots(
-      listing.packaged_screenshots,
-      LISTING_LIMITS.screenshots - screenshots.length,
-    )
-    const tagline = textWithinByteLimit(listing.tagline, LISTING_LIMITS.taglineBytes)
-    const description = textWithinByteLimit(listing.description, LISTING_LIMITS.descriptionBytes)
-    if (!hero && screenshots.length === 0 && packagedScreenshots.length === 0 && !tagline && !description) return null
-    return {
-      ...(hero ? { hero } : {}),
-      ...(screenshots.length ? { screenshots } : {}),
-      ...(packagedScreenshots.length ? { packaged_screenshots: packagedScreenshots } : {}),
-      ...(tagline ? { tagline } : {}),
-      ...(description ? { description } : {}),
-      featured: listing.featured === true,
-    }
-  }
-  const seen = new Set()
-  const entries = []
-  for (const e of raw) {
-    if (!e || typeof e !== 'object') continue
-    if (typeof e.id !== 'string' || !e.id) continue
-    if (!httpsStr(e.manifest_url) || !httpsStr(e.raw_base)) continue
-    // raw_base MUST share the manifest's host. The manifest is what the user
-    // reviews and trusts on install, so the source + icon files it pulls must
-    // come from the SAME origin — otherwise a registry could show a benign,
-    // trusted-host manifest while sourcing code from an attacker origin.
-    if (!sameHost(e.manifest_url, e.raw_base)) continue
-    // First id wins; drop later duplicates so card / update / version state
-    // can't collide on a repeated React key.
-    if (seen.has(e.id)) continue
-    seen.add(e.id)
-    const audience = e.audience === 'developer' || e.audience === 'general'
-      ? e.audience
-      : null
-    const collection = [
-      'productivity', 'everyday', 'create', 'explore', 'play', 'developer',
-    ].includes(e.collection) ? e.collection : null
-    const category = cleanString(e.category)
-    // The catalog summary plays the listing tagline's role, so it shares its bound.
-    const summary = textWithinByteLimit(e.summary, LISTING_LIMITS.taglineBytes)
-    const preview = typeof e.preview === 'string' && /^[a-z0-9][a-z0-9._-]*\.png$/i.test(e.preview)
-      ? e.preview
-      : undefined
-    const listing = normalizeListing(e.listing)
-    entries.push({
-      id: e.id,
-      name: cleanString(e.name),
-      description: textWithinByteLimit(e.description, LISTING_LIMITS.descriptionBytes),
-      ...(summary ? { summary } : {}),
-      ...(preview ? { preview } : {}),
-      ...(listing ? { listing } : {}),
-      repo: typeof e.repo === 'string' ? e.repo : undefined,
-      manifest_url: e.manifest_url,
-      raw_base: e.raw_base,
-      ...(audience ? { audience } : {}),
-      ...(collection ? { collection } : {}),
-      ...(category ? { category } : {}),
-      categories: cleanList(e.categories),
-      keywords: cleanList(e.keywords),
-      capabilities: cleanList(e.capabilities),
-      setup: normalizeSetup(e.setup),
-    })
-  }
-  return { apps: entries }
 }
 
 function installRequestBody({

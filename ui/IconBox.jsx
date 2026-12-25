@@ -63,12 +63,13 @@ function loadIconBlob(srcUrl, token, width = ICON_WIDTH) {
 //     This can be used as the <img> src on the FIRST render, so a refresh does
 //     not briefly paint a letter while React fetches + blobs the remote copy.
 //     App updates advance the icon route's ETag, so this remains fresh.
-//  2. External catalog preview — raw_base + manifest.icon, fetched via proxy.
+//  2. External catalog preview — the listing's base + manifest.icon, fetched via proxy.
 //     This remains the discovery path for apps that are not installed yet.
 export function appIcon(item) {
   if (item.installed_icon_url) return { url: item.installed_icon_url, external: false }
-  if (item.manifest && item.manifest.icon && item.raw_base) {
-    return { url: item.raw_base + item.manifest.icon, external: true }
+  const base = item.picture_base || item.raw_base
+  if (item.manifest && item.manifest.icon && base) {
+    return { url: base + item.manifest.icon, external: true }
   }
   return { url: null, external: false }
 }

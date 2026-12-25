@@ -8,7 +8,7 @@ import { ProgressFill } from './ProgressFill.jsx'
 import { CategoryIcon } from './CategoryBrowse.jsx'
 import { IconBox } from './IconBox.jsx'
 import { listingFor, listingHero } from './Spotlight.jsx'
-import { CatalogStoreImage, CreatorPicture, StoreImage } from './StoreImage.jsx'
+import { CreatorPicture, StoreImage } from './StoreImage.jsx'
 
 // The Store's building blocks: one section heading grammar, featured
 // cards on real listing art, sideways rows of app rows, panels and the
@@ -164,10 +164,10 @@ export function hasFeatureArt(item) { return !!artFor(item) }
 
 // A featured card on the app's real listing art: icon tile, label, name,
 // one line and the app's own action.
-export function FeatureCard({ item, kicker, appId, token, onPick, actionProps, libraryRoute, onOpenLibraryRoute }) {
+export function FeatureCard({ item, kicker, token, onPick, actionProps, libraryRoute, onOpenLibraryRoute }) {
   const art = artFor(item)
   const [artSettled, setArtSettled] = useState('')
-  const artKey = `${item.raw_base || ''}:${art}`
+  const artKey = `${item.picture_base || item.raw_base || ''}:${art}`
   const artLoaded = useCallback(() => setArtSettled(artKey), [artKey])
   const name = storeDisplayName(item.manifest?.name || item.name)
   // The card follows the same tap, button and seal rules as browse rows: a
@@ -177,9 +177,7 @@ export function FeatureCard({ item, kicker, appId, token, onPick, actionProps, l
   const tagline = listingFor(item)?.tagline || item.summary || item.manifest?.description || ''
   return (
     <article className={`st-fcard${catalogKind(item) === 'games' ? ' is-game' : ''}${art && artSettled !== artKey ? ' is-art-loading' : ''}`}>
-      {art ? (item.community
-        ? <StoreImage item={item} path={art} token={token} alt="" className="st-fcard-art" onLoad={artLoaded} onFailure={artLoaded} />
-        : <CatalogStoreImage storeAppId={appId} path={art} alt="" className="st-fcard-art" onLoad={artLoaded} onFailure={artLoaded} />) : null}
+      {art ? <StoreImage item={item} path={art} token={token} alt="" className="st-fcard-art" onLoad={artLoaded} onFailure={artLoaded} /> : null}
       <button type="button" className="st-fcard-open" data-focus-return={`feature:${item.id}`}
         onClick={event => libraryRoute ? onOpenLibraryRoute(libraryRoute, event.currentTarget)
           : primary.tapOpensApp ? primary.launch() : onPick(item)}
@@ -242,7 +240,7 @@ export function CategoryList({ groups, onSelect, limit = 0, compactOnly = false,
 
 // Creator portfolios reuse the catalog's real identity, artwork and detail
 // navigation. No install action lives here: exploring always opens the app page.
-export function CreatorStorefront({ name, items, appId, token, onPick, hasMore, loadingMore, onLoadMore, filter = 'all', onFilter,
+export function CreatorStorefront({ name, items, token, onPick, hasMore, loadingMore, onLoadMore, filter = 'all', onFilter,
   libraryRouteFor = () => null, onOpenLibraryRoute, lifecycleById = new Map(), updateStages = {} }) {
   const creator = creatorStorefront(items, name)
   const work = creator.items.filter(item => filter === 'all' || catalogKind(item) === filter)
@@ -253,9 +251,9 @@ export function CreatorStorefront({ name, items, appId, token, onPick, hasMore, 
     const shot = listing?.screenshots?.[0]
     return listingHero(item) || (typeof shot === 'string' ? shot : shot?.src || shot?.path) || ''
   }
-  const picture = (item, path, className, loading = 'lazy') => item.community
-    ? <StoreImage item={item} path={path} token={token} alt="" className={className} loading={loading} />
-    : <CatalogStoreImage storeAppId={appId} path={path} alt="" className={className} loading={loading} />
+  const picture = (item, path, className, loading = 'lazy') => (
+    <StoreImage item={item} path={path} token={token} alt="" className={className} loading={loading} />
+  )
   const featured = creator.featured
   const featuredRoute = featured && libraryRouteFor(featured.id)
   return (
