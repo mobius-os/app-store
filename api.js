@@ -1096,7 +1096,7 @@ export async function createAppChat(title, token, { ownerVisible = false, agent 
 // first turn in the same step, so two panes or devices asking at once still
 // reach one agent. A chat that already started gets `followUp` instead.
 // Deleting the chat releases the scope; the Store never cancels one.
-export async function sendToScopedAgentChat(token, { title, scope, scopeLabel, first, followUp }) {
+export async function sendToScopedAgentChat(token, { title, scope, scopeLabel, first, followUp, archiveOnGoalComplete = false }) {
   const res = await fetch('/api/app-chats/start', {
     method: 'POST',
     headers: {
@@ -1105,6 +1105,7 @@ export async function sendToScopedAgentChat(token, { title, scope, scopeLabel, f
     },
     body: JSON.stringify({
       title, scope, ...(scopeLabel ? { scope_label: scopeLabel } : {}), owner_visible: true, content: first,
+      ...(archiveOnGoalComplete ? { archive_on_goal_complete: true } : {}),
     }),
   })
   if (!res.ok) {
@@ -1123,7 +1124,8 @@ export async function sendToScopedAgentChat(token, { title, scope, scopeLabel, f
 }
 
 // The Store's newest chat in one scope (most recent first from the server),
-// with whether its agent is working now or waiting for the owner; null when
+// with whether its agent is working now, waits for the owner, and still asks
+// them (not a question they set aside); null when
 // there is none. Rows are matched by their own scope: a Möbius that predates
 // scoped chats ignores the filter, and following an unrelated chat would show
 // another agent's progress on this listing.
@@ -1133,7 +1135,7 @@ export async function latestScopedAppChat(scope, token) {
   })
   const rows = await readJsonOrThrow(res, 'Could not read the agent chat')
   const chat = Array.isArray(rows) ? rows.find((row) => row?.scope === scope) : null
-  return chat?.id ? { id: chat.id, running: !!chat.running, awaitingOwner: !!chat.awaiting_owner } : null
+  return chat?.id ? { id: chat.id, running: !!chat.running, awaitingOwner: !!chat.awaiting_owner, needsOwner: !!(chat.needs_owner ?? chat.awaiting_owner) } : null
 }
 
 export async function seedChatMessage(chatId, content, token) {

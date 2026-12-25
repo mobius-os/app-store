@@ -141,7 +141,7 @@ test('only a chat in this listing’s own scope is reused', async () => {
   globalThis.fetch = async (url) => { asked = url; return new Response(JSON.stringify(rows), { status: 200 }) }
   try {
     assert.deepEqual(await latestScopedAppChat('store-listing:7', 't'),
-      { id: 'listing', running: false, awaitingOwner: true })
+      { id: 'listing', running: false, awaitingOwner: true, needsOwner: true })
     assert.match(asked, /scope=store-listing%3A7/)
     assert.equal(await latestScopedAppChat('store-listing:8', 't'), null,
       'a Möbius that ignores the scope filter never hands back another chat')

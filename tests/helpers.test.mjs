@@ -1916,7 +1916,7 @@ test('only update work opts app chats into archive after Goal completion', async
     })
     assert.equal(requests[2].body.content, '/goal Review this update')
     assert.equal((indexSource.match(/archiveOnGoalComplete: true/g) || []).length, 2)
-    assert.equal((indexSource.match(/seedChatMessage\(chat\.id, `\/goal \$\{(?:buildUpdateReviewMessage|buildUpdateFailureMessage)/g) || []).length, 2)
+    assert.match(indexSource, /seedChatMessage\(chat\.id, `\/goal \$\{buildUpdateReviewMessage/)
     assert.match(indexSource, /seedChatMessage\(chat\.id, buildPublishFixMessage/)
   } finally {
     globalThis.fetch = oldFetch

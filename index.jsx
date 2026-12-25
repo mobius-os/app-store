@@ -2289,8 +2289,9 @@ export default function App({ appId, token }) {
     if (ids.includes(Number(appId))) checks[appId] = await selfUpdate.recheck()
     // A failed update's agent is the Store's own chat, so it is asked directly.
     await Promise.all(ids.filter(id => fixes.active[id]?.failure).map(async id => {
-      const chat = await latestScopedAppChat(updateFixScope(id), token).catch(() => null)
-      if (chat && chat.id === fixes.active[id].chatId) fixes.setAsking(id, chat.awaitingOwner && !chat.running)
+      const { chatId } = fixes.active[id]
+      const chat = await latestScopedAppChat(updateFixScope(id), token).catch(() => undefined)
+      if (chat !== undefined) fixes.see(id, chatId, chat)
     }))
     const settled = ids.filter(id => checks[id] && (checks[id].available === false || (checks[id].pendingUpdateState === 'none' && !fixes.active[id]?.failure)))
     if (!settled.length) return
@@ -2405,11 +2406,16 @@ export default function App({ appId, token }) {
     setAgentErrorItemId(item.id)
     setFixStarts(prev => ({ ...prev, [installedApp.id]: { failure: true } }))
     try {
-      const chat = await createAppChat(`Fix the ${item.manifest?.name || item.id} update`, token, { ownerVisible: true, archiveOnGoalComplete: true, scope: updateFixScope(installedApp.id) })
-      await seedChatMessage(chat.id, `/goal ${buildUpdateFailureMessage({ item, installedApp, preview, error })}`, token)
+      // One chat per app: work still open in it, also from another device, is
+      // followed, and one that finished gets this failure too.
+      const scope = updateFixScope(installedApp.id)
+      const open = await latestScopedAppChat(scope, token).catch(() => null)
+      const request = `/goal ${buildUpdateFailureMessage({ item, installedApp, preview, error })}`
+      const { chatId } = open?.running || open?.awaitingOwner ? { chatId: open.id }
+        : await sendToScopedAgentChat(token, { title: `Fix the ${item.manifest?.name || item.id} update`, scope, first: request, followUp: request, archiveOnGoalComplete: true })
       setCardErrors(prev => withoutKey(prev, item.id))
       endSpot(item.id)
-      fixes.begin([installedApp.id], chat.id, true)
+      fixes.begin([installedApp.id], chatId, true)
     } catch (askError) {
       setToast({ kind: 'error', message: askError.message || 'Möbius could not start on this update.' })
     } finally {
@@ -2820,7 +2826,11 @@ export default function App({ appId, token }) {
       review, stage: updateStages[item.id], fixing: lifecycle.key === 'fixing', ready: blocked || lifecycle.key === 'update',
     })
     return state && {
-      state, fix: shownFixes[app.id] || null, onOpenFix: openFix, disabled: updatesDisabled || (state.act === 'ask' && agentErrorItemId === item.id),
+      state, fix: shownFixes[app.id] || null, onOpenFix: openFix,
+      // The chat may have settled what went wrong; only trying again tells.
+      onRetry: fixes.active[app.id]?.failure && fixes.active[app.id].paused && updateChecks[app.id]?.available === true
+        ? () => { fixes.end([app.id]); void updateHere(item) } : null,
+      disabled: updatesDisabled || (state.act === 'ask' && agentErrorItemId === item.id),
       onUpdate: () => {
         if (state.act === 'ask') return handleAskAgentAboutError(item, state.text, review.entries[0].prepared?.preview || null)
         return blocked ? fixUpdates([app.id]) : updateHere(item)

@@ -221,7 +221,7 @@ export function updateState({ review = null, stage = null, fixing = false, ready
 // What the button cannot say: a question about access, why it failed, or that
 // Möbius took over. A list row already says that much under the app's name.
 // `waits`: another app's question comes first.
-export function UpdateNote({ name, state, fix = null, inRow = false, disabled = false, waits = false, onAllow, onSkip, onOpenFix }) {
+export function UpdateNote({ name, state, fix = null, inRow = false, disabled = false, waits = false, onAllow, onSkip, onOpenFix, onRetry }) {
   if (waits) return null
   if (state?.kind === 'ask' && offersNewHistory(state.entry)) {
     const { title, label } = problemOf(state.entry)
@@ -255,7 +255,12 @@ export function UpdateNote({ name, state, fix = null, inRow = false, disabled = 
       <b>{fixTitle(fix)}{fix?.at && !still ? <i>{workingFor(fix.at)}</i> : null}</b>
       {still ? null : <WorkingLines />}
       <p>{fix?.asking ? ASKING_TEXT : fix?.paused ? PAUSED_TEXT : `${fixingReason([fix])} Your version keeps working until it’s done.`}</p>
-      {fix?.chatId ? <div className="st-flow-actions"><FixChatButton name={name} fix={fix} onOpen={onOpenFix} className="st-flow-quiet" /></div> : null}
+      {fix?.chatId ? (
+        <div className="st-flow-actions">
+          {onRetry ? <Quiet disabled={disabled} onClick={onRetry}>Try again</Quiet> : null}
+          <FixChatButton name={name} fix={fix} onOpen={onOpenFix} className="st-flow-quiet" />
+        </div>
+      ) : null}
     </div>
   )
   if (state?.kind === 'failed') return <div className="st-up-note" role="alert">{inRow ? null : <b>{name} didn’t update</b>}<p>{state.text} Your version still works.</p></div>

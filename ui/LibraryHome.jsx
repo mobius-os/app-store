@@ -14,7 +14,7 @@ import { listingHero } from './Spotlight.jsx'
 import { SectionHead } from './StoreSections.jsx'
 import { SharedAccessRemoved } from './PrivateInvites.jsx'
 import { FixChatButton, UpdateButton, WorkingLines, workingFor } from './LibraryActions.jsx'
-import { ASKING_TITLE, FIXING_TITLE, PAUSED_TITLE, UpdateNote, fixTitle, fixingReason } from './UpdateReviewModal.jsx'
+import { ASKING_TITLE, FIXING_TITLE, PAUSED_TEXT, PAUSED_TITLE, UpdateNote, fixTitle, fixingReason } from './UpdateReviewModal.jsx'
 import { sharedByText } from '../private-sharing.js'
 import { offersNewHistory } from '../update-batch.js'
 import { useGlide } from './glide.js'
@@ -320,7 +320,7 @@ function UpdateRow({ id, name, icon, version, changes, blocked, update, open, on
       </div>
       {open ? (
         <div className="st-up-more" id={`st-up-${id}`}>
-          {fix ? <p>{fixingReason([fix])} Your version keeps working meanwhile.</p>
+          {fix ? <p>{fix.paused ? PAUSED_TEXT : `${fixingReason([fix])} Your version keeps working meanwhile.`}</p>
             : blocked ? <p>You changed this app yourself, so Möbius will fit the update around your changes.</p> : null}
           {items.length ? (
             <ul>
@@ -328,6 +328,11 @@ function UpdateRow({ id, name, icon, version, changes, blocked, update, open, on
               {items.length > 3 ? <li>and {items.length - 3} more</li> : null}
             </ul>
           ) : blocked || fix ? null : <p>{changes ? 'The list of changes can’t be read right now.' : 'Reading what changed…'}</p>}
+          {fix && update.onRetry ? (
+            <button type="button" className="st-lib-go" disabled={update.disabled} onClick={update.onRetry}>
+              Try the update again<ChevronRight width={16} height={16} aria-hidden="true" />
+            </button>
+          ) : null}
           {onCheck && state?.kind === 'ready' && !blocked ? (
             <button type="button" className="st-lib-go" disabled={checking} onClick={onCheck}>
               {checking ? 'Opening a chat…' : 'Have an agent check it first'}<ChevronRight width={16} height={16} aria-hidden="true" />
@@ -373,6 +378,8 @@ function updatesHeading(updates) {
   const busy = of('busy').length
   const ready = of('ready', 'failed').length
   if (busy && !of('ready').length) return { title: `Updating ${apps(busy)}` }
+  const failed = of('failed').length
+  if (failed && failed === ready) return { title: `${apps(failed)} didn’t update`, all: failed }
   if (ready) return { title: `${ready} ${ready === 1 ? 'update' : 'updates'} ready`, all: ready }
   const asks = of('ask').length
   if (asks) return { title: `${apps(asks)} ${asks === 1 ? 'needs' : 'need'} your answer` }

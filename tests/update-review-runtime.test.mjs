@@ -441,7 +441,7 @@ test('Update all runs every button at once: each app ticks off, goes to Möbius 
     await land({ 13: 'failed' })
     assert.match(spotText(doc, 'maps'), /Didn’t update[\s\S]*Git transfer timed out\. Your version still works/)
     assert.equal(updateButton(doc, 'maps').textContent, 'Try again')
-    assert.equal(updatesTitle(doc), '1 update ready')
+    assert.equal(updatesTitle(doc), '1 app didn’t update')
     await act(async () => { await wait(2700) })
     assert.equal(spotOf(doc, 'voice'), null, 'an updated app leaves the list')
     assert.ok(spotOf(doc, 'memory'), 'one with Möbius keeps its row')
@@ -853,7 +853,8 @@ test('a fix is trusted for an hour, and for as long as Möbius works on it or wa
     assert.equal(state({ ...old, at: now }).asking, false)
     assert.equal(state(old, { running: true }).at, old.at)
     assert.equal(state(old, { asking: true }).asking, true)
-    assert.equal(state({ ...old, asking: true }).asking, true, 'a question the Store saw itself')
+    assert.equal(state({ ...old, failure: true }).failure, true, 'a failed update waits for a look at its chat')
+    assert.equal(state({ ...old, failure: true }, { running: true }).failure, true)
     assert.equal(state(old, {}), undefined, 'one that stopped is offered again')
     assert.equal(state({ at: 0 }), undefined)
     assert.equal(state({ ...old, at: now }, { chatId: 'newer', running: true }).chatId, 'newer')
@@ -979,7 +980,8 @@ for (const refused of ['at the check', 'by the server']) {
           return json({ detail: { code: 'identity_mismatch', message: 'This release is a different app.' } }, 409)
         }
         if (id && path.includes('/update-candidate-preview')) return json(candidate(id))
-        if (/^\/api\/(app-chats|chats)/.test(path) && options.method === 'POST') { chats.push(path); return json({ id: 'fix-chat' }) }
+        if (/^\/api\/(app-chats|chats)/.test(path) && options.method === 'POST') { chats.push(path); return json({ chat_id: 'fix-chat', outcome: 'started' }) }
+        if (path.startsWith('/api/app-chats?')) return json(chats.length ? [{ id: 'fix-chat', scope: 'update-fix:11', running: true }] : [])
         return null
       })
       const doc = dom.window.document
@@ -994,7 +996,7 @@ for (const refused of ['at the check', 'by the server']) {
       await act(async () => { spotOf(doc, 'voice').querySelector('.st-lib-row-open').click() })
       assert.match(doc.querySelector('.st-up-more').textContent, /This update didn’t go through, so Möbius is finding out why and fixing it/)
       assert.doesNotMatch(doc.querySelector('.st-up').textContent, /You changed/)
-      assert.equal(chats.length, started)
+      assert.deepEqual(chats, ['/api/app-chats/start'])
     } finally {
       if (root) await act(async () => root.unmount())
       restore()
@@ -1002,6 +1004,86 @@ for (const refused of ['at the check', 'by the server']) {
     }
   })
 }
+
+test('a failed update shows what its chat is doing, and never gets a second one', async () => {
+  const { dom, restore } = useDom()
+  Object.defineProperty(dom.window.document, 'visibilityState', { value: 'visible', configurable: true })
+  const now = Date.now
+  let ahead = 0, chat = null, root
+  const sent = [], opened = []
+  dom.window.addEventListener('message', event => { if (event.data?.type === 'moebius:open-chat') opened.push(event.data.chatId) })
+  try {
+    Date.now = () => now() + ahead
+    root = await mountApp(dom, async (path, options) => {
+      if (path === '/api/apps/') return json([voiceRow])
+      if (path === '/api/apps/update-batches' && options.method === 'POST') {
+        const { id } = JSON.parse(options.body)
+        return json({ id, phase: 'complete', entries: [{ app_id: 11, name: 'Voice', warnings: [], version: null, status: 'failed', error: 'Build failed', error_code: 'invalid_package', retryable: false }] })
+      }
+      if (path === '/api/apps/update-batches') return json({ batches: [] })
+      if (path.includes('/11/update-check')) return json({ update_available: true, pending_update_state: 'none' })
+      if (path.includes('/11/update-candidate-preview')) return json(candidate(11))
+      if (path.startsWith('/api/app-chats?')) return json(chat ? [{ id: 'fix-chat', scope: 'update-fix:11', running: false, awaiting_owner: false, needs_owner: false, ...chat }] : [])
+      if (options.method === 'POST' && /^\/api\/(app-chats|chats)/.test(path)) {
+        sent.push([path, JSON.parse(options.body)])
+        const outcome = chat ? 'reused' : 'started'
+        chat = { running: true }
+        return json({ chat_id: 'fix-chat', outcome })
+      }
+      return null
+    })
+    const doc = dom.window.document
+    const look = async (next, minutes) => {
+      chat = next
+      ahead = minutes * 60_000
+      await act(async () => { dom.window.dispatchEvent(new dom.window.Event('focus')); await wait(30) })
+      return doc.querySelector('.st-up').textContent
+    }
+    const fail = async () => {
+      await updateOne(doc, 'voice', () => wait(60))
+      assert.equal(updatesTitle(doc), '1 app didn’t update')
+      await pressSpot(doc, 'voice', 'Let Möbius fix it', () => {})
+      await act(() => wait(60))
+    }
+    await fail()
+    assert.deepEqual(sent.map(([path]) => path), ['/api/app-chats/start'])
+    assert.equal(sent[0][1].scope, 'update-fix:11')
+    assert.equal(sent[0][1].archive_on_goal_complete, true)
+    assert.match(sent[0][1].content, /^\/goal [\s\S]*Voice/)
+    assert.match(await look({ running: false }, 0.5), /Möbius is working on it/, 'a turn may take a moment to start')
+    assert.match(await look({ running: true }, 61), /Möbius is working on it/, 'still at it after an hour')
+    assert.match(await look({ running: false, awaiting_owner: true, needs_owner: true }, 61), /Möbius needs your answer/)
+    assert.match(await look({ running: true }, 62), /Möbius is working on it/)
+    assert.match(await look({ running: false }, 64), /Möbius is paused/, 'one that stopped says so')
+    assert.doesNotMatch(spotText(doc, 'voice'), /Try again|Update$/, 'it is not offered as if nothing happened')
+    await act(async () => { doc.querySelector('button[aria-label="Open the chat about Voice"]').click(); await wait(20) })
+    assert.deepEqual(opened, ['fix-chat'])
+    // What the chat found may have cleared the way: the update can be tried
+    // again, and another failure goes to the same chat.
+    await act(async () => { spotOf(doc, 'voice').querySelector('.st-lib-row-open').click() })
+    const again = [...doc.querySelectorAll('.st-up-more button')].find(button => button.textContent === 'Try the update again')
+    await act(async () => { again.click(); await wait(60) })
+    assert.equal(updatesTitle(doc), '1 app didn’t update')
+    await pressSpot(doc, 'voice', 'Let Möbius fix it', () => {})
+    await act(() => wait(60))
+    assert.deepEqual(sent.slice(1).map(([path]) => path), ['/api/app-chats/start', '/api/chats/fix-chat/messages'])
+    // Work already open, here from another device, is followed as it is.
+    await look({ running: false }, 70)
+    await act(async () => { [...doc.querySelectorAll('.st-up-more button')].find(button => button.textContent === 'Try the update again').click(); await wait(60) })
+    chat = { running: true }
+    await pressSpot(doc, 'voice', 'Let Möbius fix it', () => {})
+    await act(() => wait(60))
+    assert.equal(sent.length, 3, 'nothing more is sent')
+    assert.match(doc.querySelector('.st-up').textContent, /Möbius is working on it/)
+    chat = null
+    assert.match(await look(null, 71), /1 update ready/, 'a deleted chat gives the update back')
+  } finally {
+    Date.now = now
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
 
 test('a candidate the platform would not apply says why where the owner tapped', async () => {
   const { dom, restore } = useDom()

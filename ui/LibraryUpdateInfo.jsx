@@ -59,24 +59,30 @@ export function useSourceChanges({ manifestUrl, since, revision, token }) {
 // working, or to wait for the owner's answer (`asking`), stays however long it
 // takes. `live` is what Möbius says about a blocked update's chat right now,
 // by app id: { chatId, running, asking, paused }. A `paused` one waits until the
-// owner opens its chat; offering the update again could not move it.
+// owner opens its chat; offering the update again could not move it. A failed
+// update has no such answer from Möbius: the Store reads its chat (`see`).
 const FIXES_KEY = 'update-fixes.json'
 const FIX_TRUST_MS = 60 * 60 * 1000
 const FIX_CHECK_MS = 20_000
+// A turn may take a moment to start, or to hand over to the next one.
+const FIX_IDLE_MS = 60_000
 
 export function currentFixes(kept, live = {}, now = Date.now()) {
   const active = {}
   for (const id of new Set([...Object.keys(kept), ...Object.keys(live)])) {
     const fix = kept[id]?.chatId ? kept[id] : null
     const chat = live[id]
-    if (chat?.running || chat?.asking || chat?.paused) active[id] = { ...(fix?.chatId === chat.chatId ? fix : { chatId: chat.chatId }), asking: chat.asking, ...(chat.paused ? { paused: true } : {}) }
-    else if (fix && ((fix.asking && !chat) || now - fix.at < FIX_TRUST_MS)) active[id] = { ...fix, asking: !chat && !!fix.asking }
+    if (chat?.running || chat?.asking || chat?.paused) active[id] = { ...(fix?.chatId === chat.chatId ? fix : { chatId: chat.chatId }), asking: !!chat.asking, ...(chat.paused ? { paused: true } : {}) }
+    // The Store reads a failed update's chat itself, so that look decides.
+    else if (fix && ((fix.failure && !chat) || now - fix.at < FIX_TRUST_MS)) active[id] = { ...fix, asking: false }
   }
   return active
 }
 
 export function useFixes(known, live) {
   const [kept, setKept] = useState({})
+  // What the chats about failed updates are doing, as `live` says of the others.
+  const [seen, setSeen] = useState({})
   const [now, setNow] = useState(() => Date.now())
   const keptRef = useRef(kept)
   const write = useCallback(next => {
@@ -94,24 +100,34 @@ export function useFixes(known, live) {
     })?.catch?.(() => {})
     return () => { live = false }
   }, [])
+  const unsee = ids => setSeen(prev => Object.fromEntries(Object.entries(prev).filter(([id]) => !ids.includes(Number(id)))))
   const begin = useCallback((ids, chatId, failure = false) => {
     const at = Date.now()
+    unsee(ids)
     write({ ...keptRef.current, ...Object.fromEntries(ids.map(id => [id, { chatId, at, ...(failure ? { failure } : {}) }])) })
   }, [write])
   const end = useCallback(ids => {
     // Kept as ended, so an older server result cannot bring it back.
+    unsee(ids)
     write({ ...keptRef.current, ...Object.fromEntries(ids.map(id => [id, { at: 0 }])) })
   }, [write])
-  // A chat the Store keeps an eye on itself asked the owner something, or got
-  // its answer: from then on it has its hour again.
-  const setAsking = useCallback((id, asking) => {
+  // One look at the chat about a failed update, as it was asked for under
+  // `chatId`. A deleted chat ends the fix; a stopped one waits for the owner.
+  const see = useCallback((id, chatId, chat) => {
     const fix = keptRef.current[id]
-    if (!fix?.chatId || !!fix.asking === asking) return
-    write({ ...keptRef.current, [id]: { ...fix, asking, ...(asking ? {} : { at: Date.now() }) } })
-  }, [write])
-  const active = useMemo(() => currentFixes({ ...known, ...kept }, live, now), [known, kept, live, now])
+    if (!fix?.failure || fix.chatId !== chatId) return
+    if (!chat) return end([id])
+    if (chat.id !== chatId) write({ ...keptRef.current, [id]: { ...fix, chatId: chat.id } })
+    setSeen(prev => {
+      const ranAt = chat.running ? Date.now() : prev[id]?.ranAt || fix.at
+      const running = chat.running || (!chat.awaitingOwner && Date.now() - ranAt < FIX_IDLE_MS)
+      const asking = !running && chat.needsOwner
+      return { ...prev, [id]: { chatId: chat.id, ranAt, running, asking, paused: !running && !asking } }
+    })
+  }, [end, write])
+  const active = useMemo(() => currentFixes({ ...known, ...kept }, { ...seen, ...live }, now), [known, kept, seen, live, now])
   const key = Object.keys(active).sort().join(',')
-  return { active, key, begin, end, setAsking, tick: useCallback(() => setNow(Date.now()), []) }
+  return { active, key, begin, end, see, tick: useCallback(() => setNow(Date.now()), []) }
 }
 
 // Watches running fixes until each one lands: Möbius reports app changes, and

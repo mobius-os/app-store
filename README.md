@@ -50,7 +50,11 @@ Store says so first, with **Answer**. If it is paused until the owner opens it,
 the Store says that and offers **Open chat** (from the update check's `resolver`; on a
 Möbius that does not send it, the Store says only that the update is being
 fixed). A failure the platform marks `retryable` offers **Try again** (a fresh
-check, then a new confirmation); a permanent one offers to let Möbius fix it.
+check of the release); a permanent one offers to let Möbius fix it. Each app has
+one chat for that: work still open in it is followed, and a later failure goes
+there too. The Store reads that chat itself, so a long run stays "working on it"
+and a stopped one is paused, with **Open chat** and a way to try the update
+again.
 
 ## Private sharing
 
