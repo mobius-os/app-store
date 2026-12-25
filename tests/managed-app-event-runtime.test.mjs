@@ -7,8 +7,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { MANIFEST_SNAPSHOTS } from '../manifest-snapshots.js'
 import { appStatus, flowOf, flowStep, flowText, openLibrary, press, pressSpot, spotText, updateButton, updateOne } from './update-flow-helpers.mjs'
+import { isOfficialRead, OFFICIAL_ROWS, officialRow, SAVED_OFFICIAL_APPS } from './official-apps.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const buildDir = join(here, '.build-managed-event-runtime')
@@ -43,9 +43,10 @@ function installed(version = '1.0.0') {
   }]
 }
 
-async function mount(fetchApps, { catalog = [], hidden = false, catalogGate = null, manifestStatus = 200,
+async function mount(fetchApps, { official = OFFICIAL_ROWS, hidden = false, officialGate = null, officialStatus = 200,
   selfCheck = () => json({}, 404), community = null, communityFetch = null, location = null } = {}) {
   const dom = new JSDOM('<div id="root"></div>', { url: 'https://store.test/' })
+  for (const [key, value] of Object.entries(SAVED_OFFICIAL_APPS)) dom.window.localStorage.setItem(key, value)
   const keys = ['window', 'document', 'HTMLElement', 'ResizeObserver', 'fetch', 'IS_REACT_ACT_ENVIRONMENT']
   const old = Object.fromEntries(keys.map(key => [key, globalThis[key]]))
   const parent = {}
@@ -53,7 +54,6 @@ async function mount(fetchApps, { catalog = [], hidden = false, catalogGate = nu
   Object.defineProperty(dom.window.document, 'visibilityState', { value: 'hidden', configurable: true })
   const signals = []
   const uninstalledReads = []
-  const manifests = []
   const batchSnapshots = new Map()
   const batchPayloads = []
   // The Store's own storage record and sidebar badge (library-updates.js).
@@ -84,6 +84,10 @@ async function mount(fetchApps, { catalog = [], hidden = false, catalogGate = nu
       if (path === '/api/models') return json({ providers: { codex: [{ id: 'test-agent', label: 'Test agent', effort_levels: ['high'] }] } })
       if (path === '/api/owner/model-prefs') return json({ selected_agent: { provider: 'codex', model: 'test-agent', effort: 'high' } })
       if (path === '/api/auth/providers/status') return json({ codex: { configured: true } })
+      if (isOfficialRead(path)) {
+        await officialGate
+        return json({ items: official }, officialStatus)
+      }
       if (communityFetch && path.startsWith('/api/community/apps')) {
         const answer = communityFetch(path)
         if (answer) return answer
@@ -126,17 +130,6 @@ async function mount(fetchApps, { catalog = [], hidden = false, catalogGate = nu
       if (path.startsWith('/api/apps/999/update-check')) return selfCheck()
       if (path === '/api/apps/' || path === '/api/apps/install' || path === '/api/apps/conflict-resolver-batch' || (/^\/api\/apps\/\d+\/update-candidate-preview/.test(path) && !path.startsWith('/api/apps/999/'))
         || (/^\/api\/apps\/\d+\/update-check/.test(path) && !path.startsWith('/api/apps/999/'))) return fetchApps(path, options)
-      if (path.startsWith('/api/proxy?')) {
-        const remote = decodeURIComponent(path.split('url=')[1] || '')
-        if (remote.endsWith('/catalog.json')) {
-          await catalogGate
-          return json({ schema: 1, apps: catalog })
-        }
-        manifests.push(remote)
-        if (manifestStatus !== 200) return json({}, manifestStatus)
-        if (remote.includes('app-voice')) return json(MANIFEST_SNAPSHOTS.voice)
-        if (remote.includes('app-maps')) return json(MANIFEST_SNAPSHOTS.maps)
-      }
       return json({}, 404)
     },
   })
@@ -145,7 +138,7 @@ async function mount(fetchApps, { catalog = [], hidden = false, catalogGate = nu
   await act(async () => root.render(React.createElement(App, { appId: 999, token: 'tok' })))
   Object.defineProperty(dom.window.document, 'visibilityState', { value: hidden ? 'hidden' : 'visible', configurable: true })
   return {
-    dom, signals, manifests, uninstalledReads, batchPayloads, sidebar,
+    dom, signals, uninstalledReads, batchPayloads, sidebar,
     async resize(next) {
       width = next
       await act(async () => phoneLayoutListener?.())
@@ -322,12 +315,17 @@ test('managed-app events coalesce IDs and only probe affected installed apps; hi
   } finally { await view.close() }
 })
 
-test('an event during startup still checks all apps using the live catalog URLs', async () => {
+test('an event during startup still checks all apps using the live listings', async () => {
   let releaseMount
   let reads = 0
   const checks = []
-  const liveUrl = 'https://raw.githubusercontent.com/mobius-os/app-voice/release/mobius.json'
-  const rows = [...installed(), { ...installed()[0], id: 12, slug: 'other', source_manifest: { id: 'other' } }]
+  const liveUrl = 'https://raw.githubusercontent.com/mobius-os/app-linked/main/mobius.json'
+  // Voice is pinned to one release of a listing this device has not kept yet.
+  const pinned = liveUrl.replace('/main/', `/${'b'.repeat(40)}/`)
+  const rows = [
+    { ...installed()[0], manifest_url: pinned, source_manifest: { id: 'linked', url: pinned } },
+    { ...installed()[0], id: 12, slug: 'other', source_manifest: { id: 'other' } },
+  ]
   const view = await mount(async path => {
     if (path === '/api/apps/') {
       if (++reads === 1) return new Promise(resolve => { releaseMount = () => resolve(json([])) })
@@ -335,7 +333,7 @@ test('an event during startup still checks all apps using the live catalog URLs'
     }
     checks.push(path)
     return json({ update_available: false, pending_update_state: 'none' })
-  }, { catalog: [{ id: 'voice', manifest_url: liveUrl, raw_base: 'https://raw.githubusercontent.com/mobius-os/app-voice/release/' }] })
+  }, { official: [...OFFICIAL_ROWS, officialRow({ id: 'linked', name: 'Voice' })] })
   try {
     await view.message()
     await act(async () => releaseMount())
@@ -503,7 +501,7 @@ async function confirmVoiceUpdate(view) {
 }
 
 for (const event of ['completion', 'focus', 'failed older read']) {
-  test(`load follows the latest read after ${event}, before painting cards, hydrating manifests, or signaling ready`, async () => {
+  test(`load follows the latest read after ${event}, before painting cards or signaling ready`, async () => {
     const releases = []
     let reads = 0
     const view = await mount(async path => {
@@ -526,29 +524,30 @@ for (const event of ['completion', 'focus', 'failed older read']) {
       await act(async () => releases[1]())
       await view.library()
       assert.equal(view.voiceAction(), 'Voice — ready')
-      assert.ok(view.manifests.some(url => url.includes('app-voice')), 'installed apps get a live manifest')
       assert.deepEqual(view.signals.filter(signal => signal.name === 'app_ready'), [{ name: 'app_ready', data: { installed_count: 1 } }])
     } finally { await act(async () => releases.forEach(release => release())); await view.close() }
   })
 }
 
-test('ready is signalled once installed apps are painted, without waiting for the remote catalog', async () => {
-  let releaseCatalog
-  const catalogGate = new Promise(resolve => { releaseCatalog = resolve })
+test('ready is signalled once installed apps are painted, without waiting for the registry', async () => {
+  let releaseOfficial
+  const checks = []
+  const officialGate = new Promise(resolve => { releaseOfficial = resolve })
   const view = await mount(async path => {
     if (path === '/api/apps/') return json(installed())
+    checks.push(path)
     return json({ update_available: false, pending_update_state: 'none' })
-  }, { catalogGate })
+  }, { officialGate })
   try {
     await view.library()
-    assert.equal(view.voiceAction(), 'Voice — ready', 'the baked catalog painted with installed state')
-    assert.equal(view.manifests.some(url => url.includes('app-voice') && url.endsWith('mobius.json')), false, 'the remote registry is still loading')
+    assert.equal(view.voiceAction(), 'Voice — ready', 'the saved copy painted with installed state')
+    assert.deepEqual(checks, [], 'update checks wait for the registry')
     assert.deepEqual(view.signals.filter(signal => signal.name === 'app_ready'), [{ name: 'app_ready', data: { installed_count: 1 } }])
-    await act(async () => releaseCatalog())
+    await act(async () => releaseOfficial())
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
-    assert.ok(view.manifests.some(url => url.includes('app-voice') && url.endsWith('mobius.json')), 'hydration continued after ready')
+    assert.equal(checks.length, 1, 'startup continued after ready')
     assert.equal(view.signals.filter(signal => signal.name === 'app_ready').length, 1, 'ready is signalled once')
-  } finally { releaseCatalog(); await view.close() }
+  } finally { releaseOfficial(); await view.close() }
 })
 
 test('Library waits for installed, managed and self checks; both responsive badges share one count', async () => {
@@ -634,17 +633,147 @@ test('an installed source has the same Library identity without a community disc
   } finally { await view.close() }
 })
 
-test('a failed live manifest read keeps the baked manifest the card painted with', async () => {
+test('a branch-tracking install is never offered its older registry listing', async () => {
+  const url = 'https://raw.githubusercontent.com/test/bridge/main/mobius.json'
+  const older = `https://raw.githubusercontent.com/test/bridge/${'d'.repeat(40)}/mobius.json`
+  const source = { id: 80, slug: 'bridge', name: 'Bridge', version: '0.17.0',
+    manifest_url: 'https://raw.githubusercontent.com/test/bridge/main#manifest-id=bridge', source_manifest: { id: 'bridge', url } }
+  // The registry lags behind the branch the app was installed from.
+  const registry = { id: 'app_bridge', name: 'Bridge', repository: 'test/bridge', manifest: { id: 'bridge', name: 'Bridge', version: '0.7.2' },
+    created_at: '2026-12-01T10:00:00Z',
+    latest_revision: { id: 'rev_old', manifest_url: older, raw_base: older.replace('/mobius.json', '') } }
+  const searches = []
+  const checks = []
+  const view = await mount(async path => {
+    if (path === '/api/apps/') return json([source])
+    checks.push(path)
+    // The platform compares content, so any other candidate reads as an update.
+    const candidate = path.includes('manifest_url=')
+    return json({ update_available: candidate, upstream_version: candidate ? '0.7.2' : '0.17.0', pending_update_state: 'none' })
+  }, {
+    communityFetch: path => {
+      if (new URL(path, 'https://store.test').searchParams.get('q') === 'bridge') searches.push(path)
+      return json({ items: [registry], has_more: false })
+    },
+    location: { tab: 'library', category: 'update', query: '' },
+  })
+  const doc = view.dom.window.document
+  const updates = () => doc.querySelector('[data-library-tab="update"] .st-libtab-count')?.textContent || '0'
+  try {
+    await act(async () => doc.querySelector('#st-tab-browse').click())
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
+    await view.library('update')
+    await view.message({ appId: 80 })
+    assert.deepEqual(searches, [], 'a branch-tracking install never looks up its listing')
+    assert.ok(checks.length >= 2)
+    assert.deepEqual(new Set(checks), new Set(['/api/apps/80/update-check']),
+      'every check leaves the branch to the platform\'s own fallback')
+    assert.equal(updates(), '0')
+    assert.equal(doc.querySelector('button[aria-label="Update Bridge"]'), null, 'and no downgrade is offered')
+  } finally { await view.close() }
+})
+
+test('a pinned community install is offered its listing\'s next commit, independent of the browse window', async () => {
+  const at = sha => `https://raw.githubusercontent.com/test/pinned/${sha.repeat(40)}/mobius.json`
+  const source = {
+    id: 79, slug: 'pinned', name: 'Pinned', version: '1.0',
+    manifest_url: `https://raw.githubusercontent.com/test/pinned/${'a'.repeat(40)}#manifest-id=pinned`,
+    source_manifest: { id: 'pinned', url: at('a') },
+  }
+  let revision = 'a'
+  const listing = () => ({
+    id: 'app_pinned', name: 'Pinned', repository: 'test/pinned', manifest: { id: 'pinned', name: 'Pinned' },
+    created_at: '2026-12-01T10:00:00Z',
+    latest_revision: { id: `rev_${revision}`, manifest_url: at(revision), raw_base: at(revision).replace('/mobius.json', '') },
+  })
+  const searches = []
+  const checks = []
+  const previews = []
+  const view = await mount(async (path, options) => {
+    if (path === '/api/apps/') return json([source])
+    if (path.includes('/update-candidate-preview')) { previews.push(path); return preview(79) }
+    if (path === '/api/apps/install') return json({ id: 79, slug: 'pinned', name: 'Pinned', version: '2.0', mode: 'update' })
+    checks.push(path)
+    const candidate = decodeURIComponent(path.split('manifest_url=')[1] || '')
+    return json({ update_available: candidate === at('b'), upstream_version: candidate === at('b') ? '2.0' : '1.0', pending_update_state: 'none' })
+  }, {
+    // Discover's pages never list it; only the direct lookup by its manifest
+    // id finds the listing, which the repository then ties to this install.
+    communityFetch: path => {
+      const query = new URL(path, 'https://store.test').searchParams.get('q')
+      if (query === 'pinned') { searches.push(path); return json({ items: [listing()], has_more: false }) }
+      return json({ items: [], has_more: false })
+    },
+    location: { tab: 'library', category: 'update', query: '' },
+  })
+  const doc = view.dom.window.document
+  const updates = () => doc.querySelector('[data-library-tab="update"] .st-libtab-count')?.textContent || '0'
+  try {
+    assert.ok(searches.length >= 1, 'the listing is looked up directly')
+    assert.deepEqual(checks, [`/api/apps/79/update-check?manifest_url=${encodeURIComponent(at('a'))}`])
+    assert.equal(updates(), '0')
+
+    revision = 'b'
+    await view.message({ appId: 79 })
+    assert.equal(checks.at(-1), `/api/apps/79/update-check?manifest_url=${encodeURIComponent(at('b'))}`,
+      'the next check follows the listing to its new commit, not the installed pin')
+    assert.equal(updates(), '1')
+
+    await view.library('update')
+    const update = doc.querySelector('button[aria-label="Update Pinned"]')
+    assert.ok(update)
+    await act(async () => { update.click(); await new Promise(resolve => setTimeout(resolve, 30)) })
+    assert.deepEqual(previews, [`/api/apps/79/update-candidate-preview?manifest_url=${encodeURIComponent(at('b'))}`],
+      'the update previews the listing\'s new commit')
+    await pressSpot(doc, 'other-installed-79', 'Allow and update', () => new Promise(resolve => setTimeout(resolve, 30)))
+    assert.equal(view.batchPayloads.at(-1)?.updates?.[0]?.manifest_url, at('b'), 'and applies that same commit')
+  } finally { await view.close() }
+})
+
+test('while the registry is down, a pinned install is never read as current, and its waiting update still counts', async () => {
+  const source = {
+    id: 79, slug: 'pinned', name: 'Pinned', version: '1.0',
+    manifest_url: `https://raw.githubusercontent.com/test/pinned/${'a'.repeat(40)}#manifest-id=pinned`,
+    source_manifest: { id: 'pinned', url: `https://raw.githubusercontent.com/test/pinned/${'a'.repeat(40)}/mobius.json` },
+  }
+  let check = { update_available: false, pending_update_state: 'none' }
+  const checks = []
+  const view = await mount(async path => {
+    if (path === '/api/apps/') return json([source])
+    checks.push(path)
+    return json(check)
+  }, { communityFetch: () => json({}, 503), location: { tab: 'library', category: 'update', query: '' } })
+  const updates = () => view.dom.window.document.querySelector('[data-library-tab="update"] .st-libtab-count')?.textContent || '0'
+  try {
+    assert.deepEqual(checks, ['/api/apps/79/update-check'])
+    assert.equal(view.sidebar.file.apps[79], undefined, 'matching its own pinned source says nothing about the latest release')
+
+    check = { update_available: true, pending_update_state: 'replay_pending', upstream_version: '2.0' }
+    await view.message({ appId: 79 })
+    assert.equal(updates(), '1')
+    assert.equal(view.sidebar.file.apps[79].place, 'ready')
+    assert.equal(view.sidebar.reports.at(-1).count, 1)
+
+    check = { update_available: false, pending_update_state: 'none' }
+    await view.message({ appId: 79 })
+    assert.equal(updates(), '1')
+    assert.equal(view.sidebar.reports.at(-1).count, 1, 'the Library and the sidebar keep the last confirmed answer')
+  } finally { await view.close() }
+})
+
+test('a failed registry read keeps the saved copy the card painted with, and still checks for updates', async () => {
+  const checks = []
   const view = await mount(async path => {
     if (path === '/api/apps/') return json(installed())
+    checks.push(path)
     return json({ update_available: false, pending_update_state: 'none' })
-  }, { manifestStatus: 404 })
+  }, { officialStatus: 503 })
   try {
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
+    // The check follows the last quick retry of the registry read.
+    for (let i = 0; i < 100 && !checks.length; i += 1) await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
     await view.library()
-    assert.ok(view.manifests.some(url => url.includes('app-voice') && url.endsWith('mobius.json')), 'the live read was attempted')
+    assert.equal(checks.length, 1)
     assert.equal(view.voiceAction(), 'Voice — ready')
-    assert.doesNotMatch(view.dom.window.document.body.textContent, /Manifest fetch failed/)
   } finally { await view.close() }
 })
 
@@ -874,46 +1003,6 @@ test('a blocked update Möbius cannot start on says so and can be tried again', 
   } finally { await view.close() }
 })
 
-test('a branch-tracking install is never offered its older registry listing', async () => {
-  const url = 'https://raw.githubusercontent.com/test/bridge/main/mobius.json'
-  const older = `https://raw.githubusercontent.com/test/bridge/${'d'.repeat(40)}/mobius.json`
-  const source = { id: 80, slug: 'bridge', name: 'Bridge', version: '0.17.0',
-    manifest_url: 'https://raw.githubusercontent.com/test/bridge/main#manifest-id=bridge', source_manifest: { id: 'bridge', url } }
-  // The registry lags behind the branch the app was installed from.
-  const registry = { id: 'app_bridge', name: 'Bridge', repository: 'test/bridge', manifest: { id: 'bridge', name: 'Bridge', version: '0.7.2' },
-    created_at: '2026-12-01T10:00:00Z',
-    latest_revision: { id: 'rev_old', manifest_url: older, raw_base: older.replace('/mobius.json', '') } }
-  const searches = []
-  const checks = []
-  const view = await mount(async path => {
-    if (path === '/api/apps/') return json([source])
-    checks.push(path)
-    // The platform compares content, so any other candidate reads as an update.
-    const candidate = path.includes('manifest_url=')
-    return json({ update_available: candidate, upstream_version: candidate ? '0.7.2' : '0.17.0', pending_update_state: 'none' })
-  }, {
-    communityFetch: path => {
-      if (new URL(path, 'https://store.test').searchParams.get('q') === 'bridge') searches.push(path)
-      return json({ items: [registry], has_more: false })
-    },
-    location: { tab: 'library', category: 'update', query: '' },
-  })
-  const doc = view.dom.window.document
-  const updates = () => doc.querySelector('[data-library-tab="update"] .st-libtab-count')?.textContent || '0'
-  try {
-    await act(async () => doc.querySelector('#st-tab-browse').click())
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
-    await view.library('update')
-    await view.message({ appId: 80 })
-    assert.deepEqual(searches, [], 'a branch-tracking install never looks up its listing')
-    assert.ok(checks.length >= 2)
-    assert.deepEqual(new Set(checks), new Set(['/api/apps/80/update-check']),
-      'every check leaves the branch to the platform\'s own fallback')
-    assert.equal(updates(), '0')
-    assert.equal(doc.querySelector('button[aria-label="Update Bridge"]'), null, 'and no downgrade is offered')
-  } finally { await view.close() }
-})
-
 test('a completed update clears the sidebar count even when the re-check gives no answer', async () => {
   let updated = false
   const view = await mount(async path => {
@@ -933,63 +1022,6 @@ test('a completed update clears the sidebar count even when the re-check gives n
     await settle()
     assert.equal(latest().count, 0)
     assert.equal(view.sidebar.file.apps['11'].place, 'none')
-  } finally { await view.close() }
-})
-
-test('a pinned community install is offered its listing\'s next commit, independent of the browse window', async () => {
-  const at = sha => `https://raw.githubusercontent.com/test/pinned/${sha.repeat(40)}/mobius.json`
-  const source = {
-    id: 79, slug: 'pinned', name: 'Pinned', version: '1.0',
-    manifest_url: `https://raw.githubusercontent.com/test/pinned/${'a'.repeat(40)}#manifest-id=pinned`,
-    source_manifest: { id: 'pinned', url: at('a') },
-  }
-  let revision = 'a'
-  const listing = () => ({
-    id: 'app_pinned', name: 'Pinned', repository: 'test/pinned', manifest: { id: 'pinned', name: 'Pinned' },
-    created_at: '2026-12-01T10:00:00Z',
-    latest_revision: { id: `rev_${revision}`, manifest_url: at(revision), raw_base: at(revision).replace('/mobius.json', '') },
-  })
-  const searches = []
-  const checks = []
-  const previews = []
-  const view = await mount(async (path, options) => {
-    if (path === '/api/apps/') return json([source])
-    if (path.includes('/update-candidate-preview')) { previews.push(path); return preview(79) }
-    if (path === '/api/apps/install') return json({ id: 79, slug: 'pinned', name: 'Pinned', version: '2.0', mode: 'update' })
-    checks.push(path)
-    const candidate = decodeURIComponent(path.split('manifest_url=')[1] || '')
-    return json({ update_available: candidate === at('b'), upstream_version: candidate === at('b') ? '2.0' : '1.0', pending_update_state: 'none' })
-  }, {
-    // Discover's pages never list it; only the direct lookup by its manifest
-    // id finds the listing, which the repository then ties to this install.
-    communityFetch: path => {
-      const query = new URL(path, 'https://store.test').searchParams.get('q')
-      if (query === 'pinned') { searches.push(path); return json({ items: [listing()], has_more: false }) }
-      return json({ items: [], has_more: false })
-    },
-    location: { tab: 'library', category: 'update', query: '' },
-  })
-  const doc = view.dom.window.document
-  const updates = () => doc.querySelector('[data-library-tab="update"] .st-libtab-count')?.textContent || '0'
-  try {
-    assert.ok(searches.length >= 1, 'the listing is looked up directly')
-    assert.deepEqual(checks, [`/api/apps/79/update-check?manifest_url=${encodeURIComponent(at('a'))}`])
-    assert.equal(updates(), '0')
-
-    revision = 'b'
-    await view.message({ appId: 79 })
-    assert.equal(checks.at(-1), `/api/apps/79/update-check?manifest_url=${encodeURIComponent(at('b'))}`,
-      'the next check follows the listing to its new commit, not the installed pin')
-    assert.equal(updates(), '1')
-
-    await view.library('update')
-    const update = doc.querySelector('button[aria-label="Update Pinned"]')
-    assert.ok(update)
-    await act(async () => { update.click(); await new Promise(resolve => setTimeout(resolve, 30)) })
-    assert.deepEqual(previews, [`/api/apps/79/update-candidate-preview?manifest_url=${encodeURIComponent(at('b'))}`],
-      'the update previews the listing\'s new commit')
-    await pressSpot(doc, 'other-installed-79', 'Allow and update', () => new Promise(resolve => setTimeout(resolve, 30)))
-    assert.equal(view.batchPayloads.at(-1)?.updates?.[0]?.manifest_url, at('b'), 'and applies that same commit')
   } finally { await view.close() }
 })
 
@@ -1013,36 +1045,5 @@ test('the sidebar count drops with the re-check that follows a local update', as
     assert.equal(latest().count, 0)
     assert.equal(latest().revision, view.sidebar.file.generation)
     assert.equal(view.sidebar.file.apps['11'].place, 'none')
-  } finally { await view.close() }
-})
-
-test('while the registry is down, a pinned install is never read as current, and its waiting update still counts', async () => {
-  const source = {
-    id: 79, slug: 'pinned', name: 'Pinned', version: '1.0',
-    manifest_url: `https://raw.githubusercontent.com/test/pinned/${'a'.repeat(40)}#manifest-id=pinned`,
-    source_manifest: { id: 'pinned', url: `https://raw.githubusercontent.com/test/pinned/${'a'.repeat(40)}/mobius.json` },
-  }
-  let check = { update_available: false, pending_update_state: 'none' }
-  const checks = []
-  const view = await mount(async path => {
-    if (path === '/api/apps/') return json([source])
-    checks.push(path)
-    return json(check)
-  }, { communityFetch: () => json({}, 503), location: { tab: 'library', category: 'update', query: '' } })
-  const updates = () => view.dom.window.document.querySelector('[data-library-tab="update"] .st-libtab-count')?.textContent || '0'
-  try {
-    assert.deepEqual(checks, ['/api/apps/79/update-check'])
-    assert.equal(view.sidebar.file.apps[79], undefined, 'matching its own pinned source says nothing about the latest release')
-
-    check = { update_available: true, pending_update_state: 'replay_pending', upstream_version: '2.0' }
-    await view.message({ appId: 79 })
-    assert.equal(updates(), '1')
-    assert.equal(view.sidebar.file.apps[79].place, 'ready')
-    assert.equal(view.sidebar.reports.at(-1).count, 1)
-
-    check = { update_available: false, pending_update_state: 'none' }
-    await view.message({ appId: 79 })
-    assert.equal(updates(), '1')
-    assert.equal(view.sidebar.reports.at(-1).count, 1, 'the Library and the sidebar keep the last confirmed answer')
   } finally { await view.close() }
 })

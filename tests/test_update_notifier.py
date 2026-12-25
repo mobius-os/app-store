@@ -18,32 +18,69 @@ assert SPEC.loader is not None
 SPEC.loader.exec_module(notifier)
 
 
+OFFICIAL_APPS = "/api/community/apps?q=mobius-os&limit=100&offset=0"
+OFFICIAL_ROWS = {"items": [
+  {"id": "app_workout", "repository": "mobius-os/app-workout", "manifest": {"id": "workout", "previous_id": "gym"}},
+  {"id": "app_social", "repository": "mobius-os/app-social", "manifest": {"id": "social", "previous_id": "common"}},
+]}
+
+
+def official_candidate_urls(apps, listed=OFFICIAL_ROWS):
+  with mock.patch.object(notifier, "request", return_value=listed):
+    return notifier.official_candidate_urls(apps)
+
+
 class UpdateNotifierTests(unittest.TestCase):
-  def test_a_renamed_catalog_app_checks_its_current_listing(self):
+  def test_a_renamed_official_app_checks_its_current_listing(self):
     workout_url = "https://raw.githubusercontent.com/mobius-os/app-workout/main/mobius.json"
     social_url = "https://raw.githubusercontent.com/mobius-os/app-social/main/mobius.json"
     pinned_workout = "https://raw.githubusercontent.com/mobius-os/app-workout/" + "c" * 40 + "/mobius.json"
     moved_social = "https://raw.githubusercontent.com/hamzamerzic/app-social/main/mobius.json"
 
-    urls = notifier.catalog_candidate_urls([
+    urls = official_candidate_urls([
       {"id": 7, "manifest_url": pinned_workout, "source_manifest": {"id": "gym", "url": pinned_workout}},
       {"id": 8, "manifest_url": moved_social, "source_manifest": {"id": "common", "url": moved_social}},
     ])
 
     self.assertEqual(urls, {7: workout_url, 8: social_url})
 
-  def test_an_unrelated_install_sharing_a_catalog_manifest_id_keeps_its_own_source(self):
+  def test_an_app_installed_before_a_rename_is_found_while_the_registry_leaves_that_out(self):
+    old = "https://raw.githubusercontent.com/mobius-os/app-artifacts/main/mobius.json"
+    app = {"id": 6, "manifest_url": old, "source_manifest": {"id": "artifacts", "url": old}}
+    row = {"id": "app_pages", "repository": "mobius-os/app-pages", "manifest": {"id": "pages"}}
+
+    self.assertEqual(official_candidate_urls([app], [row]), {
+      6: "https://raw.githubusercontent.com/mobius-os/app-pages/main/mobius.json",
+    })
+
+  def test_an_unrelated_install_sharing_an_official_manifest_id_keeps_its_own_source(self):
     direct = "https://raw.githubusercontent.com/someone/lifting/main/mobius.json"
     app = {
       "id": 7, "manifest_url": direct, "package_id": "urn:uuid:someone-else",
       "source_manifest": {"id": "workout", "url": direct},
     }
 
-    self.assertEqual(notifier.catalog_candidate_urls([app]), {})
+    self.assertEqual(official_candidate_urls([app]), {})
     platform = FakeMoebius([app], {7: CURRENT}).run()
     self.assertIn("/api/apps/7/update-check", platform.paths)
 
-  def test_scheduled_check_uses_live_candidate_after_catalog_id_rename(self):
+  def test_only_our_own_repositories_name_an_official_update_source(self):
+    app = {"id": 7, "manifest_url": None, "package_id": "urn:uuid:notes", "source_manifest": {"id": "notes"}}
+    row = {"id": "app_notes", "repository": "mobius-os-fans/app-notes", "manifest": {"id": "notes", "package_id": "urn:uuid:notes"}}
+    self.assertEqual(official_candidate_urls([app], {"items": [row]}), {})
+    row["repository"] = "mobius-os/app-notes"
+    self.assertEqual(official_candidate_urls([app], {"items": [row]}), {
+      7: "https://raw.githubusercontent.com/mobius-os/app-notes/main/mobius.json",
+    })
+
+  def test_an_answer_of_another_shape_never_stops_the_daily_run(self):
+    app = {"id": 7, "manifest_url": None, "package_id": "urn:uuid:notes", "source_manifest": {"id": "notes"}}
+    row = {"id": "app_notes", "repository": "mobius-os/app-notes", "manifest": {"id": "notes", "package_id": "urn:uuid:notes"}}
+    self.assertEqual(list(official_candidate_urls([app], [row])), [7])
+    for answer in ("busy", {"items": "busy"}, {"items": [None, 3]}, None):
+      self.assertEqual(official_candidate_urls([app], answer), {})
+
+  def test_scheduled_check_uses_live_candidate_after_official_id_rename(self):
     workout_url = "https://raw.githubusercontent.com/mobius-os/app-workout/main/mobius.json"
     expected_query = urllib.parse.urlencode({"manifest_url": workout_url})
     paths = []
@@ -57,6 +94,8 @@ class UpdateNotifierTests(unittest.TestCase):
           "manifest_url": "https://raw.githubusercontent.com/mobius-os/app-workout/abc123/mobius.json",
           "source_manifest": {"id": "workout"},
         }]
+      if path == OFFICIAL_APPS:
+        return OFFICIAL_ROWS
       self.assertEqual(path, f"/api/apps/7/update-check?{expected_query}")
       return {"update_available": True, "upstream_version": "3.5.5"}
 
@@ -73,7 +112,7 @@ class UpdateNotifierTests(unittest.TestCase):
     self.assertEqual(present, {7, 39})
     self.assertEqual(
       paths,
-      ["/api/apps/", f"/api/apps/7/update-check?{expected_query}"],
+      ["/api/apps/", OFFICIAL_APPS, f"/api/apps/7/update-check?{expected_query}"],
     )
 
   def test_request_passes_socket_timeout_to_urlopen(self):
@@ -92,6 +131,8 @@ class UpdateNotifierTests(unittest.TestCase):
           {"id": 7, "name": "Slow", "manifest_url": "https://example.test/slow/mobius.json"},
           {"id": 8, "name": "Ready", "manifest_url": "https://example.test/ready/mobius.json"},
         ]
+      if path == OFFICIAL_APPS:
+        return {"items": []}
       timeouts[path] = socket_timeout
       if path.startswith("/api/apps/7/"):
         raise TimeoutError("timed out")
@@ -186,6 +227,8 @@ class FakeMoebius:
       if isinstance(answer, Exception):
         raise answer
       return answer
+    if path == OFFICIAL_APPS:
+      return OFFICIAL_ROWS
     if path.startswith("/api/community/apps?"):
       if isinstance(self.search, Exception):
         raise self.search
@@ -566,12 +609,24 @@ class CommunityUpdateSourceTests(unittest.TestCase):
 class ReviewNotifierTests(unittest.TestCase):
   """The creator hears once what the Store decided about each version."""
 
-  def run_job(self, reviews, storage, sent, *argv, unreachable=()):
+  def run_job(self, reviews, storage, sent, *argv, unreachable=(), unwritable=0, later=()):
+    """`later` is what the Store answers after each wait."""
+    answers = iter([reviews, *later])
+    self.waits, failures = [], [None] * unwritable
+
     def request(method, path, body=None, socket_timeout=None):
       if path == "/api/community/publications?limit=100":
+        reviews = next(answers, [])
+        if isinstance(reviews, Exception):
+          raise reviews
+        if isinstance(reviews, dict):
+          return reviews
         return {"items": [{"local_app_id": f"app:{n}", "review": review} for n, review in enumerate(reviews)]}
       if path.endswith("/review-notifications.json"):
         if method == "PUT":
+          if failures:
+            failures.pop()
+            raise urllib.error.URLError("timed out")
           storage["reviews"] = body
         elif "reviews" not in storage:
           raise urllib.error.HTTPError(path, 404, "Not Found", {}, None)
@@ -589,7 +644,7 @@ class ReviewNotifierTests(unittest.TestCase):
       notifier, "claim_library_updates", return_value=(None, {}),
     ), mock.patch.object(notifier, "request", side_effect=request), mock.patch.object(
       notifier.sys, "argv", ["notify-updates.py", "39", *argv],
-    ):
+    ), mock.patch.object(notifier.time, "sleep", side_effect=self.waits.append):
       self.assertEqual(notifier.main(), 0)
 
   def review(self, status, version="1.1.0", note=""):
@@ -613,6 +668,50 @@ class ReviewNotifierTests(unittest.TestCase):
     for _ in range(2):
       self.run_job([self.review("approved", "1.2.0")], storage, sent)
     self.assertEqual([push["title"] for push in sent[1:]], ["Pocket List 1.2.0 is live in the Store"])
+
+  def test_a_review_that_is_running_is_announced_once_it_ends(self):
+    storage, sent, waiting = {}, [], self.review("in_review")
+    other = self.review("approved", "1.0.0")
+    self.run_job([waiting, other], storage, sent, later=[[waiting, other], [self.review("approved"), other]])
+    self.assertEqual([push["title"] for push in sent], [
+      "Pocket List 1.0.0 is live in the Store", "Pocket List 1.1.0 is live in the Store",
+    ])
+    self.assertEqual(self.waits, [notifier.REVIEW_LOOK_SECONDS] * 2)
+
+  def test_the_wait_ends_an_hour_after_the_last_version(self):
+    first, second = self.review("in_review"), self.review("in_review", "2.0.0")
+    self.run_job([first], {}, sent := [], later=[[first]] * 9 + [[first, second]] * 99)
+    self.assertEqual((sent, len(self.waits)), ([], 11 + notifier.REVIEW_LOOKS))
+    self.run_job([first], {}, sent, "--dry-run", later=[[first]] * 99)
+    self.assertEqual(self.waits, [])
+
+  def test_a_failed_look_does_not_end_the_wait_or_repeat_a_notice(self):
+    waiting, approved = self.review("in_review", "2.0.0"), self.review("approved")
+    for down in (urllib.error.URLError("timed out"), self.refused(502), {"items": [], "registry_unavailable": {"code": "x"}}):
+      storage, sent = {}, []
+      self.run_job(down, storage, sent, unwritable=2, later=[[waiting], down, [approved, waiting], down, [approved, waiting], [approved]])
+      self.assertEqual([push["title"] for push in sent], ["Pocket List 1.1.0 is live in the Store"])
+      self.assertEqual(len(storage["reviews"]["notified"]), 1, "a save that failed is made up for")
+
+  def test_the_job_does_not_stay_without_an_answer(self):
+    self.run_job(self.refused(503), {}, sent := [], later=[self.refused(503)] * 99)
+    self.assertEqual((sent, len(self.waits)), ([], notifier.UNANSWERED_LOOKS))
+    # An older Möbius has no such list, and the job's sign-in runs out after hours.
+    for looks in ([], [[self.review("in_review")]]):
+      self.run_job(*(looks or [self.refused(404)]), {}, sent, later=[self.refused(401), [self.review("approved")]])
+      self.assertEqual((sent, len(self.waits)), ([], len(looks)))
+
+  def refused(self, code):
+    return urllib.error.HTTPError("/api/community/publications", code, "refused", {}, None)
+
+  def test_updates_are_checked_before_the_wait(self):
+    order = []
+    with mock.patch.object(notifier, "notify_updates", side_effect=lambda dry_run: order.append(len(self.waits))):
+      self.run_job([self.review("in_review")], {}, [], later=[[self.review("approved")]])
+    self.assertEqual((order, len(self.waits)), ([0], 1))
+    with mock.patch.object(notifier, "notify_updates", side_effect=urllib.error.URLError("timed out")):
+      self.run_job([self.review("in_review")], {}, sent := [], later=[[self.review("approved")]])
+    self.assertEqual(len(sent), 1)
 
   def test_going_back_to_a_version_or_a_failed_notice_repeats_nothing(self):
     storage, sent = {}, []

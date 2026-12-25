@@ -152,7 +152,6 @@ function cardVariantClass(variant) {
   if (variant === 'conflict') return 'st-card is-conflict'
   if (variant === 'unavailable') return 'st-card is-unavailable'
   if (variant === 'installed') return 'st-card is-installed'
-  if (variant === 'error') return 'st-card is-error'
   return 'st-card'
 }
 
@@ -163,37 +162,12 @@ function cardVariantClass(variant) {
 // interactive lift (hover/focus) lives in CSS pseudo-classes via
 // .st-card:has(.st-card-open:hover/:focus-visible), not JS state, so the
 // grid no longer rerenders a tile on every pointer move.
-export function CatalogCard({ item, installed, updateChecks = {}, onPick, onRetry, onUpdate, onOpenInstalled, onRateApp, onUninstall, pickOpensApp = false, onRetryInstalled, busy, busyActionKind, blocked, error, onRetryError = null, onReviewUpdate, onAskAgentError, askingAgentAboutError = false, token, installedUnavailable = false, setupCompletions = {}, systemSetupReady = false, layout = 'grid', updateStage = null, showRatingCount = false, listNote = '', lifecycleState, libraryRoute, onOpenLibraryRoute, update = null }) {
+export function CatalogCard({ item, installed, updateChecks = {}, onPick, onUpdate, onOpenInstalled, onRateApp, onUninstall, pickOpensApp = false, onRetryInstalled, busy, busyActionKind, blocked, error, onRetryError = null, onReviewUpdate, onAskAgentError, askingAgentAboutError = false, token, installedUnavailable = false, setupCompletions = {}, systemSetupReady = false, layout = 'grid', updateStage = null, showRatingCount = false, listNote = '', lifecycleState, libraryRoute, onOpenLibraryRoute, update = null }) {
   const m = item.manifest
 
   if (!m) {
-    // Manifest hasn't loaded (or failed). Two sub-states:
-    //  - error → muted dashed border + a small "Try again" affordance
-    //  - still loading → skeleton (handled at the grid level instead;
-    //    this branch only runs after the load resolved with no manifest)
-    if (item.error) {
-      return (
-        <div className={`${cardVariantClass('error')} is-loading-card`}>
-          <div className="st-icon-wrap st-icon-wrap--letter" style={{ marginBottom: '12px' }}>
-            <span className="st-icon-letter">{item.id.charAt(0).toUpperCase()}</span>
-          </div>
-          <div className="st-card-name">{item.name || item.id}</div>
-          <div className="st-card-error-body">
-            This app's manifest didn't load.
-          </div>
-          {onRetry && (
-            <button
-              className="st-card-retry"
-              onClick={(e) => { e.stopPropagation(); onRetry(item) }}
-            >
-              Try again
-            </button>
-          )}
-        </div>
-      )
-    }
-    // Defensive — shouldn't render once skeletons land. Keep the slug
-    // visible so a stuck card is still recognizable.
+    // Defensive — a listing always carries its manifest. Keep the slug visible
+    // so a stuck card is still recognizable.
     return (
       <div className={`${cardVariantClass('default')} is-loading-card`}>
         <div className="st-icon-wrap st-icon-wrap--letter">

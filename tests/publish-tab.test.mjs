@@ -191,6 +191,19 @@ test('publishing reports which accepted revision it actually published', async (
   } finally { globalThis.fetch = original }
 })
 
+test('a version that waits for review starts the job that announces the decision', async () => {
+  const { announceReviewWhenDecided } = await import('../api.js')
+  const original = globalThis.fetch
+  const calls = []
+  globalThis.fetch = async (url, options) => { calls.push([url, options.method, options.headers.Authorization]); throw new TypeError('offline') }
+  try {
+    await announceReviewWhenDecided('test', 1)
+    assert.deepEqual(calls, [['/api/apps/1/run-job', 'POST', 'Bearer test']])
+  } finally { globalThis.fetch = original }
+  const source = readFileSync(new URL('../index.jsx', import.meta.url), 'utf8')
+  assert.equal(source.match(/listed\?\.status === 'in_review'\) void announceReviewWhenDecided\(token, appId\)/g).length, 2)
+})
+
 test('publication rows carry the registry app id and bounded stats', () => {
   const rows = communityPublicationsByLocalApp({ items: [
     { id: 'pub_1', local_app_id: 'app:42', status: 'live', community_app_id: 'app_x', stats: {

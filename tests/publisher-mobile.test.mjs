@@ -23,5 +23,6 @@ test('phone publishing puts the release decision before the long listing details
   assert.ok(readyLayout.indexOf('className="st-listing-release-panel"') > readyLayout.indexOf('className="st-listing-hero"'))
   assert.ok(readyLayout.indexOf('className="st-listing-body"') > readyLayout.indexOf('className="st-listing-release-panel"'))
   assert.match(theme, /grid-template-areas:\s*"hero"\s*"release"\s*"body"/)
-  assert.match(theme, /\.st-listing-release-panel > \.st-btn-primary \{ min-height: 48px; \}/)
+  // The release button keeps the compact question-card size on phones too.
+  assert.doesNotMatch(theme, /\.st-listing-release-panel > \.st-btn-primary \{[^}]*(min-height|width)/)
 })

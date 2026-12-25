@@ -56,12 +56,12 @@ test('Discover, Apps, Games and Library form one keyboard-navigable tab set', ()
   assert.match(app, /const PHONE_TABS = \[\.\.\.STORE_TABS, \{ id: 'search', label: 'Search' \}\]/)
 })
 
-test('provider setup status never gates the baked catalog first paint', () => {
-  const initialLoadStart = app.indexOf('const remoteCatalogPromise = fetchCatalog')
-  const catalogMergeStart = app.indexOf('// Resolve the catalog SOURCE', initialLoadStart)
-  const initialPaint = app.slice(initialLoadStart, catalogMergeStart)
+test('provider setup status never gates the saved catalog first paint', () => {
+  const initialLoadStart = app.indexOf('const officialPromise = refreshOfficialApps()')
+  const officialRead = app.indexOf('await officialPromise', initialLoadStart)
+  const initialPaint = app.slice(initialLoadStart, officialRead)
 
-  assert.ok(initialLoadStart >= 0 && catalogMergeStart > initialLoadStart)
+  assert.ok(initialLoadStart >= 0 && officialRead > initialLoadStart)
   assert.match(initialPaint, /const providerStatusPromise = loadProviderStatus\(token\)/)
   assert.doesNotMatch(initialPaint, /await providerStatusPromise/)
   assert.match(initialPaint, /setLoadingCatalog\(false\)[\s\S]*providerStatusPromise\.then/)

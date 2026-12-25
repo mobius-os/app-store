@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
+import { isOfficialRead, OFFICIAL_ROWS } from './official-apps.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const buildDir = join(here, '.build-focus-return-runtime')
@@ -51,9 +52,16 @@ const sharedListing = {
   manifest: { id: 'shared-notes', name: 'Shared Notes', version: '1.0.0', description: 'Notes to share.' },
 }
 
+// Enough newly published apps for a New arrivals shelf.
+const newListings = ['One', 'Two', 'Three', 'Four'].map((name, day) => ({
+  ...sharedListing, id: `new-${name}`, name, created_at: `2026-12-0${day + 1}T10:00:00Z`,
+  latest_revision: { ...sharedListing.latest_revision, id: `rev-${name}`, manifest_url: `https://example.test/${name}/mobius.json` },
+  manifest: { ...sharedListing.manifest, id: `new-${name.toLowerCase()}`, name },
+}))
+
 // `reviews` holds the shared listing's reviews read until the test resolves it.
 // `installed` and `publications` are this Möbius's apps and what it has published.
-async function mountStore({ reviews = null, installed = [], publications = [] } = {}) {
+async function mountStore({ reviews = null, installed = [], publications = [], listings = [sharedListing] } = {}) {
   const dom = new JSDOM('<div id="root"></div>', { url: 'https://store.test/', pretendToBeVisual: true })
   const keys = ['window', 'document', 'HTMLElement', 'ResizeObserver', 'fetch', 'IS_REACT_ACT_ENVIRONMENT']
   const old = Object.fromEntries(keys.map(key => [key, globalThis[key]]))
@@ -75,7 +83,6 @@ async function mountStore({ reviews = null, installed = [], publications = [] } 
   // browser keeps the frame focused, which is what a view swap relies on.
   let frameFocused = true
   dom.window.document.hasFocus = () => frameFocused
-  const { MANIFEST_SNAPSHOTS } = await import('../manifest-snapshots.js')
   Object.assign(globalThis, {
     window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement,
     ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
@@ -84,17 +91,13 @@ async function mountStore({ reviews = null, installed = [], publications = [] } 
       const path = String(url)
       if (path === '/api/apps/') return json(installed)
       if (path.startsWith('/api/community/publications?')) return json({ items: publications, viewer: { handle: 'owner-handle' } })
-      if (path.startsWith('/api/community/apps?')) return json({ items: [sharedListing] })
+      if (isOfficialRead(path)) return json({ items: OFFICIAL_ROWS })
+      if (path.startsWith('/api/community/apps?')) return json({ items: listings })
       if (path === `/api/community/apps/${sharedListing.id}/reviews`) {
         if (reviews) await reviews.promise
         return json({ items: [{ id: 'r1', stars: 5, review_text: 'Useful.', author_handle: 'someone' }] })
       }
       if (path === `/api/community/apps/${sharedListing.id}`) return json(sharedListing)
-      if (path.startsWith('/api/proxy?')) {
-        const remote = decodeURIComponent(path.split('url=')[1] || '')
-        if (remote.endsWith('/catalog.json')) return json({ schema: 1, apps: [] })
-        if (remote.includes('app-voice')) return json(MANIFEST_SNAPSHOTS.voice)
-      }
       return json({}, 404)
     },
   })
@@ -156,7 +159,7 @@ test('an app page takes focus once, so reviews arriving later leave focus where 
 })
 
 test('See all opens a collection at its title, and either Back returns to that See all', async () => {
-  const view = await mountStore()
+  const view = await mountStore({ listings: newListings })
   try {
     const seeAll = await view.find('[aria-label="See all New arrivals"]', 'the New arrivals shelf')
     await view.activate(seeAll)

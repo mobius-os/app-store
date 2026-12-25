@@ -8,7 +8,7 @@ import { catalogCardDescription, catalogCategory, catalogPublisher as catalogPub
 import { RowMenu } from './CatalogCard.jsx'
 import { AppCover } from './DetailView.jsx'
 import { IconBox, installedIconUrl, useIconTone } from './IconBox.jsx'
-import { CatalogStoreImage, StoreImage } from './StoreImage.jsx'
+import { StoreImage } from './StoreImage.jsx'
 import { useSourceChanges } from './LibraryUpdateInfo.jsx'
 import { listingHero } from './Spotlight.jsx'
 import { SectionHead } from './StoreSections.jsx'
@@ -185,15 +185,14 @@ function CollectionTiles({ collections, itemsById, lifecycleById, token, onOpenC
 }
 
 // The app you used last, as the page's cover.
-export function LibraryHero({ item, lifecycleById, token, storeAppId, onInk, onTone, onOpen }) {
+export function LibraryHero({ item, lifecycleById, token, onInk, onTone, onOpen }) {
   const app = appOf(item, lifecycleById)
-  const catalogListing = !item.community && item.listing && typeof item.listing === 'object'
   const art = listingHero(item) || ''
   const tone = useIconTone(installedIconUrl(app))
   return (
     <section className="st-lib-hero" aria-labelledby="st-lib-hero-name">
-      <AppCover key={`${item.id}:${art}`} art={art} Asset={catalogListing ? CatalogStoreImage : StoreImage} item={item}
-        iconItem={{ ...item, installed_icon_url: installedIconUrl(app, null) }} hue={tone} wash={[34, 54]} band storeAppId={storeAppId} token={token} onInk={onInk} onTone={onTone} />
+      <AppCover key={`${item.id}:${art}`} art={art} item={item}
+        iconItem={{ ...item, installed_icon_url: installedIconUrl(app, null) }} hue={tone} wash={[34, 54]} band token={token} onInk={onInk} onTone={onTone} />
       <div className="st-lib-hero-text">
         <div>
           <span>Last opened</span>
@@ -540,7 +539,7 @@ export function AppPageUpdate({ item, name, lifecycle, check, update, token }) {
 }
 
 export function LibraryAppPage({
-  item, lifecycleById, routeFor, token, storeAppId, action, ownCollections, suggested, onBack, onOpenInstalled, onOpenRoute,
+  item, lifecycleById, routeFor, token, action, ownCollections, suggested, onBack, onOpenInstalled, onOpenRoute,
   onDetails, onUninstall, onToggleCollection, onCreateCollection, update = null, check = null,
   // An app someone shared privately: { fromLogin, access }. `sourceRemoved`:
   // its update check found the private source closed to this owner.
@@ -556,8 +555,7 @@ export function LibraryAppPage({
   const opened = app?.last_opened_at
   const openedText = opened ? relativeDay(opened) : 'Not yet'
   const category = storeCategory(catalogCategory(item))?.title || 'App'
-  const catalogListing = item.listing && typeof item.listing === 'object' ? item.listing : null
-  const listing = catalogListing || (item.manifest?.store && typeof item.manifest.store === 'object' ? item.manifest.store : null)
+  const listing = item.manifest?.store && typeof item.manifest.store === 'object' ? item.manifest.store : null
   const firstShot = Array.isArray(listing?.screenshots) ? listing.screenshots[0] : null
   const shotPath = typeof firstShot === 'string' ? firstShot : firstShot?.src
   const timeline = [
@@ -620,9 +618,7 @@ export function LibraryAppPage({
         <section className="st-sec" aria-labelledby="st-lib-app-preview">
           <SectionHead id="st-lib-app-preview" title="Preview" />
           <div className="st-lib-shot">
-            {catalogListing
-              ? <CatalogStoreImage storeAppId={storeAppId} path={shotPath} alt={`${name} screenshot`} />
-              : <StoreImage item={item} path={shotPath} token={token} alt={`${name} screenshot`} />}
+            <StoreImage item={item} path={shotPath} token={token} alt={`${name} screenshot`} />
           </div>
         </section>
       ) : null}

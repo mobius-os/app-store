@@ -1,37 +1,18 @@
 # Listing artwork
 
-Curated artwork in this package is discovery media only. It never changes the depicted app’s install or capability manifest. Community artwork remains bound to the exact listed revision.
-
-## Included
-
-Fifteen official apps have standalone, shell-free screenshots. Connect, Voice, Maps, and Beat Machine also have generated feature heroes. Every catalog filename is restricted to a flat image name and served from this App Store package.
-
-Browse keeps app cards compact and reserves accepted screenshots for each app's detail description. The bundled Spotlight order is Voice, Maps, Beat Machine, then Connect; the hosted editorial edition stays authoritative. Connect is not an Our picks entry and remains discoverable in Build & run Möbius. Detail pages keep the full screenshot gallery and captions below the descriptive copy.
-
-Included screenshots: artifacts, beat-machine, connect, connections, cuberun, habits, integrations-suggestions, maps, news, notes, openrouter-home, openrouter-models, openrouter-picker, openrouter-rankings, skills, tandem, tasks, voice, workflows.
+Every app's pictures live in its own repository, under `static/store/`, and its `mobius.json` names them in `store.hero` and `store.screenshots`. Our own apps work the same way. Pictures are discovery media only and stay bound to the exact listed revision.
 
 ## Format
 
-Curated artwork ships as WebP, at most 1600 px wide. The bundled and hosted catalogs keep naming it by its original `.png` filename so Store versions that still package the PNGs keep resolving it; `PACKAGED_WEBP_ASSETS` in `ui/StoreImage.jsx` maps those names to the packaged `.webp`. New curated art adds its `.webp` file, its `static_assets` entry, and its name to that set.
+WebP (quality 80), at most 1600 px wide.
 
-Installed Store builds read `listing.screenshots` from the live catalog on `main` and can only show art their own package ships, so a new image never goes in that list: older builds would show a broken tile. List it under `listing.packaged_screenshots` instead. Store builds that predate that list drop it, and newer builds show each entry only when their package ships the image. `tests/helpers.test.mjs` pins the art every Store package ships.
+Browse keeps app cards compact and reserves screenshots for each app's own page, which shows the full gallery with captions. The bundled Spotlight order is Voice, Maps, Beat Machine, then Connect, and needs each app's `store.hero`; the hosted editorial edition stays authoritative. Connect is not an Our picks entry.
 
-## Deliberate exclusions
+## Never a real account
 
-A listing can ship without a screenshot. Do not replace these exclusions with captures from a real owner account:
+Use a truthful sample, a demo or an empty state. Never capture an owner's own memory, chats, reports, routines, files, account or keys. Several of our apps show exactly that when opened normally: Memory, Identity, Subagents, Contribute, Reflection, Editor and Workout.
 
-- **Memory** — contains the owner’s private memory graph.
-- **Identity** — contains the owner’s account, photo, and email.
-- **Subagents** — contains real chat titles and provider settings.
-- **Contribute** — contains the owner’s GitHub identity and live contribution ledger.
-- **Reflection** — its reports and backlog come from the owner’s own agent chats.
-- **Editor** — contains the owner’s local app and file inventory.
-- **Web Studio** — opens in the project workspace rather than a standalone app surface.
-- **Workout** — contains owner-created routines.
-- **Atlas** — the privacy-safe capture could not load its public geography layer.
-- **LaTeX** — opens in the project workspace rather than a standalone app surface.
-
-Recapture an excluded app only with a truthful fixture or an app-owned demo/empty state that does not reveal owner data.
+How the pictures that need an explanation were made:
 
 ## Integrations fixture provenance
 
@@ -50,9 +31,3 @@ The Rankings screenshot republishes OpenRouter Data API rankings, so it carries 
 ## Connect fixture provenance
 
 Connect's conceptual hero is generated artwork, not a product screenshot. Its screenshot is the real applied app rendered with isolated browser-only fictional "Demo workstation" and "Demo server" data and demo output. No saved machines, pairings, addresses, or real command output were used in listing media. Production Connect data and permissions were not changed for the capture.
-
-New Store asset mappings must be accepted through the explicit local-package choice before they are served; ordinary source Apply preserves reviewed metadata. No hosted editorial publication is part of this local change.
-
-## Encoding
-
-Listing artwork ships as WebP, at most 1600 px wide (quality 80). Catalogs keep naming each file by its original `.png` filename; `packagedCatalogAssetName` in `ui/StoreImage.jsx` maps those known names to the packaged `.webp` file.

@@ -52,7 +52,6 @@ export function CatalogList({
   installed,
   updateChecks,
   onPick,
-  onRetry,
   onUpdate,
   onOpenInstalled,
   onRateApp,
@@ -138,7 +137,7 @@ export function CatalogList({
   // full loaded catalog even when reached from a search or the Games tab.
   if (String(activeCollection || '').startsWith('dev:')) {
     const name = activeCollection.slice(4)
-    return <CreatorStorefront key={name} name={name} items={allItems} appId={appId} token={token}
+    return <CreatorStorefront key={name} name={name} items={allItems} token={token}
       filter={creatorFilter.name === name ? creatorFilter.value : 'all'} onFilter={value => onCreatorFilter?.(name, value)}
       onPick={onPick} libraryRouteFor={libraryRouteFor} onOpenLibraryRoute={onOpenLibraryRoute}
       updateStages={updateStages} lifecycleById={lifecycleById} hasMore={hasMore} loadingMore={loadingMore} onLoadMore={onLoadMore} />
@@ -164,7 +163,6 @@ export function CatalogList({
       onPick={onPick}
       libraryRoute={cardLayout !== 'list' || listNote === 'installed' ? libraryRouteFor(item.id) : null}
       onOpenLibraryRoute={onOpenLibraryRoute}
-      onRetry={onRetry}
       onUpdate={onUpdate}
       onOpenInstalled={onOpenInstalled}
       onRateApp={onRateApp}
@@ -203,7 +201,7 @@ export function CatalogList({
   const row = (item) => renderCard(item, 'row')
   const grid3 = (list) => <div className="st-grid3">{list.map(row)}</div>
   const feature = (item, kicker) => item ? (
-    <FeatureCard key={item.id} item={item} kicker={kicker} appId={appId} token={token} onPick={onPick}
+    <FeatureCard key={item.id} item={item} kicker={kicker} token={token} onPick={onPick}
       libraryRoute={libraryRouteFor(item.id)} onOpenLibraryRoute={onOpenLibraryRoute} actionProps={actionPropsFor(item)} />
   ) : null
   const loadMore = hasMore && onLoadMore ? (
@@ -438,7 +436,7 @@ export function CatalogList({
     return (
       <div className="st-catalog-sections is-v2" aria-busy="true">
         <span className="st-sr-only" role="status">Loading the Store.</span>
-        {discover ? <Spotlight appId={appId} token={token} spotlights={spotlights} onPick={onPick} initialItemId={spotlightBackItem}
+        {discover ? <Spotlight token={token} spotlights={spotlights} onPick={onPick} initialItemId={spotlightBackItem}
           libraryRouteFor={libraryRouteFor} onOpenLibraryRoute={onOpenLibraryRoute} lifecycleById={lifecycleById} updateStages={updateStages} /> : null}
         <CatalogSkeleton layout="shelves" count={discover ? 4 : 6} />
       </div>
@@ -465,7 +463,7 @@ export function CatalogList({
     return (
       <div className="st-catalog-sections is-v2" aria-busy={searchLoading || undefined}>
         {sectionBusy}
-        <Spotlight appId={appId} token={token} spotlights={spotlights} onPick={onPick} initialItemId={spotlightBackItem}
+        <Spotlight token={token} spotlights={spotlights} onPick={onPick} initialItemId={spotlightBackItem}
           libraryRouteFor={libraryRouteFor} onOpenLibraryRoute={onOpenLibraryRoute} lifecycleById={lifecycleById} updateStages={updateStages} />
         {picks.length || topRated.length ? (
           <TabbedShelf id="highlights" label="Store highlights" tabs={highlightTabs}
