@@ -83,8 +83,8 @@ export function UpdateButton({ name, state, disabled = false, onUpdate, onSettle
   return (
     <button type="button" className={`st-up-pill ${className}`} data-kind={state.kind} disabled={disabled || busy || done} onClick={onUpdate}
       aria-label={done ? `${name} is updated` : `${label} ${name}`}>
-      {/* A failure never fills up first: it gets a fresh button. */}
-      <ProgressFill key={state.kind === 'failed' ? 'failed' : 'update'} busy={busy} label={state.label || 'Updating'}>
+      {/* Only an update that is in fills up; anything else gets a fresh button. */}
+      <ProgressFill key={busy || done ? 'run' : 'rest'} busy={busy} label={state.label || 'Updating'}>
         {done ? <><Check width={16} height={16} aria-hidden="true" />Updated</> : label}
       </ProgressFill>
     </button>

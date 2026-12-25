@@ -51,7 +51,7 @@ async function mount(fetchImpl, props = {}) {
     fetch: fetchImpl,
   })
   const root = createRoot(dom.window.document.getElementById('root'))
-  const { useSelfUpdate, selfUpdateEntry, withSelfUpdate } = await selfUpdateModule()
+  const { useSelfUpdate, selfUpdateEntry, selfReview } = await selfUpdateModule()
   // The Store mounts one shared state behind the Updates row and the update
   // page; `self` is that state as last rendered.
   const live = {}
@@ -66,9 +66,9 @@ async function mount(fetchImpl, props = {}) {
   return {
     dom,
     get self() { return live.self },
-    // The Store's update as the update page shows it.
+    // The Store's update as its row shows it.
     entry: (step = {}) => selfUpdateEntry(live.self, 1, step),
-    flow: (review, step) => withSelfUpdate(review, live.self, 1, step),
+    review: step => selfReview(live.self, 1, step),
     async click(label) {
       const button = [...dom.window.document.querySelectorAll('body button')]
         .find(node => node.textContent === label || node.getAttribute('aria-label') === label)
@@ -282,20 +282,13 @@ test('a new App Store version waits: nothing opens or installs by itself, and it
   }
 })
 
-test("the App Store joins the other apps' review, last, and only as far as the owner took it", async () => {
+test("the App Store's own update reads like any other app's, only as far as the owner took it", async () => {
   const view = await mount(routes())
-  const other = (status, extra) => ({ item: { id: 'voice' }, status, ...extra })
-  const names = review => review.entries.map(entry => entry.item.id)
   try {
-    const batch = { phase: 'review', entries: [other('ready')], error: '' }
-    assert.equal(view.flow(batch, null), batch, 'left out unless the owner chose it')
-    assert.equal(view.flow(null, null), null)
-    assert.deepEqual(names(view.flow(batch, {})), ['voice', 'store'])
-    assert.equal(view.flow(batch, {}).phase, 'review')
-    assert.equal(view.flow({ ...batch, phase: 'applying' }, { confirmed: true }).phase, 'applying')
-    assert.equal(view.flow({ ...batch, entries: [other('updated')] }, { confirmed: true }).phase, 'applying', 'its turn comes when the others are done')
-    assert.equal(view.flow({ ...batch, entries: [other('failed')] }, { confirmed: true }).phase, 'review', 'a problem is shown before the Store reloads')
-    assert.equal(view.flow({ ...batch, error: 'Refused' }, { confirmed: true }).phase, 'review')
+    assert.equal(view.review(null), null, 'nothing before the owner taps')
+    assert.equal(view.review({}).phase, 'review')
+    assert.equal(view.review({}).entries[0].status, 'ready')
+    assert.equal(view.review({ confirmed: true }).phase, 'applying')
   } finally {
     await view.close()
   }
@@ -387,7 +380,7 @@ test('the release changes are read only for Updates, through the proxy, without 
       await act(async () => { await new Promise(resolve => setTimeout(resolve, 5)) })
     }
     assert.equal(compares, 1)
-    assert.deepEqual(view.entry().notes.items, ['Read the recoverable-apps list together with the installed apps'])
+    assert.deepEqual(view.self.notes.items, ['Read the recoverable-apps list together with the installed apps'])
     assert.match(view.self.notes.releasedAt, /^2026-10-30/)
   } finally {
     await view.close()

@@ -21,18 +21,17 @@ and registers any cron schedule as one transaction.
 **Update** on one app checks its candidate (read-only) and applies it on the
 spot, in its own row or on its app page. It asks first only when the release
 wants more access, or when the publisher started its code over. **Update all**
-opens the update page in Library › Updates: it checks every candidate, asks
-about each app that wants more access, and applies nothing until the owner
-confirms there. The Store's own update is one of those apps and goes last,
-because installing it reloads the Store. It runs only on the **Updates** list
-with no app page or dialog open; anywhere else it waits for the owner to come
-back. It also waits for results that need attention (a failure or a warning)
-to close, and for an approval whose outcome is still unknown. If the updates
-were refused and nothing ran, the Store is left alone and offered again. The
-Store runs its own update, so closing the Store before that turn leaves the
-update listed in Library. Each request names exact app ids, Git
-commits, source digests and access digests, and goes to the platform's
-update-batch owner (`POST /api/apps/update-batches`, Möbius with
+in Library › Updates is that for every row at once: each button fills, ticks
+off and its row leaves the list. An app that asks something, failed or was
+handed to Möbius stays in its row while the others go on. The Store's own update
+goes last, because installing it reloads the Store. It runs only on the
+**Updates** list with no app page or dialog open, and it waits while another row
+still asks, failed, carries a warning or is with Möbius; its own button installs
+it sooner. It also waits for an approval whose outcome is still unknown. If the
+updates were refused and nothing ran, the Store is left alone and offered again.
+The Store runs its own update, so closing the Store before that turn leaves the
+update listed in Library. Each request names exact app ids, Git commits, source
+digests and access digests, and goes to the platform's update-batch owner (`POST /api/apps/update-batches`, Möbius with
 mobius-os/mobius#1843). The page follows per-app progress over the batch's
 event stream; leaving it or the Store never cancels the work. A lost answer
 resends the same batch id, so it attaches to the batch rather than approving a

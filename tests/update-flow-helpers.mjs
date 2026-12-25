@@ -1,22 +1,17 @@
 import assert from 'node:assert/strict'
 import { act } from 'react'
 
-// Library's Updates page as the owner uses it. UpdateFlow is Update all: answer,
-// confirm, watch. Shared by the runtime tests that go through an update.
-export const flowOf = doc => doc.querySelector('.st-flow')
-export const flowText = doc => flowOf(doc)?.textContent || ''
-export const flowStep = doc => flowOf(doc)?.dataset.step ?? null
-export const flowButtons = doc => [...(flowOf(doc)?.querySelectorAll('.st-flow-actions button, .st-flow-problem button') || [])].map(labelOf)
-export const mainButton = doc => flowOf(doc)?.querySelector('.st-flow-actions .st-flow-main') || null
+// Library's Updates page as the owner uses it. Shared by the runtime tests that
+// go through an update.
+export const updatesTitle = doc => doc.querySelector('.st-up-head h2, .st-lib-allset h2')?.textContent
+export async function updateAll(doc, settle) {
+  const button = doc.querySelector('button[aria-label^="Update all"]')
+  assert.ok(button, `Update all is offered; the page shows: ${doc.querySelector('.st-up')?.textContent}`)
+  await act(async () => { button.click(); await settle?.() })
+}
 
 // A button that is still filling keeps its own label underneath.
 export const labelOf = button => (button?.querySelector('.st-fillp-hold') || button)?.textContent
-
-export async function press(doc, label, settle) {
-  const button = [...(flowOf(doc)?.querySelectorAll('button') || [])].find(node => labelOf(node) === label || node.getAttribute('aria-label') === label)
-  assert.ok(button, `the update page offers "${label}"; it shows: ${flowText(doc)}`)
-  await act(async () => { button.click(); await settle?.() })
-}
 
 // One app updates where its button is, on the Updates page, in the Apps list
 // or on its own page.

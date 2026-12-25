@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   createUpdateBatch, UPDATE_CHECK_CONCURRENCY, newestBatchSnapshot, normalizeBatchSnapshot,
-  failedEntryActions, mapWithConcurrency, startFixes, HISTORY_RESTART_CODE,
+  failedEntryActions, mapWithConcurrency, reviewOf, startFixes, HISTORY_RESTART_CODE,
 } from '../update-batch.js'
 import { responseError, watchUpdateBatch, submitUpdateBatch, loadUpdateCandidatePreview, installApp, batchRoutesMissing, randomUuid } from '../api.js'
 import { appLifecycleFor, updateBatchDisposition } from '../domain.js'
@@ -107,7 +107,7 @@ test('checks finish before one exact reviewed submit; no check or retry mutates'
   })) })
   await batch.confirm()
   assert.equal(submitted.length, 1, 'a completed approval cannot replay')
-  await batch.retry(3)
+  await batch.check([items(3)[2]])
   assert.equal(submitted.length, 1)
 })
 
@@ -201,16 +201,6 @@ test('recover reads progress, preserves per-app outcomes and does not submit or 
   assert.equal(batch.state.entries[2].errorCode, 'invalid_package')
 })
 
-const conflicts = count => items(count).map(item => ({ item, prepared: prepared(item), status: 'conflict' }))
-
-test('a fix covers only the app it was asked for, once', async () => {
-  const { batch, resolved } = harness({}, conflicts(3))
-  await batch.fix(2)
-  await batch.fix(2)
-  assert.deepEqual(resolved, [[2]])
-  assert.equal(batch.state.entries[1].resolver.chat_id, 'chat')
-  assert.equal(batch.state.entries[0].resolver, undefined)
-})
 
 test('an update the owner asked for goes straight on to Möbius when their changes block it', async () => {
   const { batch, resolved } = harness({ submit: async payload => snapshot(payload.id, ['updated', 'conflict', 'conflict']) })
@@ -297,13 +287,6 @@ test('wider access without its own answer is never confirmed, whatever the page 
   assert.deepEqual(submitted[0].updates.map(update => update.app_id), [1, 2])
 })
 
-test('a fix that stopped can be asked for again', async () => {
-  const { batch, resolved } = harness({}, conflicts(1))
-  await batch.fix(1)
-  await batch.fix(1, { again: true })
-  assert.deepEqual(resolved, [[1], [1]])
-})
-
 test('an older batch opened again fixes nothing by itself', async () => {
   const { batch, resolved } = harness()
   batch.recover(snapshot('old', ['conflict']))
@@ -383,7 +366,6 @@ test('an app already updating elsewhere points at the batch that owns it', async
   }) } })
   await batch.check(items(1)); await batch.confirm()
   assert.equal(batch.state.phase, 'review')
-  assert.equal(batch.state.runningBatchId, 'other-batch')
   assert.equal(batch.state.batchId, null, 'nothing was accepted under this id')
   assert.match(batch.state.error, /already running/)
   assert.deepEqual(status(batch), ['ready'], 'the review stays for a later confirmation')
@@ -505,7 +487,7 @@ test('failed checks keep one entry each, even with string catalog ids', async ()
   assert.deepEqual(status(batch), ['failed', 'failed', 'failed', 'ready'])
   assert.deepEqual(batch.state.entries.map(entry => entry.error || entry.item.id), ['voice check failed', 'maps check failed', 'notes check failed', 'tasks'])
   // Trying one again keeps its siblings.
-  await batch.retry('maps')
+  await batch.check([batch.state.entries[1].item])
   assert.equal(batch.state.entries.length, 4)
 })
 
@@ -525,9 +507,8 @@ test('a finished batch refreshes the app list once, not on every re-read', async
 
 test('a reused resolver chat keeps the server\'s reason', async () => {
   const message = 'Another chat is still resolving an earlier update of App 1; open or stop it there.'
-  const { batch } = harness({ resolve: async () => ({ chat_id: 'old', app_ids: [1], existing: true, message }) },
-    [{ item: items(1)[0], prepared: prepared(items(1)[0]), status: 'conflict' }])
-  await batch.fix(1)
+  const { batch } = harness({ prepare: async item => ({ ...prepared(item), preview: { pending_update_state: 'needs_resolution' } }), resolve: async () => ({ chat_id: 'old', app_ids: [1], existing: true, message }) })
+  await batch.check(items(1))
   assert.equal(batch.state.entries[0].resolver.message, message)
 })
 
@@ -734,7 +715,6 @@ test('a definite refusal of the resent request still releases its id', async () 
   await batch.confirm()
   assert.equal(batch.uncertain, false)
   assert.equal(batch.state.batchId, null)
-  assert.equal(batch.state.runningBatchId, 'other')
   assert.deepEqual(refused, ['key-1'])
 })
 
@@ -792,6 +772,31 @@ test('a late read for a superseded watch cannot take over a different batch', as
   } finally { batch.dispose() }
 })
 
+test('each app shows its own part of a shared update, whatever the others still do', () => {
+  const entry = (id, status, extra) => ({ item: { id }, status, ...extra })
+  const review = { phase: 'applying', error: 'Connection lost.', entries: [entry('a', 'updated'), entry('b', 'applying'), entry('c', 'conflict'), entry('d', 'failed', { error: 'Build failed' }), entry('e', 'ready')] }
+  const part = (id, options) => { const own = reviewOf(review, id, options); return own && [own.phase, own.entries.length, own.error] }
+  assert.deepEqual(part('a'), ['review', 1, ''])
+  assert.deepEqual(part('b'), ['applying', 1, 'Connection lost.'])
+  assert.deepEqual(part('d'), ['review', 1, ''])
+  assert.equal(reviewOf(review, 'c').entries[0].handing, true, 'Möbius gets it again when the others are done')
+  assert.equal(part('missing'), null)
+  assert.equal(reviewOf({ ...review, phase: 'review', error: 'Unknown' }, 'e', { lost: true }).phase, 'submitting', 'nobody knows yet whether it runs')
+})
+
+test('an app that asks something goes on in a review of its own', async () => {
+  const { batch, submitted } = harness({ prepare: async item => {
+    const result = prepared(item)
+    if (item.id === 2) result.capabilityReview.preview.capability_diff = { unknown_previous: false, widens: true, added: ['x'], removed: [], changed: [] }
+    return result
+  } })
+  await batch.check(items(2))
+  const taken = batch.take(2)
+  assert.deepEqual(taken.map(entry => [entry.item.id, entry.status]), [[2, 'ready']])
+  await batch.confirm()
+  assert.deepEqual(submitted[0].updates.map(update => update.app_id), [1])
+})
+
 test('a pending approval cannot be replaced by a new review', async () => {
   const { batch } = lostSubmission()
   await batch.check(items(1)); await batch.confirm()
@@ -799,8 +804,6 @@ test('a pending approval cannot be replaced by a new review', async () => {
   await batch.check(items(2))
   assert.match(batch.state.error, /may already be running/, 'Try again says why it waits')
   assert.deepEqual(batch.state.entries.map(entry => entry.item.id), [1], 'the approved selection is unchanged')
-  await batch.retry(2)
-  assert.deepEqual(batch.state.entries.map(entry => entry.item.id), [1])
   assert.equal(batch.state.batchId, 'key-1')
 })
 

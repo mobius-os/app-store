@@ -2780,7 +2780,6 @@ export default function App({ appId, token }) {
       for (const seed of seeds) spotsRef.current.set(seed.item.id, controller)
       controller.seedEntries(seeds)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [updateBatches, lifecycleById])
 
   // The subsets can overlap (e.g. setup + update), but the main Library
@@ -2802,12 +2801,10 @@ export default function App({ appId, token }) {
   const updatesDisabled = busy || !!installedLoadError
   const selfSpot = selfReview(selfUpdate, appId, selfStep)
   // With Update all the Store goes last: installing it reloads this page, so it
-  // waits until no row is left that updates, asks, failed or is Möbius's.
+  // waits while another one updates, asks, failed or is with Möbius.
   const othersRun = runningBatches.length > 0 || approvalPending() || Object.keys(fixStarts).some(id => !fixStarts[id].error)
     || Object.values(spots).some(spot => spot.phase !== 'review')
-  const othersOpen = Object.values(spots).some(spot => !spot.entries.some(fixStopped)) || fixingItems.length > 0
-  // Just in, its button still says so for a moment.
-  const othersLand = Object.values(spots).some(spot => updateState({ review: spot }).kind === 'done')
+  const othersOpen = Object.values(spots).some(spot => !spot.entries.some(fixStopped) && updateState({ review: spot }).kind !== 'done') || fixingItems.length > 0
   const selfReady = selfUpdate.kind === 'update' || selfUpdate.kind === 'conflict'
   // One app's update, for the button and note that run it in place.
   const updateFor = item => {
@@ -2843,14 +2840,15 @@ export default function App({ appId, token }) {
   const selfQueued = selfSpot?.entries[0].status === 'queued'
   const selfUpdateHere = selfWaits || selfSpot || selfUpdate.fixing ? {
     state: selfUpdate.kind === 'conflict' && selfUpdate.msg ? { kind: 'failed', text: selfUpdate.msg, label: 'Try again' }
-      : selfQueued && (othersRun || othersLand) ? { kind: 'busy', label: 'Waiting' }
+      : selfQueued && othersRun ? { kind: 'busy', label: 'Waiting' }
         : selfQueued && othersOpen && !selfStep.now ? { kind: 'ready', sub: 'Updates after the others' }
           : updateState({ review: selfSpot, fixing: selfUpdate.fixing, ready: selfReady }),
     fix: shownFixes[appId] || null, onOpenFix: openFix, disabled: updatesDisabled,
-    onUpdate: () => {
+    onUpdate: async () => {
       if (selfUpdate.kind === 'conflict') return selfUpdate.resolve()
-      // Reloading over an approval that may still start would lose it.
-      if (lostBatch()) return void resendLost()
+      // Reloading over updates that may still start would lose them.
+      await resendLost()
+      if (lostBatch()) return setToast({ kind: 'error', message: 'Möbius can’t say yet whether your last update started, so the App Store waits.' })
       retryStore({ now: true })
     },
     onAllow: () => allowStore(!!selfUpdate.historyRestart),
@@ -2878,18 +2876,18 @@ export default function App({ appId, token }) {
   // The same as pressing the button in every row.
   const handleUpdateAll = async () => {
     if (busy || installedLoadError) return
-    // Updates that may already be running are settled before anything new.
-    if (lostBatch()) return resendLost()
     const waits = update => ['ready', 'failed'].includes(update?.state.kind)
     const items = updateItems.filter(item => waits(updateFor(item)))
     const blocked = items.filter(item => lifecycleById.get(item.id).key === 'conflict')
-    const ready = items.filter(item => !blocked.includes(item))
+    const lost = items.filter(item => spotsRef.current.get(item.id)?.uncertain)
+    const ready = items.filter(item => !blocked.includes(item) && !lost.includes(item))
     const batch = ready.length ? createBatchController() : null
     if (waits(selfUpdateHere)) {
       if (selfUpdate.kind === 'conflict') void selfUpdate.resolve()
       else retryStore({ batch, finished: false, now: !items.length })
     }
     if (blocked.length) void fixUpdates(blocked.map(item => lifecycleById.get(item.id).installedApp.id))
+    for (const item of lost) void resendLost(spotsRef.current.get(item.id))
     if (batch) await updateTogether(ready, batch)
   }
 

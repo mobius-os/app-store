@@ -87,8 +87,8 @@ export function updateBatchBusy(review) {
   return review?.phase === 'applying' || review?.phase === 'submitting'
 }
 
-// "Try again" re-checks a failed app (read-only) so the owner can confirm it
-// again. A permanent failure gets "Ask agent" instead. An older platform that
+// "Try again" checks a failed app's release again before anything is sent. A
+// permanent failure gets "Ask agent" instead. An older platform that
 // does not say which applies (retryable null) offers both. A restarted
 // history offers only its explicit acceptance.
 export function failedEntryActions(entry) {
@@ -200,7 +200,7 @@ const GATEWAY_STATUSES = new Set([502, 504])
 // request, so a refusal that the fallback takes over, or an answer that was
 // lost, settles nothing yet. `onRefused(id)` is about that one request only.
 export function createUpdateBatch({ prepare, submit, read, watch, resolve, refresh, applyOne, batchesMissing, onChange, onSnapshot, onRefused, onSettled, newId, reconnectMs = 1500 }, entries = []) {
-  let state = { phase: 'review', entries, error: '', batchId: null, runningBatchId: null, local: false }
+  let state = { phase: 'review', entries, error: '', batchId: null, local: false }
   let checkController = null
   let watchController = null
   let disposed = false
@@ -264,7 +264,7 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
     })
     const returned = new Set(rows.map(appId))
     const siblings = state.entries.filter(entry => !returned.has(appId(entry)) && entry.status !== 'checking')
-    emit({ batchId: snapshot.id, runningBatchId: null, phase: snapshot.phase === 'complete' ? 'review' : 'applying', error: '', entries: [...rows, ...siblings] })
+    emit({ batchId: snapshot.id, phase: snapshot.phase === 'complete' ? 'review' : 'applying', error: '', entries: [...rows, ...siblings] })
     if (snapshot.phase === 'complete') {
       watchController?.abort()
       // Re-reading a finished batch changes nothing: refresh only once.
@@ -312,7 +312,7 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
     if (uncertain) {
       // An approval that may already be running cannot be replaced by a new
       // review until its outcome is known.
-      emit({ error: 'The confirmed updates may already be running. Confirm again to resend the same request. A new check can start once their outcome is known.' })
+      emit({ error: 'These updates may already be running. Try again to send the same request. A new check can start once their outcome is known.' })
       return
     }
     asked = true
@@ -322,7 +322,7 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
     for (const entry of state.entries) if (ids.has(entry.item.id)) for (const known of [handed, landed, tried]) known.delete(appId(entry))
     const retained = state.entries.filter(entry => !ids.has(entry.item.id))
     const seen = new Set(retained.map(appId))
-    emit({ phase: 'checking', error: '', batchId: null, runningBatchId: null, applied: false, entries: [...retained, ...items.map(item => ({ item, status: 'checking' }))] })
+    emit({ phase: 'checking', error: '', batchId: null, applied: false, entries: [...retained, ...items.map(item => ({ item, status: 'checking' }))] })
     const checked = await mapWithConcurrency(items, UPDATE_CHECK_CONCURRENCY, async item => {
       if (signal.aborted) return null
       try {
@@ -376,7 +376,7 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
     }))
     // Keep the id before the request. If the answer is lost, a retry sends
     // this same id, which attaches to the batch rather than approving another.
-    emit({ phase: 'submitting', error: '', batchId: id, runningBatchId: null })
+    emit({ phase: 'submitting', error: '', batchId: id })
     awaitingCompletion.add(id)
     try {
       mergeSnapshot(await submit({ id, updates }))
@@ -393,13 +393,7 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
           await applyEach(approved)
           return
         }
-        // An app that is already updating points at the batch that owns it.
-        const running = error.code === 'app_update_running' && error.detail?.batch_id
-        emit({
-          phase: 'review', batchId: null,
-          runningBatchId: running ? String(error.detail.batch_id) : null,
-          error: error.message || 'The updates could not be started.',
-        })
+        emit({ phase: 'review', batchId: null, error: error.message || 'The updates could not be started.' })
         onSettled?.('refused')
         return
       }
@@ -410,7 +404,7 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
         else if (state.phase === 'submitting') throw new Error('The batch was not found.')
       } catch {
         uncertain = true
-        emit({ phase: 'review', error: `Could not confirm whether the updates started. Confirm again to resend the same request, or reopen Store to see its status. ${error?.message || ''}`.trim() })
+        emit({ phase: 'review', error: 'Could not confirm whether the updates started. Try again to send the same request.' })
       }
     }
   }
@@ -440,9 +434,9 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
     }
     await Promise.resolve().then(refresh).then(result => { if (!result) refreshFailed() }).catch(refreshFailed)
   }
-  async function fix(ids, { again = false } = {}) {
+  async function fix(ids) {
     if (disposed) return
-    const blocked = state.entries.filter(entry => entry.status === 'conflict' && (again || !entry.resolver) && ids.includes(appId(entry)))
+    const blocked = state.entries.filter(entry => entry.status === 'conflict' && !entry.resolver && ids.includes(appId(entry)))
       .map(appId).filter(id => !handing.has(id))
     if (!blocked.length) return
     for (const id of blocked) {
@@ -501,7 +495,7 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
         // snapshot shows it, or a definite refusal of a resend releases it
         // here (that refusal does not seal the id on the server).
         if (error?.status === 404 && uncertain && state.batchId === id && state.phase === 'review') {
-          emit({ error: 'Möbius has not received these updates yet, but the earlier request may still arrive and start them. Confirm again to send the same request, or check their status later.' })
+          emit({ error: 'Möbius has not received these updates yet, but the earlier request may still arrive and start them. Try again to send the same request.' })
           return
         }
         throw error
@@ -524,11 +518,6 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
         return seed ? { ...entry, item: seed.item, prepared: { ...entry.prepared, installedApp: seed.prepared.installedApp } } : entry
       }) })
     },
-    async retry(id) {
-      if (!idle()) return
-      const entry = state.entries.find(entry => entry.item.id === id && entry.status === 'failed')
-      if (entry?.item?.manifest_url) await check([entry.item])
-    },
     // The owner accepts one app's restarted history. It applies through the
     // per-app reviewed install, bound to the exact reviewed commit, never
     // through a server batch. A refusal seen without its reviewed release
@@ -536,7 +525,7 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
     async acceptHistoryRestart(id) {
       if (!idle()) return
       if (uncertain) {
-        emit({ error: 'The confirmed updates may already be running. Confirm again to resend the same request, or reopen Store to see their status before checking again.' })
+        emit({ error: 'These updates may already be running. Try again to send the same request before checking again.' })
         return
       }
       const entry = state.entries.find(entry => appId(entry) === Number(id) && offersNewHistory(entry))
@@ -552,8 +541,6 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
       asked = true
       await applyEach([entry], { acceptHistoryRestart: true })
     },
-    // `again`: an earlier fix stopped before it finished.
-    fix(id, options) { return fix([Number(id)], options) },
     // A fix finishes on its own. The shared update check is the authority on
     // whether that app is now current.
     reconcile(checks) {

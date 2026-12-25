@@ -1816,10 +1816,9 @@ test('both update entry points use one reviewed server batch with bound digests'
   const indexSource = await readFile(join(root, '..', 'index.jsx'), 'utf8')
   const controller = await readFile(join(root, '..', 'update-batch.js'), 'utf8')
   assert.match(indexSource, /loadUpdateCandidatePreview\(\s*installedApp\.id, updateItem\.manifest_url, token, \{ signal \}/)
-  assert.match(indexSource, /const batch = openUpdateBatch\(\)[\s\S]{0,160}await batch\?\.check\(items\)/)
+  assert.match(indexSource, /if \(batch\) await updateTogether\(ready, batch\)/)
+  assert.match(indexSource, /await updateTogether\(\[item\]\)/)
   assert.match(indexSource, /submit: payload => submitUpdateBatch\(payload, token\)/)
-  assert.match(indexSource, /const confirmUpdates = \(\) => \{[\s\S]*?updateBatchRef\.current\?\.confirm\(\)\n  \}/)
-  assert.match(indexSource, /onConfirm=\{confirmUpdates\}/)
   // The browser never applies a reviewed update itself.
   assert.doesNotMatch(indexSource, /updateAppId: entry|deferResolver|batch: true/)
   assert.doesNotMatch(controller, /installApp/)
@@ -1917,7 +1916,7 @@ test('only update work opts app chats into archive after Goal completion', async
     })
     assert.equal(requests[2].body.content, '/goal Review this update')
     assert.equal((indexSource.match(/archiveOnGoalComplete: true/g) || []).length, 2)
-    assert.equal((indexSource.match(/seedChatMessage\(chat\.id, `\/goal \$\{(?:content|buildUpdateFailureMessage)/g) || []).length, 2)
+    assert.equal((indexSource.match(/seedChatMessage\(chat\.id, `\/goal \$\{(?:buildUpdateReviewMessage|buildUpdateFailureMessage)/g) || []).length, 2)
     assert.match(indexSource, /seedChatMessage\(chat\.id, buildPublishFixMessage/)
   } finally {
     globalThis.fetch = oldFetch
@@ -2044,7 +2043,6 @@ test('automatic updates have no duplicate trust preference path', async () => {
   const detail = await readFile(join(root, '..', 'ui', 'DetailView.jsx'), 'utf8')
   assert.doesNotMatch(source, /trusted-updates\.json|trustedUpdate|toggleTrusted/)
   assert.doesNotMatch(detail, /Trust routine updates|Require review|Review every update/)
-  assert.match(source, /const batch = openUpdateBatch\(\)[\s\S]{0,160}await batch\?\.check\(items\)/)
 })
 
 test('filterCatalog matches categories, descriptions, and setup metadata', async () => {

@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { appStatus, flowOf, flowStep, flowText, openLibrary, press, pressSpot, spotText, updateButton, updateOne } from './update-flow-helpers.mjs'
+import { appStatus, openLibrary, pressSpot, spotOf, spotText, updateAll, updateButton, updateOne } from './update-flow-helpers.mjs'
 import { isOfficialRead, OFFICIAL_ROWS, officialRow, SAVED_OFFICIAL_APPS } from './official-apps.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -480,10 +480,10 @@ test('a local update supersedes an older background check without waiting for it
   } finally { await act(async () => releaseCheck?.()); await view.close() }
 })
 
-const preview = id => json({
+const preview = (id, widens = true) => json({
   app_id: id, upstream_version: '2.0.0', upstream_diff: '', source_digest: 'a'.repeat(64),
   upstream_commit: 'b'.repeat(40), capability_preview: {
-    capability_digest: 'c'.repeat(64), access_rows: [], installed_access_rows: [], capability_diff: { unknown_previous: false, widens: true, added: [], removed: [], changed: [] },
+    capability_digest: 'c'.repeat(64), access_rows: [], installed_access_rows: [], capability_diff: { unknown_previous: false, widens, added: [], removed: [], changed: [] },
   },
 })
 const updateResult = id => json({
@@ -491,6 +491,7 @@ const updateResult = id => json({
   version: '2.0.0', mode: 'update', divergence: 'fast_forward',
 })
 // An updated row says so for a moment before it leaves the list.
+const beat = () => new Promise(resolve => setTimeout(resolve, 30))
 const settled = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 2700)) })
 
 async function confirmVoiceUpdate(view) {
@@ -796,7 +797,6 @@ test('a successful Store update with an interleaved completion read has no false
     await view.message()
     await act(async () => releaseRead())
     assert.equal(updateButton(view.dom.window.document, 'voice').getAttribute('aria-label'), 'Voice is updated')
-    assert.equal(flowOf(view.dom.window.document), null, 'one app updates in its row')
     await settled()
     assert.doesNotMatch(view.dom.window.document.body.textContent, /could not be refreshed/)
     await view.library()
@@ -870,7 +870,7 @@ test('an authoritative installed read in flight survives a server batch submissi
       if (holdRead) { holdRead = false; return new Promise(resolve => { releaseRead = () => resolve(json(installed('2.0.0'))) }) }
       return json(rows)
     }
-    if (path.includes('/update-candidate-preview')) return preview(Number(path.match(/apps\/(\d+)/)[1]))
+    if (path.includes('/update-candidate-preview')) return preview(Number(path.match(/apps\/(\d+)/)[1]), false)
     if (path === '/api/apps/install') {
       const id = JSON.parse(options.body).update_app_id
       if (++installs === 2) return new Promise(resolve => { releaseInstall = () => resolve(updateResult(id)) })
@@ -883,13 +883,8 @@ test('an authoritative installed read in flight survives a server batch submissi
     holdRead = true
     await view.foreground()
     assert.ok(releaseRead)
-    const updateAll = view.dom.window.document.querySelector('button[aria-label^="Update all"]')
-    assert.ok(updateAll)
-    await act(async () => updateAll.click())
     const doc = view.dom.window.document
-    await press(doc, 'Allow')
-    await press(doc, 'Allow')
-    await press(doc, 'Update 2 apps')
+    await updateAll(doc, beat)
     assert.ok(releaseInstall, 'the server fixture finished one app and waits on its sibling')
     await act(async () => releaseRead())
     await view.library()
@@ -948,23 +943,16 @@ for (const place of ['one app', 'Update all']) {
       if (place === 'one app') await confirmVoiceUpdate(view)
       else {
         await view.library('update')
-        await act(async () => doc.querySelector('button[aria-label^="Update all"]').click())
-        await press(doc, 'Allow')
-        await press(doc, 'Allow')
-        assert.deepEqual(resolvers, [], 'nothing starts before the owner confirms')
-        await press(doc, 'Update 2 apps')
+        await updateAll(doc, beat)
+        assert.deepEqual(resolvers, [], 'nothing starts before the owner answers')
+        for (const id of ['maps', 'voice']) await pressSpot(doc, id, 'Allow and update', beat)
       }
       assert.deepEqual(resolvers, [{ app_ids: [11], resolution_policy: 'preserve_local' }], 'Möbius starts by itself, once, with the owner\'s default agent')
       assert.equal(doc.querySelector('.st-agent-choice'), null, 'no agent to choose')
       assert.ok(!posted.some(message => /chat/i.test(message?.type || '')), 'no chat opens')
-      if (place === 'Update all') {
-        assert.equal(flowStep(doc), 'fixing')
-        assert.match(flowText(doc), /Möbius is working on it[\s\S]*is updated\./)
-        assert.ok(doc.querySelector('.st-flow-say .st-lines .is-now').textContent, 'a changing line says Möbius is at work')
-      } else {
-        assert.match(doc.querySelector('.st-up-fixing').textContent, /Möbius is working on it[\s\S]*Voice[\s\S]*Just started/)
-        assert.ok(doc.querySelector('.st-up-fixing li .st-lines .is-now').textContent)
-      }
+      if (place === 'Update all') assert.equal(updateButton(doc, 'maps').getAttribute('aria-label'), 'Maps is updated')
+      assert.match(spotText(doc, 'voice'), /VoiceJust started[\s\S]*See chat/)
+      assert.ok(spotOf(doc, 'voice').querySelector('.st-lines .is-now').textContent, 'a changing line says Möbius is at work')
       await view.library()
       assert.match(spotText(doc, 'voice'), /Möbius is working on it/)
       assert.equal(updateButton(doc, 'voice'), null, 'nothing to press meanwhile')

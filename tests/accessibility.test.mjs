@@ -14,22 +14,17 @@ const detailView = readFileSync(new URL('../ui/DetailView.jsx', import.meta.url)
 
 const app = readFileSync(new URL('../index.jsx', import.meta.url), 'utf8')
 
-test('the update page announces each step and keeps the keyboard on it', () => {
-  // A pressed button disappears with its step, so focus moves to the new title.
-  assert.match(updateReview, /!rootRef\.current\?\.contains\(document\.activeElement\)\) titleRef\.current\?\.focus/)
-  assert.match(updateReview, /<h2 ref=\{titleRef\} tabIndex=\{-1\}>/)
-  assert.match(updateReview, /<div key=\{`[^`]+:\$\{focus\}`\} className="st-flow-words" aria-live="polite">/)
-  assert.match(updateReview, /className=\{`st-flow-icons is-\$\{step\}`\} aria-hidden="true"/)
+test('the Updates page announces how far it is', () => {
+  assert.match(libraryHome, /<h2 aria-live="polite">\{title\}<\/h2>/)
+  assert.match(readFileSync(new URL('../ui/LibraryActions.jsx', import.meta.url), 'utf8'), /aria-label=\{done \? `\$\{name\} is updated`/)
 })
 
-test('a retry needs a fresh check and confirmation; agent review stays available', () => {
+test('a retry needs a fresh check; agent review stays available', () => {
   const controller = readFileSync(new URL('../update-batch.js', import.meta.url), 'utf8')
-  // Try again re-checks the release (read-only) and never resubmits it.
-  assert.match(controller, /async retry\(id\) \{[\s\S]*?await check\(\[entry\.item\]\)/)
+  // Try again re-checks the release (read-only) before anything is sent.
+  assert.match(app, /await batch\.check\(items\)[\s\S]{0,400}await sendBatch\(batch\)/)
   assert.match(controller, /const approved = state\.entries\.filter\(entry => entry\.status === 'ready' && entry\.decision !== 'skipped'\)/)
-  assert.match(updateReview, /<Main disabled=\{locked\} onClick=\{onConfirm\}>/)
-  assert.match(updateReview, /Have an agent check these first/)
-  assert.match(app, /onAskAgent=\{entries => \(entries\[0\]\.status === 'failed'/)
+  assert.match(libraryHome, /Have an agent check it first/)
   assert.match(app, /buildUpdateReviewMessage\(\{/)
   assert.match(app, /buildUpdateFailureMessage\(\{ item, installedApp, preview, error \}\)/)
 })
@@ -156,7 +151,7 @@ test('Browse keeps update controls in Library instead of spending discovery spac
   // Update all lives only on Library's Updates page: not in the header and
   // never inside Discover's content.
   assert.equal(app.match(/onUpdateAll=\{handleUpdateAll\}/g)?.length, 1)
-  assert.match(app, /updatesOpen \? \(updateFlow \?/)
+  assert.match(app, /updatesOpen \? \(\s*<LibraryUpdates/)
   assert.doesNotMatch(app, /st-tab-updateall/)
   assert.match(app, /<div className="st-tablist" role="tablist" aria-label="Store sections"/)
 })
@@ -179,9 +174,7 @@ test('Updates rows and bulk review use the same group; Library navigation uses u
   assert.equal(app.match(/id === 'library' && showLibraryDot/g)?.length, 2)
   assert.match(catalogList, /groups = libraryGroups \|\| libraryCollections/)
   assert.match(app, /<LibraryUpdates items=\{updateRows\}/)
-  assert.match(app, /const updateRows = \[\.\.\.listedUpdates,/)
-  assert.match(app, /const items = updateItems\.filter\(item => !spotBusy\(item\.id\)\)/)
-  assert.match(app, /const batch = openUpdateBatch\(\)[\s\S]{0,160}await batch\?\.check\(items\)/)
+  assert.match(app, /const items = updateItems\.filter\(item => waits\(updateFor\(item\)\)\)/)
 })
 
 test('Discover leads with the Spotlight carousel, then the Our picks / Top rated shelf, rankings, honest shelves and categories', () => {

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { ChevronDown } from '@openai/apps-sdk-ui/components/Icon'
+import { Check, ChevronDown } from '@openai/apps-sdk-ui/components/Icon'
 import { loadUpdateAgentChoices, visibleUpdateAgentChoices } from '../api.js'
 import { storeDisplayName } from '../domain.js'
 import { failedEntryActions, historyRestartReviewed, needsQuestion, offersNewHistory, wantsMoreAccess } from '../update-batch.js'
