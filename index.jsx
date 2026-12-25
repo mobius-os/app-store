@@ -3789,7 +3789,7 @@ export default function App({ appId, token }) {
                       disabled={updatesDisabled} openId={highlightedItemId} onUpdateAll={handleUpdateAll}
                       lost={updateBatches.find(batch => batch.phase === 'unknown')?.id} onResend={id => resendLost(batchControllersRef.current.get(id))}
                       onCheck={handleAgentCheck} checkingId={agentCheckItemId}
-                      allSet={{ ...libraryChecked, checkedAt: lastCheckedAt }} />
+                      allSet={{ ...libraryChecked, count: libraryChecked.count + Number(selfUpdate.current), checkedAt: lastCheckedAt }} />
                   ) : null}
                   {libraryHomeOpen || (showLibraryTabs && libraryTab === 'update') ? null : <CatalogList
                     libraryTab={tab === 'library' ? libraryTab : null}

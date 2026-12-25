@@ -201,7 +201,7 @@ export function useSelfUpdate({ appId, token, libraryUpdates = null, readLibrary
     initialCheckSettled, accessChange, historyRestart,
     accessRowsMissing, reviewLoading, reviewUnavailable, retryReview,
     // Counted with the other Library updates while it still needs a tap.
-    pending: kind === 'update' || kind === 'conflict',
+    pending: kind === 'update' || kind === 'conflict', current: phase === 'done' || updateCheck?.available === false,
     notes: notesKey && notes.key === notesKey ? notes : {
       status: notesKey ? (showNotes ? 'loading' : 'idle') : 'error', items: [], releasedAt: '',
     },
