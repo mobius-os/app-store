@@ -228,6 +228,61 @@ test('missing or invalid stats render as a dash, never an invented zero', () => 
   assert.equal(formatCount(2184), '2,184')
 })
 
+test('an app is up to date only when its listed release holds exactly its accepted source', () => {
+  const [TREE, OTHER] = ['1'.repeat(40), '2'.repeat(40)]
+  const view = ({ local = TREE, listed = TREE, row = 'rev_2', read = 'rev_2' } = {}) => publishedAppView(
+    communityPublicationsByLocalApp({ items: [{ local_app_id: 'app:14:pocket-list', status: 'live',
+      community_app_id: 'app_pocket', revision_id: row, accepted_tree_sha: local }] })[14],
+    publicationListingFacts({ manifest: { version: '1.0.0' }, latest_revision: { id: read, tree_sha: listed } }))
+  assert.equal(view().freshness, 'current')
+  assert.equal(publishedStatusLine(view()).text, 'Live · Up to date')
+  assert.equal(view({ local: OTHER }).freshness, 'changed', 'the same version number with other source is still an update')
+  assert.equal(publishedStatusLine(view({ local: OTHER })).text, 'Live · Changes not published yet')
+  // Nothing is claimed when the two cannot be compared.
+  assert.equal(view({ local: '' }).freshness, '', 'an older Möbius does not send the local source')
+  assert.equal(view({ listed: '' }).freshness, '')
+  assert.equal(view({ local: OTHER, read: 'rev_1' }).freshness, '', 'the listing was read before the latest publish')
+  assert.equal(publishedStatusLine(view({ local: '' })).text, 'Live')
+})
+
+test('while the Store holds a version back, its review is the status, not unpublished changes', () => {
+  // People still get the older release, so the listing's source says nothing
+  // about the version that waits.
+  const view = (status) => publishedAppView(
+    communityPublicationsByLocalApp({ items: [{ local_app_id: 'app:14', status: 'live', community_app_id: 'app_pocket',
+      accepted_tree_sha: '2'.repeat(40), review: { status, version: '1.1.0', note: '' } }] })[14],
+    publicationListingFacts({ manifest: { version: '1.0.0' }, latest_revision: { id: 'rev_1', tree_sha: '1'.repeat(40) } }))
+  assert.equal(view('in_review').freshness, '')
+  assert.equal(publishedStatusLine(view('in_review')).text, 'Version 1.1.0 is in review')
+  assert.equal(publishedStatusLine(view('rejected')).text, 'Version 1.1.0 wasn’t approved')
+  assert.equal(publishedStatusLine(view('approved')).text, 'Live · Changes not published yet')
+})
+
+test('publishing again within a minute reads the new release instead of the remembered one', async () => {
+  const { createPublicationListingReader } = await import('../api.js')
+  const original = globalThis.fetch
+  let release = 'rev_1'
+  const reads = []
+  globalThis.fetch = async () => { reads.push(release); return Response.json({ latest_revision: { id: release } }) }
+  try {
+    const listings = {}
+    const read = createPublicationListingReader('test', (id, listing) => { listings[id] = listing })
+    const row = (revision_id) => [{ status: 'live', community_app_id: 'app_pocket', revision_id }]
+    await read(row('rev_1'))
+    await read(row('rev_1'))
+    assert.deepEqual(reads, ['rev_1'], 'an unchanged release is reused')
+    release = 'rev_2'
+    await read(row('rev_2'))
+    assert.equal(listings.app_pocket.revision_id, 'rev_2')
+    // A read still running for the older release is replaced, not joined.
+    release = 'rev_3'
+    const older = read(row('rev_3'))
+    release = 'rev_4'
+    await Promise.all([older, read(row('rev_4'))])
+    assert.equal(listings.app_pocket.revision_id, 'rev_4')
+  } finally { globalThis.fetch = original }
+})
+
 test('each published app gets one plain status sentence', () => {
   assert.equal(publishedStatusLine({ status: 'live' }).text, 'Live')
   assert.equal(publishedStatusLine({ status: 'live' }, { has_unpublished_changes: true }).text,
@@ -318,10 +373,10 @@ test('the display cap never hides a must-fix finding behind suggestions', () => 
 
 test('creator listing facts come from the public manifest and keep missing values empty', () => {
   assert.deepEqual(publicationListingFacts({ manifest: { version: ' 1.2.0 ' }, latest_revision: { created_at: '2025-01-15T00:00:00Z' }, rating_average: 4.26, rating_count: 3 }), {
-    status: 'ready', published_version: '1.2.0', published_at: '2025-01-15T00:00:00Z', rating_average: 4.3, rating_count: 3,
+    status: 'ready', published_version: '1.2.0', published_at: '2025-01-15T00:00:00Z', revision_id: '', tree_sha: '', rating_average: 4.3, rating_count: 3,
   })
   assert.deepEqual(publicationListingFacts({}), {
-    status: 'ready', published_version: '', published_at: '', rating_average: null, rating_count: null,
+    status: 'ready', published_version: '', published_at: '', revision_id: '', tree_sha: '', rating_average: null, rating_count: null,
   })
 })
 

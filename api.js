@@ -192,9 +192,11 @@ export async function loadCommunityPublications(token, { limit = 100, offset = 0
 // holds the others. A read that fails or hangs past the timeout reports
 // `unavailable` rather than looking like "no ratings". A listing read in the
 // last minute is reused across tab visits, and a caller asking for an app
-// already being read joins that read. Only `force` (for example after the
-// owner's own review) starts a new read: it aborts the one in progress, and
-// only the newest read of an app may report, so older facts never win.
+// already being read joins that read, unless its publication row names another
+// release than that read: the app was published since. That, or `force` (for
+// example after the owner's own review), starts a new read: it aborts the one
+// in progress, and only the newest read of an app may report, so older facts
+// never win.
 const PUBLICATION_LISTING_CONCURRENCY = 4
 const PUBLICATION_LISTING_TIMEOUT_MS = 15_000
 const PUBLICATION_LISTING_FRESH_MS = 60_000
@@ -206,8 +208,9 @@ export function createPublicationListingReader(token, onListing, {
   now = () => Date.now(),
 } = {}) {
   const generation = new Map()
-  const readyAt = new Map()
-  // The queued or running read of each app: { id, turn, controller, settled }.
+  // The last good read of each app: { at, release }.
+  const lastRead = new Map()
+  // The queued or running read of each app: { id, release, turn, controller, settled }.
   const pending = new Map()
   const queue = []
   let active = 0
@@ -233,17 +236,25 @@ export function createPublicationListingReader(token, onListing, {
       const timer = setTimeout(() => job.controller.abort(), timeoutMs)
       readOne(job.id, job.controller.signal).then((listing) => {
         if (generation.get(job.id) !== job.turn) return
-        if (listing.status === 'ready') readyAt.set(job.id, now())
-        else readyAt.delete(job.id)
+        if (listing.status === 'ready') lastRead.set(job.id, { at: now(), release: listing.revision_id })
+        else lastRead.delete(job.id)
         onListing(job.id, listing)
       }).finally(() => { clearTimeout(timer); active -= 1; finish(job); pump() })
     }
   }
 
-  function schedule(id) {
+  // Rows and listings may leave the release out; only two different ones differ.
+  const sameRelease = (left, right) => !left || !right || left === right
+
+  function isFresh(id, release) {
+    const last = lastRead.get(id)
+    return !!last && now() - last.at < freshMs && sameRelease(last.release, release)
+  }
+
+  function schedule(id, release) {
     const turn = (generation.get(id) || 0) + 1
     generation.set(id, turn)
-    const job = { id, turn, controller: new AbortController() }
+    const job = { id, release, turn, controller: new AbortController() }
     job.settled = new Promise((done) => { job.done = done })
     pending.set(id, job)
     queue.push(job)
@@ -251,16 +262,17 @@ export function createPublicationListingReader(token, onListing, {
   }
 
   return function read(rows, { force = false } = {}) {
-    const ids = [...new Set((rows || [])
+    const releases = new Map((rows || [])
       .filter((row) => row?.status === 'live' && typeof row.community_app_id === 'string' && row.community_app_id)
-      .map((row) => row.community_app_id))]
-      .filter((id) => force || !(now() - (readyAt.get(id) ?? -Infinity) < freshMs))
-    const settled = ids.map((id) => {
-      const current = pending.get(id)
-      if (current && !force) return current.settled
-      current?.controller.abort()
-      return schedule(id)
-    })
+      .map((row) => [row.community_app_id, row.revision_id || '']))
+    const settled = [...releases]
+      .filter(([id, release]) => force || !isFresh(id, release))
+      .map(([id, release]) => {
+        const current = pending.get(id)
+        if (current && !force && sameRelease(current.release, release)) return current.settled
+        current?.controller.abort()
+        return schedule(id, release)
+      })
     pump()
     return Promise.all(settled)
   }
