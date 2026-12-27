@@ -1116,6 +1116,48 @@ test('a candidate the platform would not apply says why where the owner tapped',
   }
 })
 
+test('a release this Möbius cannot run names the side that has to act, and offers no retry or agent', async () => {
+  const { dom, restore } = useDom()
+  const settings = []
+  // The Store posts to its host frame; here that is the page itself.
+  Object.defineProperty(dom.window, 'parent', { value: { postMessage: message => settings.push(message) }, configurable: true })
+  let root
+  try {
+    // A Möbius that sends no code, and whose update check offers the release.
+    root = await mountApp(dom, async path => {
+      if (path === '/api/apps/') return json([voiceRow, memoryRow])
+      if (path === '/api/apps/update-batches') return json({ batches: [] })
+      if (/^\/api\/apps\/(11|12)\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'none' })
+      if (/^\/api\/apps\/11\/update-candidate-preview/.test(path)) return json({ detail: 'Unknown capability `chat.draft.read`.' }, 400)
+      if (/^\/api\/apps\/12\/update-candidate-preview/.test(path)) return json({ detail: 'Manifest permission `permissions.job_secret_read` has been removed; apps never read key values.' }, 400)
+      return null
+    })
+    const doc = dom.window.document
+    await openLibrary(doc, 'update')
+    await updateOne(doc, 'voice', () => wait(20))
+    await updateOne(doc, 'memory', () => wait(20))
+    assert.doesNotMatch(doc.body.textContent, /Unknown capability|job_secret_read|Let Möbius fix it/)
+
+    // Only the maker can repair Memory: its row says so and closes.
+    assert.match(spotText(doc, 'memory'), /its maker needs to update it\. Your version still works/)
+    await pressSpot(doc, 'memory', 'OK', () => {})
+
+    await openLibrary(doc, 'home')
+    assert.equal(appStatus(doc, 'memory'), 'ready', 'nothing about Memory waits for the owner')
+    assert.match(spotText(doc, 'voice'), /Needs a newer Möbius/)
+    await pressSpot(doc, 'voice', 'Update Möbius', () => {})
+    assert.deepEqual(settings.filter(message => message.type === 'moebius:open-settings').map(message => message.section), ['customization'])
+
+    await openLibrary(doc, 'needs')
+    const card = [...doc.querySelectorAll('.st-card')].find(node => node.querySelector('.st-card-open')?.textContent === 'Voice')
+    assert.equal(card.textContent.match(/needs a newer Möbius/gi).length, 1, 'the row says it once')
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
 test('a card error the same action may get past offers Try again; others let Möbius fix it', async () => {
   const { dom, restore } = useDom()
   const { CatalogCard } = await bundle(join('ui', 'CatalogCard.jsx'), 'card')

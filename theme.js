@@ -3017,6 +3017,9 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
 :is(.st-fact-rating, .st-fact-category):hover { text-decoration: underline; }
 .st-detail-v2 .st-dh > .st-detail-note { margin: 12px 0 0; color: var(--text); font-size: var(--t-small); }
 .st-detail-v2 .st-dh > .st-detail-note.is-recovery { color: var(--muted); }
+.st-missing { margin: 12px 0 0; grid-column: 1 / -1; color: var(--muted); font-size: var(--t-small); line-height: 1.45; }
+.st-missing .st-lnk { font-size: inherit; }
+@media (pointer: coarse) { .st-missing .st-lnk { min-height: 44px; margin: -12px 0; } }
 
 .st-scroll.is-detail > :is(.st-notice, .st-host-warn) { margin-top: 20px; margin-bottom: 0; }
 .st-detail-v2 .st-detail-desc-wrap { margin-top: 28px; }

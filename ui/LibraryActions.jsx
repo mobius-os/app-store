@@ -79,10 +79,10 @@ export function UpdateButton({ name, state, disabled = false, onUpdate, onSettle
   if (!state || state.kind === 'ask' || state.kind === 'fixing') return null
   if (state.kind === 'warned') return <button type="button" className={`st-up-pill ${className}`} onClick={onSettled} aria-label={`Close the note about ${name}`}>OK</button>
   const busy = state.kind === 'busy'
-  const label = state.kind === 'failed' ? state.label || 'Try again' : 'Update'
+  const label = state.kind === 'failed' ? state.label || 'Try again' : state.kind === 'blocked' ? state.label : 'Update'
   return (
     <button type="button" className={`st-up-pill ${className}`} data-kind={state.kind} disabled={disabled || busy || done} onClick={onUpdate}
-      aria-label={done ? `${name} is updated` : `${label} ${name}`}>
+      aria-label={done ? `${name} is updated` : state.kind === 'blocked' ? `${label}, which ${name} needs` : `${label} ${name}`}>
       {/* Only an update that is in fills up; anything else gets a fresh button. */}
       <ProgressFill key={busy || done ? 'run' : 'rest'} busy={busy} label={state.label || 'Updating'}>
         {done ? <><Check width={16} height={16} aria-hidden="true" />Updated</> : label}

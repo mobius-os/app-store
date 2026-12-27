@@ -15,6 +15,8 @@ import { fetchRecentChanges } from '../api.js'
 import { useSheetFocus } from './sheetFocus.js'
 import { SharedAccessRemoved } from './PrivateInvites.jsx'
 import { sharedByText } from '../private-sharing.js'
+import { APP_OUTDATED, INSTALL_MISMATCH_TEXT, MISMATCH_TITLE, NEEDS_NEWER_MOBIUS, mismatchCode, missingAdditions, missingInstalledAdditions } from '../compatibility.js'
+import { MissingAdditions } from './MissingAdditions.jsx'
 
 function setupMetaText(setup, storeInstalled) {
   if (setup.scope === 'system') {
@@ -40,7 +42,7 @@ function checkedAtText(value) {
   })
 }
 
-export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabilityReview, uninstalledApp, installed, updateChecks = {}, onBack, onInstall, installError, canRetryInstall, onUninstall, onOpenInstalled, onSetup, onRetryInstalled, busy, busyActionKind, libraryRoute, onOpenLibraryRoute, onCommunityFeedback, onCommunityWithdraw, onOpenMobiusAccount, canCommunityWithdraw = false, communityBusy = false, communityError = '', mobiusAccount = 'loading', token, installedUnavailable = false, setupCompletions = {}, systemSetupReady = false, actionsLoading = false, focusSection = '', related = null, onOpenRelated = null, onOpenDeveloper = null, onOpenCategory = null, saved = false, onToggleSaved = null, onShare = null, updateStage = null, update = null, onHeaderOver = null, shared = null, sourceRemoved = false }) {
+export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabilityReview, uninstalledApp, installed, updateChecks = {}, onBack, onInstall, installError, canRetryInstall, onUninstall, onOpenInstalled, onSetup, onRetryInstalled, busy, busyActionKind, libraryRoute, onOpenLibraryRoute, onCommunityFeedback, onCommunityWithdraw, onOpenMobiusAccount, canCommunityWithdraw = false, communityBusy = false, communityError = '', mobiusAccount = 'loading', token, installedUnavailable = false, setupCompletions = {}, systemSetupReady = false, actionsLoading = false, focusSection = '', related = null, onOpenRelated = null, onOpenDeveloper = null, onOpenCategory = null, saved = false, onToggleSaved = null, onShare = null, updateStage = null, update = null, onHeaderOver = null, shared = null, sourceRemoved = false, onUpdateMobius }) {
   // `shared`: an app someone shared privately, { fromLogin, access }.
   // `sourceRemoved`: its update check found the private source closed to
   // this owner.
@@ -106,8 +108,14 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
   const checkedDigest = isFreshInstall ? checkedInstallDigest(capabilityReview) : null
   const checkingInstall = isFreshInstall && (!capabilityReview || capabilityReview.status === 'loading')
   const retryAccess = isFreshInstall && !checkingInstall && !checkedDigest
+  // Checking again cannot change what this Möbius has, so a mismatch offers the
+  // step that can: updating Möbius, or nothing while its maker has to act.
+  const mismatch = retryAccess && capabilityReview?.status === 'error' ? mismatchCode(capabilityReview.code) : null
+  const missing = !storeInstalled && checkedDigest ? missingAdditions(m, capabilityReview.preview.capability_contract)
+    : missingInstalledAdditions(m, storeInstalled)
   const primaryActionDisabled =
     busy ||
+    mismatch === APP_OUTDATED ||
     lifecycle.actionKind === 'none' ||
     (lifecycle.actionKind === 'open' && !storeInstalled) ||
     (lifecycle.actionKind === 'retry' && !canRetryInstalled) ||
@@ -208,6 +216,8 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
   const openLabel = catalogKind(item) === 'games' ? 'Play' : 'Open'
   const primaryLabel = busy ? busyLabelForAction(busyActionKind || lifecycle.actionKind)
     : checkingInstall ? 'Checking access…'
+    : mismatch === NEEDS_NEWER_MOBIUS ? 'Update Möbius'
+    : mismatch ? 'Not available'
     : retryAccess ? 'Retry access check'
     : lifecycle.actionKind === 'retry' ? 'Retry'
     : storeInstalled ? openLabel
@@ -216,6 +226,7 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
   const runPrimary = () => {
     if (primaryActionDisabled) return
     if (lifecycle.actionKind === 'retry') { onRetryInstalled?.(); return }
+    if (mismatch) { onUpdateMobius?.(); return }
     if (retryAccess) { onRetryCapabilityReview?.(); return }
     if (storeInstalled) onOpenInstalled(storeInstalled.id)
     else if (checkedDigest) onInstall(item, { capabilityDigest: checkedDigest })
@@ -296,6 +307,10 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
             ) : null}
           </div>
           {update ? <UpdateNote name={storeDisplayName(m.name)} {...update} /> : null}
+          {mismatch ? (
+            <p className="st-detail-note" role="alert">{INSTALL_MISMATCH_TEXT[mismatch]}</p>
+          ) : null}
+          <MissingAdditions titles={missing} onUpdateMobius={onUpdateMobius} />
           <p className="st-facts">
             {/* The maker comes first: anyone can publish, so who made it belongs beside the button. */}
             {shared ? <span className="st-dh-dev">{sharedByText(shared)}</span> : <span>By {onOpenDeveloper ? (
@@ -319,6 +334,7 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
                 app first opens, so the page does not repeat the list. */}
             {isFreshInstall ? (
               <span className="is-install-access" role="status">{checkingInstall ? 'Checking this app’s access before installing'
+                : mismatch ? MISMATCH_TITLE[mismatch]
                 : retryAccess ? (capabilityReview?.status === 'error' ? 'Couldn’t verify access. Nothing was installed.' : MISSING_ACCESS_ROWS)
                   : accessSummary}</span>
             ) : installedVer ? <span>Installed v{installedVer}</span> : null}

@@ -16,6 +16,8 @@ import { SharedAccessRemoved } from './PrivateInvites.jsx'
 import { FixChatButton, UpdateButton, WorkingLines, workingFor } from './LibraryActions.jsx'
 import { ASKING_TITLE, FIXING_TITLE, PAUSED_TITLE, UpdateNote, fixTitle, fixingReason } from './UpdateReviewModal.jsx'
 import { sharedByText } from '../private-sharing.js'
+import { MISMATCH_TITLE, NEEDS_NEWER_MOBIUS, missingInstalledAdditions } from '../compatibility.js'
+import { MissingAdditions } from './MissingAdditions.jsx'
 import { offersNewHistory } from '../update-batch.js'
 import { useGlide } from './glide.js'
 
@@ -207,7 +209,7 @@ export function LibraryHero({ item, lifecycleById, token, onInk, onTone, onOpen 
 }
 
 // `restart`: the app started its code over, so the update asks first.
-const UPDATE_SUBS = { busy: 'Updating', done: 'Up to date', warned: 'Up to date', fixing: FIXING_TITLE, ask: 'Asks for more access', restart: 'Needs your OK', failed: 'Didn’t update' }
+const UPDATE_SUBS = { busy: 'Updating', done: 'Up to date', warned: 'Up to date', fixing: FIXING_TITLE, ask: 'Asks for more access', restart: 'Needs your OK', failed: 'Didn’t update', blocked: MISMATCH_TITLE[NEEDS_NEWER_MOBIUS] }
 const updateSub = state => UPDATE_SUBS[state?.kind === 'ask' && offersNewHistory(state.entry) ? 'restart' : state?.kind]
 
 function AppRow({ item, lifecycleById, route, update, shared, token, onOpen, onPage, onUninstall }) {
@@ -532,6 +534,7 @@ export function LibraryCollectionPage({ collection, items, lifecycleById, routeF
 
 const PAGE_UPDATE = {
   ready: 'Update ready', busy: 'Getting the new version', done: 'Up to date', warned: 'Up to date', failed: 'Update ready', fixing: FIXING_TITLE,
+  blocked: 'The new version needs a newer Möbius',
 }
 
 // An app's own page updates it in place, with what is new underneath.
@@ -550,7 +553,7 @@ export function AppPageUpdate({ item, name, lifecycle, check, update, token }) {
           <UpdateButton name={name} {...update} />
         </div>
       ) : null}
-      <UpdateNote name={name} {...update} />
+      <UpdateNote name={name} {...update} inRow={kind === 'blocked'} />
     </section>
   )
 }
@@ -560,7 +563,7 @@ export function LibraryAppPage({
   onDetails, onUninstall, onToggleCollection, onCreateCollection, update = null, check = null,
   // An app someone shared privately: { fromLogin, access }. `sourceRemoved`:
   // its update check found the private source closed to this owner.
-  shared = null, sourceRemoved = false,
+  shared = null, sourceRemoved = false, checkedManifest = null, onUpdateMobius,
 }) {
   const app = appOf(item, lifecycleById)
   const lifecycle = lifecycleById.get(item.id)
@@ -615,6 +618,7 @@ export function LibraryAppPage({
       {shared?.access === 'removed' || sourceRemoved ? (
         <SharedAccessRemoved shared={shared} onUninstall={app && onUninstall ? () => onUninstall(app) : null} />
       ) : null}
+      <MissingAdditions titles={missingInstalledAdditions(checkedManifest, app)} onUpdateMobius={onUpdateMobius} />
       <div className="st-strip st-lib-strip">
         <div><span>Last opened</span><strong>{openedText}</strong></div>
         <div><span>Version</span><strong>{app?.version || item.manifest?.version || '—'}</strong></div>

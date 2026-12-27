@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { Check, ChevronDown } from '@openai/apps-sdk-ui/components/Icon'
 import { loadUpdateAgentChoices, visibleUpdateAgentChoices } from '../api.js'
 import { storeDisplayName } from '../domain.js'
+import { MISMATCH_TITLE, NEEDS_NEWER_MOBIUS, UPDATE_MISMATCH_TEXT, mismatchCode } from '../compatibility.js'
 import { failedEntryActions, historyRestartReviewed, needsQuestion, offersNewHistory, wantsMoreAccess } from '../update-batch.js'
 import { CapabilityContract, accessQuestion } from './CapabilityContract.jsx'
 import { FixChatButton, WorkingLines, workingFor } from './LibraryActions.jsx'
@@ -195,8 +196,11 @@ const questionOf = entry => accessQuestion(entry.prepared.capabilityReview.previ
 // One app, updated where its button is: a Library row, the Updates list and an
 // app's page all use these two.
 
+// The new version waits for the owner to update Möbius; the app itself works.
+export const NEEDS_NEWER_STATE = { kind: 'blocked', text: UPDATE_MISMATCH_TEXT[NEEDS_NEWER_MOBIUS], label: 'Update Möbius' }
+
 // What one app's update is doing: 'ready' | 'busy' | 'ask' | 'done' | 'fixing'
-// | 'failed' | 'warned', or null when there is nothing to show. `review` is its
+// | 'failed' | 'blocked' | 'warned', or null when there is nothing to show. `review` is its
 // part of an update batch, `stage` a server batch it is part of.
 export function updateState({ review = null, stage = null, fixing = false, ready = false }) {
   const entry = review?.entries?.[0] || null
@@ -208,6 +212,9 @@ export function updateState({ review = null, stage = null, fixing = false, ready
   if (fixing || (entry && isFixing(entry))) return { kind: 'fixing' }
   if (entry && review.error && !entry.error) return { kind: 'failed', text: review.error }
   if (entry && offersNewHistory(entry)) return { kind: 'ask', entry }
+  const mismatch = entry?.status === 'failed' ? mismatchCode(entry.errorCode) : null
+  if (mismatch === NEEDS_NEWER_MOBIUS) return NEEDS_NEWER_STATE
+  if (mismatch) return { kind: 'failed', text: UPDATE_MISMATCH_TEXT[mismatch], label: 'OK', act: 'close' }
   if (entry?.status === 'failed' || entry?.status === 'conflict') {
     const { label, kind } = problemOf(entry)
     return { kind: 'failed', text: sentence(entry.error || 'This update could not be completed'), label, act: kind }
@@ -263,6 +270,8 @@ export function UpdateNote({ name, state, fix = null, inRow = false, disabled = 
       ) : null}
     </div>
   )
+  // A list row already says it needs a newer Möbius.
+  if (state?.kind === 'blocked') return inRow ? null : <div className="st-up-note" role="status"><b>{MISMATCH_TITLE[NEEDS_NEWER_MOBIUS]}</b><p>{state.text} Your version still works.</p></div>
   if (state?.kind === 'failed') return <div className="st-up-note" role="alert">{inRow ? null : <b>{name} didn’t update</b>}<p>{state.text} Your version still works.</p></div>
   // The update is in, with something about it to read.
   if (state?.kind === 'warned') return <div className="st-up-note" role="status"><p>{state.text}</p></div>
