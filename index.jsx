@@ -3393,7 +3393,7 @@ export default function App({ appId, token }) {
   }
   const shareApp = async (item) => {
     const name = item.manifest?.name || item.name
-    const url = storeShareLink(item)
+    const url = detailShareLink
     if (typeof navigator.share === 'function') {
       try {
         await navigator.share({ title: name, text: `${name} on the Möbius App Store`, url })
@@ -3419,6 +3419,7 @@ export default function App({ appId, token }) {
   ) : null
 
   const detailInstalled = detail && findInstalled(installed, detail)
+  const detailShareLink = storeShareLink(detail, communityListingForInstalled(installedCommunityListings, detailInstalled))
   const detailActionLoading = !installedLoadError && (loadingCatalog
     || (!initialChecksSettled && detailInstalled?.source_manifest && !updateChecks[detailInstalled.id]))
   const detailView = detail ? (
@@ -3478,7 +3479,7 @@ export default function App({ appId, token }) {
           }}
           saved={savedIds.includes(detail.id)}
           onToggleSaved={toggleSaved}
-          onShare={storeShareLink(detail) ? shareApp : null}
+          onShare={detailShareLink ? shareApp : null}
           updateStage={updateStages[detail.id] || null}
         />
   ) : null

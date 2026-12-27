@@ -12,12 +12,16 @@ export function catalogItemIdFromIntent(intent) {
   return match ? match[1].toLowerCase() : null
 }
 
-// The link to share for a listing. mobius.you opens it on the Store of whoever
-// follows it: the sharer's own address would only show other people a sign-in.
-// Empty for an app only this Möbius has, which no other Store can open.
-export function storeShareLink(item) {
-  const id = typeof item?.id === 'string' ? catalogItemIdFromIntent(`app:${item.id}`) : null
-  return id && !id.startsWith(installedCatalogItemId('')) ? `https://www.mobius.you/store/${id}` : ''
+// The link to share for an app's page. mobius.you opens it on the Store of
+// whoever follows it: the sharer's own address would only show other people a
+// sign-in. A Library row keeps its installed id, which no other Store knows, so
+// it shares the public listing found for that app. Empty when there is none.
+export function storeShareLink(item, installedListing = null) {
+  for (const candidate of [item, installedListing]) {
+    const id = typeof candidate?.id === 'string' ? catalogItemIdFromIntent(`app:${candidate.id}`) : null
+    if (id && !id.startsWith(installedCatalogItemId(''))) return `https://www.mobius.you/store/${id}`
+  }
+  return ''
 }
 
 export function catalogItemIdFromMessage(event, expectedOrigin, expectedSource) {

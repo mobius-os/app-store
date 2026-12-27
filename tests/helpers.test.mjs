@@ -654,6 +654,9 @@ test('a shared app link opens on the Möbius of whoever follows it, not the shar
   assert.equal(storeShareLink({ id: 'community:app_49ad11' }), 'https://www.mobius.you/store/community:app_49ad11')
   assert.equal(storeShareLink({ id: 'pages' }), 'https://www.mobius.you/store/pages')
   assert.equal(storeShareLink({ id: 'other-installed-42' }), '', 'an app only this Möbius has cannot be shared')
+  assert.equal(storeShareLink({ id: 'other-installed-42' }, { id: 'community:app_49ad11' }),
+    'https://www.mobius.you/store/community:app_49ad11', 'a Library row shares its public listing')
+  assert.equal(storeShareLink({ id: 'pages' }, { id: 'community:app_49ad11' }), 'https://www.mobius.you/store/pages')
   assert.equal(storeShareLink({ id: 'bad id' }), '')
   assert.equal(storeShareLink(null), '')
 })
