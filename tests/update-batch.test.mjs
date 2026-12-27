@@ -797,6 +797,19 @@ test('an app that asks something goes on in a review of its own', async () => {
   assert.deepEqual(submitted[0].updates.map(update => update.app_id), [1])
 })
 
+test('taking out the last app that asks lets Möbius start on the blocked ones', async () => {
+  const { batch, submitted, resolved } = harness({ prepare: async item => (item.id === 3
+    ? { ...prepared(item), preview: { ...prepared(item).preview, pending_update_state: 'needs_resolution' } } : prepared(item)) })
+  await batch.check(items(3))
+  batch.take(1)
+  await tick()
+  assert.deepEqual(resolved, [], 'one app can still be confirmed')
+  batch.take(2)
+  await tick()
+  assert.deepEqual([resolved, submitted], [[[3]], []])
+  assert.equal(batch.state.entries[0].resolver.chat_id, 'chat')
+})
+
 test('a pending approval cannot be replaced by a new review', async () => {
   const { batch } = lostSubmission()
   await batch.check(items(1)); await batch.confirm()

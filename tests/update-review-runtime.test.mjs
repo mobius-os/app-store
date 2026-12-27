@@ -1399,6 +1399,40 @@ test('Update all never waits for an app that asks for more access; Not now sends
   }
 })
 
+test('Update all hands a blocked app to Möbius when the only other app asks for more access', async () => {
+  const { dom, restore } = useDom()
+  const asks = [], submitted = []
+  let root
+  try {
+    root = await mountApp(dom, (path, options) => {
+      if (path === '/api/apps/') return json([voiceRow, memoryRow])
+      if (path === '/api/apps/update-batches' && options.method === 'POST') { submitted.push(options.body); return json({}, 500) }
+      if (path === '/api/apps/update-batches') return json({ batches: [] })
+      if (path === '/api/apps/conflict-resolver-batch') { asks.push(JSON.parse(options.body).app_ids); return json({ chat_id: 'resolver-chat', app_ids: [11] }) }
+      const id = Number(path.match(/^\/api\/apps\/(11|12)\//)?.[1])
+      if (id && path.includes('/update-check')) return json({
+        update_available: true, upstream_version: '2.0.0', pending_update_state: asks.length && id === 11 ? 'needs_resolution' : 'none',
+        access_change: id === 11 ? 'unchanged' : 'widens',
+      })
+      // Only the release itself shows that the owner's changes block Voice.
+      if (id && path.includes('/update-candidate-preview')) return json(id === 11 ? { ...candidate(id), pending_update_state: 'needs_resolution' }
+        : { ...candidate(id), capability_preview: platformPreview(platformContract(), platformContract({ data: { manage_apps: true } })) })
+      return null
+    })
+    const doc = dom.window.document
+    await updateAll(doc, () => wait(40))
+    assert.deepEqual(asks, [[11]], 'Möbius starts without another tap')
+    assert.doesNotMatch(spotText(doc, 'voice'), /Didn’t update/)
+    assert.ok(doc.querySelector('button[aria-label="See the chat about Voice"]'))
+    assert.match(spotText(doc, 'memory'), /Memory wants more access/)
+    assert.deepEqual(submitted, [])
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
 test('one app that wants more access asks in its row; Not now sends nothing', async () => {
   const { dom, restore } = useDom()
   const submitted = []
