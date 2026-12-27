@@ -1,11 +1,12 @@
 import { appLifecycleFor, busyLabelForAction, catalogCardDescription, needsYouReason, updatedAgo, catalogCategory, catalogPublisher, communityFeedbackOf, installsLabel, storeCategory, storeDisplayName } from '../domain.js'
 import { StatusBadge } from './StatusBadge.jsx'
 import { ProgressFill } from './ProgressFill.jsx'
+import { UpdateButton } from './LibraryActions.jsx'
+import { UpdateNote } from './UpdateReviewModal.jsx'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowRotateCw, ArrowUpRight, Chat, DotsVertical, Download, StarFilled } from '@openai/apps-sdk-ui/components/Icon'
 import { IconBox, installedIconUrl } from './IconBox.jsx'
 import { InstalledSeal } from './InstalledSeal.jsx'
-import { fetchRecentChanges } from '../api.js'
 import { LibraryUpdateInfo } from './LibraryUpdateInfo.jsx'
 import { LibraryStatus, libraryStatusAria } from './LibraryStatus.jsx'
 
@@ -161,7 +162,7 @@ function cardVariantClass(variant) {
 // interactive lift (hover/focus) lives in CSS pseudo-classes via
 // .st-card:has(.st-card-open:hover/:focus-visible), not JS state, so the
 // grid no longer rerenders a tile on every pointer move.
-export function CatalogCard({ item, installed, updateChecks = {}, onPick, onUpdate, onOpenInstalled, onRateApp, onUninstall, pickOpensApp = false, onRetryInstalled, busy, busyActionKind, blocked, error, onRetryError = null, onReviewUpdate, onAskAgentError, askingAgentAboutError = false, token, installedUnavailable = false, setupCompletions = {}, systemSetupReady = false, layout = 'grid', updateStage = null, showRatingCount = false, listNote = '', lifecycleState, libraryRoute, onOpenLibraryRoute, byline = '' }) {
+export function CatalogCard({ item, installed, updateChecks = {}, onPick, onUpdate, onOpenInstalled, onRateApp, onUninstall, pickOpensApp = false, onRetryInstalled, busy, busyActionKind, blocked, error, onRetryError = null, onReviewUpdate, onAskAgentError, askingAgentAboutError = false, token, installedUnavailable = false, setupCompletions = {}, systemSetupReady = false, layout = 'grid', updateStage = null, showRatingCount = false, listNote = '', lifecycleState, libraryRoute, onOpenLibraryRoute, update = null }) {
   const m = item.manifest
 
   if (!m) {
@@ -207,7 +208,7 @@ export function CatalogCard({ item, installed, updateChecks = {}, onPick, onUpda
   // Routine lifecycle state is already carried by the one action and the
   // installed badge. Keep text only when it tells the owner about an actual
   // problem that the icon alone cannot explain.
-  const showLifecycleStatus = ['unavailable', 'conflict', 'rejected', 'unverified'].includes(lifecycle.key)
+  const showLifecycleStatus = ['unavailable', 'rejected', 'unverified'].includes(lifecycle.key)
   const onCardAction = primary.run
 
   // The subtle hover/focus lift (translate + accent shadow/border) rides
@@ -233,7 +234,7 @@ export function CatalogCard({ item, installed, updateChecks = {}, onPick, onUpda
   const description = catalogCardDescription(item, Infinity).replace(/\s+(?:\.\.\.|…)$/, '…')
   // Library rows explain their maintenance state.
   const installedRow = libraryRow && (listNote === 'installed' || !listNote)
-  const showsUpdateInfo = libraryRow && ['update', 'needs'].includes(listNote)
+  const showsUpdateInfo = libraryRow && listNote === 'needs'
     && (lifecycle.hasUpdate || lifecycle.key === 'conflict')
   const needsReason = libraryRow ? needsYouReason(lifecycle) : ''
   // Recently updated rows say when.
@@ -291,12 +292,11 @@ export function CatalogCard({ item, installed, updateChecks = {}, onPick, onUpda
       {libraryRow ? (
         <>
           <div className="st-card-byline">
-            <span className="st-card-publisher">{byline || catalogPublisher(item)}</span>
+            <span className="st-card-publisher">{catalogPublisher(item)}</span>
             {m.embeds_agent ? <AgentBadge /> : null}
           </div>
           {showsUpdateInfo ? (
-            <UpdateSummary item={item} lifecycle={lifecycle} check={updateChecks[storeInstalled?.id]} token={token}
-              readHistory={listNote === 'update'} stateNote={listNote === 'needs' ? needsReason : updateStage ? libraryStatus : ''} />
+            <UpdateSummary lifecycle={lifecycle} check={updateChecks[storeInstalled?.id]} note={needsReason} />
           ) : installedRow ? (
             <div className="st-card-desc st-lib-status">{libraryRoute ? <LibraryStatus route={libraryRoute} updateStage={updateStage} /> : libraryStatus}</div>
           ) : listNote === 'needs' ? (
@@ -309,18 +309,18 @@ export function CatalogCard({ item, installed, updateChecks = {}, onPick, onUpda
             <div className="st-card-desc"><span className="st-card-when">{updatedLabel}</span>{description ? ` · ${description}` : null}</div>
           ) : description ? <div className="st-card-desc">{description}</div> : null}
           {(layout === 'compact' || layout === 'row') ? (
-            <CardByline item={item} showRatingCount={showRatingCount} state={lifecycle.cardVariant === 'installed' ? 'installed' : ''} publisher={byline} />
+            <CardByline item={item} showRatingCount={showRatingCount} state={lifecycle.cardVariant === 'installed' ? 'installed' : ''} />
           ) : null}
         </>
       )}
       {/* A browse row opens the app page, which owns the one Get button; a
           ready installed app launches from its Library row. Maintenance
           actions stay, and Library rows keep their More menu. */}
-      {layout === 'compact' || (!showAction && !showSetupAction && !pickOpensApp) ? null : (
+      {layout === 'compact' || (!showAction && !showSetupAction && !pickOpensApp && !update) ? null : (
       <div className="st-card-status-row">
         {showSetupAction ? (
           <button type="button" className="st-card-action st-lib-action" data-tone="secondary" data-focus-return={`setup:${item.id}`} onClick={() => onPick(item)} aria-label={`Finish setup for ${m.name}`}>Finish</button>
-        ) : showAction ? <button
+        ) : update ? <UpdateButton name={name} {...update} /> : showAction ? <button
           type="button"
           className={libraryRow ? `${cardActionClass} st-lib-action` : cardActionClass}
           data-tone="primary"
@@ -348,6 +348,7 @@ export function CatalogCard({ item, installed, updateChecks = {}, onPick, onUpda
         ) : null}
       </div>
       )}
+      {update ? <UpdateNote name={name} {...update} /> : null}
       {error ? (
         <div className="st-card-inline-error" role="alert">
           <div className="st-card-inline-error-text">{error}</div>
@@ -368,7 +369,7 @@ export function CatalogCard({ item, installed, updateChecks = {}, onPick, onUpda
               onClick={() => onAskAgentError(item, error)}
               disabled={askingAgentAboutError}
             >
-              {askingAgentAboutError ? 'Opening agent…' : 'Ask agent'}
+              {askingAgentAboutError ? 'Starting…' : 'Let Möbius fix it'}
             </button>
           ) : null}
         </div>
@@ -382,9 +383,8 @@ function AgentBadge() {
 }
 
 // One quiet line under a row: the app's category, its rating and installs when
-// there are real numbers, whether it is installed, and who publishes it
-// (`publisher` names it instead, e.g. "Shared by @login" for a shared app).
-function CardByline({ item, state = '', showRatingCount, publisher = '' }) {
+// there are real numbers, whether it is installed, and who publishes it.
+function CardByline({ item, state = '', showRatingCount }) {
   const category = storeCategory(catalogCategory(item))
   const feedback = communityFeedbackOf(item)
   const count = feedback?.rating_count || 0
@@ -401,34 +401,16 @@ function CardByline({ item, state = '', showRatingCount, publisher = '' }) {
       ) : null}
       {installsLabel(item) ? <span className="st-card-installs">{installsLabel(item)}</span> : null}
       {state === 'installed' ? <span className="st-card-installed">Installed</span>
-        : <span className="st-card-publisher">{publisher || catalogPublisher(item)}</span>}
+        : <span className="st-card-publisher">{catalogPublisher(item)}</span>}
     </div>
   )
 }
 
 // Update-check reports version labels but not the candidate commit or access
-// diff. Public branch history is a hint, not part of the approval contract.
-function UpdateSummary({ item, lifecycle, check, token, readHistory, stateNote }) {
-  const from = lifecycle.installedVersion || check?.localVersion
-  const to = check?.upstreamVersion
-  // Pending conflict/replay receipts point to the offered commit, not the
-  // installed base. Don't use that revision as the start of a history read.
-  const since = check?.installedSourceRevision || lifecycle.installedApp?.upstream_commit
-  const revision = check?.candidateSourceDigest || check?.checkedAt || to || ''
-  const canRead = readHistory && item.manifest_url && since
-    && (!check?.pendingUpdateState || check.pendingUpdateState === 'none')
-  const key = canRead ? `${item.manifest_url}|${since}|${revision}` : null
-  const [history, setHistory] = useState(null)
-  useEffect(() => {
-    if (!key) return undefined
-    let live = true
-    fetchRecentChanges({ manifestUrl: item.manifest_url, sinceCommit: since, cacheRevision: revision, token, limit: 1 })
-      .then(result => { if (live) setHistory({ key, change: result?.items?.[0]?.text, sourceDate: result?.sourceDate }) })
-    return () => { live = false }
-  }, [key, item.manifest_url, since, revision, token])
-  const current = key && history?.key === key ? history : null
-  return <LibraryUpdateInfo from={from} to={to} sourceDate={current?.sourceDate}
-    note={stateNote || current?.change || ''}
+// diff; the review in Updates shows both.
+function UpdateSummary({ lifecycle, check, note }) {
+  return <LibraryUpdateInfo from={lifecycle.installedVersion || check?.localVersion} to={check?.upstreamVersion}
+    note={note}
     accessChange={lifecycle.key === 'conflict' ? null : check?.accessChange}
     showAccess={lifecycle.key !== 'conflict'} />
 }

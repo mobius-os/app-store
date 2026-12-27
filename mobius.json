@@ -49,6 +49,7 @@
     "api.js",
     "ui/nearView.js",
     "ui/phoneChrome.js",
+    "ui/glide.js",
     "ui/IconBox.jsx",
     "ui/StoreImage.jsx",
     "ui/CapabilityContract.jsx",

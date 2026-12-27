@@ -722,12 +722,12 @@ test('a Library tab cancels a pending restored detail before switching tabs', as
   })
   try {
     await until(() => signal)
-    const libraryTab = view.dom.window.document.querySelector('[data-library-tab="needs"]')
+    const libraryTab = view.dom.window.document.querySelector('[data-library-tab="update"]')
     assert.ok(libraryTab)
     await act(async () => libraryTab.click())
     assert.equal(signal.aborted, true)
     await act(async () => lookup.resolve(json(communityRow)))
-    assert.equal(nav.reports.at(-1).category, 'needs')
+    assert.equal(nav.reports.at(-1).category, 'update')
     assert.equal(nav.reports.at(-1).detail, null)
     assert.deepEqual(nav.opened, [])
   } finally { await view.close() }
@@ -920,107 +920,40 @@ test('a creator portfolio keeps its Games filter across app details and host Bac
   } finally { await view.close() }
 })
 
-test('Jump back in wraps in both directions and opens only the centered cover', async () => {
-  const view = await mountStore(fakeNav({ tab: 'library', category: 'home' }), path => {
-    if (path === '/api/apps/') return json([
-      { ...routedInstalled[0], last_opened_at: '2026-03-10T10:00:00Z' },
-      { ...routedInstalled[1], last_opened_at: '2026-03-10T11:00:00Z' },
-    ])
-    return undefined
-  })
-  const window = view.dom.window
-  const parent = window.parent
-  try {
-    const doc = window.document
-    const rail = () => doc.querySelector('[aria-label="Recent apps"]')
-    await until(rail, 'recent app coverflow')
-    const covers = rail().children
-    Object.defineProperty(rail(), 'clientWidth', { value: 300 })
-    Array.from(covers).forEach((cover, i) => Object.defineProperties(cover, {
-      offsetLeft: { value: 50 + i * 210 }, offsetWidth: { value: 200 },
-    }))
-    rail().scrollLeft = 420
-    const currentCover = () => rail().querySelector('[aria-current="true"]')
-    const button = direction => doc.querySelector(`[aria-label="${direction} recent app"]`)
-    const lastOpened = () => doc.getElementById('st-lib-last-opened')?.closest('button')?.getAttribute('aria-label')
-    assert.equal(currentCover().getAttribute('aria-label'), 'Open Maps')
-    assert.equal(lastOpened(), 'Open Maps')
-    assert.equal(rail().querySelectorAll('.st-lib-cover-open:not([aria-hidden])').length, 1, 'copies are not exposed as repeated controls')
-    assert.equal(!!doc.querySelector('.st-lib-cover-footer'), false)
-
-    await act(async () => button('Previous').click())
-    assert.equal(currentCover().getAttribute('aria-label'), 'Open Voice', 'Previous wraps from newest to oldest')
-    assert.equal(lastOpened(), 'Open Maps')
-    await act(async () => rail().dispatchEvent(new window.Event('scrollend')))
-    assert.equal(rail().scrollLeft, 630, 'settling puts the same cover back in the middle copy')
-    assert.equal(currentCover().getAttribute('aria-label'), 'Open Voice')
-    await act(async () => button('Next').click())
-    assert.equal(currentCover().getAttribute('aria-label'), 'Open Maps', 'Next wraps from oldest to newest')
-    await act(async () => rail().dispatchEvent(new window.Event('scrollend')))
-    assert.equal(rail().scrollLeft, 420)
-
-    await act(async () => {
-      rail().scrollLeft = 210
-      rail().dispatchEvent(new window.Event('scroll'))
-      rail().dispatchEvent(new window.Event('scrollend'))
-    })
-    assert.equal(currentCover().getAttribute('aria-label'), 'Open Voice', 'native scrolling can cross the wrap')
-    assert.equal(rail().scrollLeft, 630)
-
-    const opens = []
-    window.parent = { postMessage: message => { if (message.type === 'moebius:open-app') opens.push(message.appId) } }
-    await act(async () => covers[2].querySelector('.st-lib-cover-open').click())
-    assert.deepEqual(opens, [], 'selecting an adjacent cover never opens it')
-    assert.equal(currentCover().getAttribute('aria-label'), 'Open Maps')
-    await act(async () => currentCover().click())
-    assert.deepEqual(opens, [12])
-    currentCover().focus()
-    await act(async () => currentCover().dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })))
-    assert.equal(currentCover().getAttribute('aria-label'), 'Open Voice')
-    assert.equal(doc.activeElement?.getAttribute('aria-label'), 'Open Voice')
-    window.parent = parent
-
-    await act(async () => doc.querySelector('[data-library-tab="installed"]').click())
-    await act(async () => doc.querySelector('[data-lib-capsule="voice"]').click())
-    assert.equal(doc.querySelector('.st-lib-app .st-dh-name')?.textContent, 'Voice')
-    assert.equal(!!doc.querySelector('.st-scroll.is-library > .st-pagehead'), false, 'the nested app page does not reserve a second title row')
-    await act(async () => doc.querySelector('.st-lib-app .st-backlink').click())
-    assert.equal(doc.querySelector('.st-scroll.is-library > .st-pagehead h1')?.textContent, 'Library')
-  } finally { window.parent = parent; await view.close() }
-})
-
-test('a carousel Update badge opens and flashes the matching Updates row without launching the app', async () => {
-  const nav = fakeNav({ tab: 'library', category: 'home' }, { delayed: true })
+test('Library opens on the last opened app, lists the rest, and reaches each app page from its menu', async () => {
   const respond = routedResponses()
-  const view = await mountStore(nav, (path, options) => {
+  const view = await mountStore(fakeNav({ tab: 'library', category: 'home' }), (path, options) => {
     if (path === '/api/apps/') return json([
       { ...routedInstalled[0], last_opened_at: '2026-03-10T10:00:00Z' },
       { ...routedInstalled[1], last_opened_at: '2026-03-10T11:00:00Z' },
     ])
+    if (path.startsWith('/api/apps/12/update-check')) return json({ update_available: false, pending_update_state: 'none' })
     return respond(path, options)
   })
   const window = view.dom.window
   const parent = window.parent
   try {
     const doc = window.document
-    const rail = () => doc.querySelector('[aria-label="Recent apps"]')
-    await until(rail, 'recent app coverflow')
-    const center = rail().querySelector('[aria-current="true"]')
-    const side = center.closest('.st-lib-cover').nextElementSibling
-    const badge = side.querySelector('button[aria-label^="Voice — New Update Ready"]')
-    assert.ok(badge, 'the side cover has a separately clickable Update badge')
-    assert.equal(badge.closest('.st-lib-cover-open'), null, 'the badge is not inside the launch button')
-    const launches = []
-    window.parent = { postMessage: message => { if (message.type === 'moebius:open-app') launches.push(message.appId) } }
-    await act(async () => badge.click())
-    const route = nav.entries.at(-1)
-    assert.equal(route?.label, 'app-store-library-highlight')
-    assert.equal(selectedLibraryTab(doc), 'home', 'the Store waits for host ownership')
-    await act(async () => route.own())
-    await until(() => highlighted(doc) === 'voice', 'Voice highlighted in Library')
-    assert.equal(selectedLibraryTab(doc), 'update')
-    assert.equal(doc.activeElement.dataset.libraryItem, 'voice')
-    assert.deepEqual(launches, [], 'pressing the badge never opens an installed app')
+    const hero = () => doc.querySelector('.st-lib-hero')
+    await until(hero, 'the last opened app')
+    assert.match(hero().textContent, /Last opened[\s\S]*Maps/)
+    const rows = () => [...doc.querySelectorAll('[data-lib-app]')]
+    await until(() => /Update ready/.test(rows()[0]?.textContent), 'the waiting update')
+    assert.deepEqual(rows().map(row => row.dataset.libApp), ['voice'], 'the cover is not repeated in the list while it is up to date')
+
+    const opens = []
+    window.parent = { postMessage: message => { if (message.type === 'moebius:open-app') opens.push(message.appId) } }
+    await act(async () => hero().querySelector('button[aria-label="Open Maps"]').click())
+    await act(async () => rows()[0].querySelector('.st-lib-row-open').click())
+    assert.deepEqual(opens, [12, 11], 'a tap opens the app, also while its update waits')
+    window.parent = parent
+
+    await act(async () => rows()[0].querySelector('.st-rowmenu-btn').click())
+    await act(async () => doc.querySelector('[aria-label="Voice page in Library"]').click())
+    assert.equal(doc.querySelector('.st-lib-app .st-dh-name')?.textContent, 'Voice')
+    assert.ok(!hero(), 'the app page has no cover of another app')
+    await act(async () => doc.querySelector('.st-lib-app .st-backlink').click())
+    assert.ok(hero())
   } finally { window.parent = parent; await view.close() }
 })
 
@@ -1096,10 +1029,6 @@ test('a personal collection adds installed apps and games together without losin
     ]])
     assert.deepEqual([...doc.querySelectorAll('[data-lib-capsule]')].map(item => item.dataset.libCapsule), saved[0].items)
 
-    await act(async () => doc.querySelector('.st-lib-collection .st-backlink').click())
-    await openCollection('Action')
-    assert.equal(namedButton('Add apps'), undefined, 'suggested collections cannot be edited')
-
     await view.close()
     view = await mountLibrary()
     doc = view.dom.window.document
@@ -1132,7 +1061,7 @@ test('Library › Your apps is where Publish starts, without submitting anything
     assert.equal(nav.reports.at(-1).category, 'yours')
     const publish = [...doc.querySelectorAll('button')].find(b => b.textContent.trim() === 'Publish an app')
     assert.ok(publish, 'publishing is reachable from Your apps')
-    assert.match(publish.closest('.st-libbar').textContent, /published apps? · Manage your listings/)
+    assert.match(publish.closest('.st-libbar').textContent, /^\d+ published apps?Publish an app$/)
     assert.doesNotMatch(doc.querySelector('#st-library-panel').textContent, /Apps you publish to the Store/)
     await act(async () => publish.click())
     assert.match(doc.querySelector('.st-publish-heading')?.textContent || '', /Publish an app/)
@@ -1181,7 +1110,7 @@ test('a category replaces the tab title, and pressing the current tab returns to
   const view = await mountStore(nav)
   try {
     const doc = view.dom.window.document
-    const titles = () => [...doc.querySelectorAll('.st-pagehead-title')].map(h => h.textContent.trim())
+    const titles = () => [...doc.querySelectorAll('#st-tabpanel h1')].map(h => h.textContent.trim())
     await until(() => nav.reports.length > 0)
     assert.equal(nav.reports.at(-1).category, 'productivity')
     assert.ok(!titles().includes('Apps'), `the category heading replaces the tab title: ${titles()}`)
@@ -1316,23 +1245,36 @@ const routedInstalled = [
     source_manifest: { id: 'maps', url: 'https://raw.githubusercontent.com/mobius-os/app-maps/main/mobius.json' } },
 ]
 
-function routedResponses({ conflict = false, mapsConflict = false, picked = [] } = {}) {
+// Contribute's connection step is unfinished until its account is connected.
+const setupInstalled = { id: 13, slug: 'contribute', name: 'Contribute', version: '2.0.0',
+  source_manifest: { id: 'contribute', url: 'https://raw.githubusercontent.com/mobius-os/app-contribute/main/mobius.json' } }
+
+function routedResponses({ conflict = false, setup = false, rejected = [], picked = [] } = {}) {
   return (path, options) => {
-    if (path === '/api/apps/') return json(routedInstalled)
+    if (path === '/api/apps/') return json(setup ? [...routedInstalled, setupInstalled] : routedInstalled)
+    if (path.startsWith('/api/apps/13/update-check')) return json({ update_available: false, pending_update_state: 'none' })
+    const refused = path.match(/^\/api\/apps\/(\d+)\/update-check/)?.[1]
+    if (rejected.includes(Number(refused))) return json({ update_available: null, pending_update_state: 'none',
+      candidate_rejected: { code: 'repository_moved', message: 'It moved to another repository.' } })
     if (path.startsWith('/api/apps/11/update-check')) return json({
       update_available: true, upstream_version: '2.0.0',
       pending_update_state: conflict ? 'needs_resolution' : 'none',
     })
     if (path.startsWith('/api/apps/12/update-check')) return json({
       update_available: true, upstream_version: '2.0.0',
-      pending_update_state: mapsConflict ? 'needs_resolution' : 'none',
+      pending_update_state: 'none',
     })
     if (options.method === 'POST' && /install|conflict-resolver|update-batches/.test(path)) picked.push(path)
     return undefined
   }
 }
 
-const selectedLibraryTab = doc => doc.querySelector('[data-library-tab][aria-selected="true"]')?.dataset.libraryTab
+// Needs you is a place under the Apps tab, named by its own heading.
+const selectedLibraryTab = doc => {
+  const tab = doc.querySelector('[data-library-tab][aria-selected="true"]')?.dataset.libraryTab
+  const heading = [...doc.querySelectorAll('#st-library-panel h2')].some(node => node.textContent === 'Needs you')
+  return tab === 'home' && heading ? 'needs' : tab
+}
 const highlighted = doc => doc.querySelector('[data-library-highlight]')?.dataset.libraryItem
 
 test('browsing shows no update line: an update-only app looks like any installed app and opens its page', async () => {
@@ -1352,7 +1294,7 @@ test('browsing shows no update line: an update-only app looks like any installed
 test('discovery attention status waits for host ownership and restores search on Back', async () => {
   const nav = fakeNav({ tab: 'browse', query: 'Voice' }, { delayed: true })
   const writes = []
-  const view = await mountStore(nav, routedResponses({ conflict: true, picked: writes }))
+  const view = await mountStore(nav, routedResponses({ rejected: [11], picked: writes }))
   try {
     const doc = view.dom.window.document
     doc.hasFocus = () => true
@@ -1383,22 +1325,43 @@ test('discovery attention status waits for host ownership and restores search on
 })
 
 test('detail maintenance is a status link; Back returns to the same app page', async () => {
-  const nav = fakeNav({ tab: 'browse', detail: 'voice' })
-  const view = await mountStore(nav, routedResponses({ conflict: true }))
+  const nav = fakeNav({ tab: 'browse', detail: 'contribute' })
+  const view = await mountStore(nav, routedResponses({ setup: true }))
   try {
     const doc = view.dom.window.document
     const status = () => doc.querySelector('a.st-detail-status-link')
-    await until(status, 'Voice detail attention status')
+    await until(status, 'Contribute detail attention status')
     assert.equal(status().textContent, 'Needs your attention')
-    assert.equal(doc.querySelector('.st-dh-acts button.is-primary'), null)
     await act(async () => status().click())
     assert.equal(selectedLibraryTab(doc), 'needs')
-    assert.equal(highlighted(doc), 'voice')
+    assert.equal(highlighted(doc), 'contribute')
     assert.equal(nav.entries[0].closed, false, 'the detail entry remains beneath Library')
     await act(async () => doc.querySelector('.st-library-back').click())
-    assert.equal(doc.querySelector('#st-detail-name')?.textContent, 'Voice')
-    assert.equal(nav.reports.at(-1).detail, 'voice')
+    assert.equal(doc.querySelector('#st-detail-name')?.textContent, 'Contribute')
+    assert.equal(nav.reports.at(-1).detail, 'contribute')
     assert.equal(nav.reports.at(-1).highlight, undefined)
+  } finally { await view.close() }
+})
+
+test('an app page updates in place: its own button, no link away and no other page', async () => {
+  const nav = fakeNav({ tab: 'browse', detail: 'voice' })
+  const starts = []
+  const respond = routedResponses({ conflict: true })
+  const view = await mountStore(nav, (path, options) => {
+    if (path === '/api/apps/conflict-resolver-batch') { starts.push(JSON.parse(options.body)); return json({ chat_id: 'resolver', started: true }) }
+    return respond(path, options)
+  })
+  try {
+    const doc = view.dom.window.document
+    const button = () => doc.querySelector('.st-dh-acts .st-up-pill')
+    await until(button, 'Voice update button')
+    assert.equal(doc.querySelector('.st-dh-acts button.is-primary').textContent, 'Open', 'the app still opens while its update waits')
+    assert.equal(doc.querySelector('a.st-detail-status-link'), null)
+    await act(async () => button().click())
+    await until(() => /Möbius is working on it/.test(doc.querySelector('.st-dh').textContent), 'Möbius took over')
+    assert.deepEqual(starts, [{ app_ids: [11], resolution_policy: 'preserve_local' }])
+    assert.equal(doc.querySelector('#st-detail-name')?.textContent, 'Voice', 'the page never changed')
+    assert.equal(nav.reports.at(-1).detail, 'voice')
   } finally { await view.close() }
 })
 
@@ -1415,7 +1378,7 @@ test('an inbound highlight and its saved location land on the exact current row'
 
   // The app may need to switch to the attention tab if the check changed
   // while the frame was gone. Its row key, not its old index, is restored.
-  const restored = await mountStore(fakeNav(saved), routedResponses({ conflict: true }))
+  const restored = await mountStore(fakeNav(saved), routedResponses({ rejected: [11] }))
   try {
     const doc = restored.dom.window.document
     await until(() => highlighted(doc) === 'voice', 'restored highlight')
@@ -1447,7 +1410,7 @@ test('Spotlight keeps Explore for an update-only app', async () => {
 
 test('Spotlight replaces Explore with clickable attention text and Back restores the selected slide', async () => {
   const nav = fakeNav({ tab: 'browse' })
-  const view = await mountStore(nav, routedResponses({ mapsConflict: true }))
+  const view = await mountStore(nav, routedResponses({ rejected: [12] }))
   try {
     const doc = view.dom.window.document
     await until(() => doc.querySelector('.st-spotlight-pagination button[aria-label^="Show Maps"]'), 'Spotlight pagination')
@@ -1466,8 +1429,8 @@ test('Spotlight replaces Explore with clickable attention text and Back restores
 })
 
 test('host Back cancels a Library highlight that still awaits ownership', async () => {
-  const nav = fakeNav({ tab: 'browse', detail: 'voice' }, { delayed: true })
-  const view = await mountStore(nav, routedResponses())
+  const nav = fakeNav({ tab: 'browse', detail: 'contribute' }, { delayed: true })
+  const view = await mountStore(nav, routedResponses({ setup: true }))
   try {
     const doc = view.dom.window.document
     await until(() => nav.entries.length === 1)

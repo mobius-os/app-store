@@ -1,6 +1,6 @@
 // Use the same row membership as Library, not a second interpretation of
 // the update check. One installed source can have more than one listing.
-export function libraryRoutesFor(attention, updates, lifecycleById, { appId, selfTab } = {}) {
+export function libraryRoutesFor(attention, updates, lifecycleById, { appId, selfWaits = false } = {}) {
   const byItem = new Map()
   const byInstalled = new Map()
   const add = (itemId, installedId, category) => {
@@ -14,7 +14,7 @@ export function libraryRoutesFor(attention, updates, lifecycleById, { appId, sel
       if (item.manifest) add(item.id, lifecycleById.get(item.id)?.installedApp?.id, category)
     }
   }
-  if (selfTab) add('store', appId, selfTab)
+  if (selfWaits) add('store', appId, 'update')
   return itemId => {
     const installedId = lifecycleById.get(itemId)?.installedApp?.id
     // Prefer installed identity, even when the exact listing is in both

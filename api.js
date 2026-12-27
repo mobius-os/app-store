@@ -532,6 +532,16 @@ export async function loadInstalledApps(token, opts = {}) {
 // and notify-updates.py's socket inactivity timeout; neither is a total deadline.
 export const UPDATE_CHECK_DEADLINE_MS = 120_000
 
+// The chat fitting a blocked update. A Möbius without `handoff` says less.
+function resolverState({ chat_id: chatId, handoff, running, awaiting_owner: awaiting, needs_owner: needs }) {
+  // `handoff` says what moves the chat next. "automatic" goes on by itself;
+  // anything else that neither runs nor asks waits until the owner opens it:
+  // paused at a limit, a question set aside, or ended without the update.
+  const working = handoff ? ['working', 'automatic'].includes(handoff) : !!running
+  const asking = !!(needs ?? awaiting)
+  return { chatId, running: working, asking, paused: !!handoff && !working && !asking }
+}
+
 // GET /api/apps/{id}/update-check — the backend's git-native "does the app
 // repo's actual content differ from the recorded upstream?" probe. It is
 // authoritative over the client-side semver compare precisely because it
@@ -578,6 +588,11 @@ export async function fetchUpdateCheck(appId, token, candidateManifestUrl = '') 
       // "removed": the app's private source no longer lets this owner read
       // it (its sharer removed them or stopped sharing). Updates stop there.
       ...(body?.source_access === 'removed' ? { sourceAccess: 'removed' } : {}),
+      // The chat fitting a blocked update, live now. A Möbius that predates it
+      // says nothing.
+      ...(typeof body?.resolver?.chat_id === 'string' ? {
+        resolver: resolverState(body.resolver),
+      } : {}),
     }
   } catch {
     return null
@@ -1072,7 +1087,7 @@ export async function watchUpdateBatch(id, token, onSnapshot, { signal } = {}) {
   }
 }
 
-export async function createAppChat(title, token, { ownerVisible = false, agent = null, archiveOnGoalComplete = false } = {}) {
+export async function createAppChat(title, token, { ownerVisible = false, agent = null, archiveOnGoalComplete = false, scope = '' } = {}) {
   const res = await fetch('/api/app-chats', {
     method: 'POST',
     headers: {
@@ -1082,6 +1097,7 @@ export async function createAppChat(title, token, { ownerVisible = false, agent 
     body: JSON.stringify({
       title, owner_visible: ownerVisible, ...(agent || {}),
       ...(archiveOnGoalComplete ? { archive_on_goal_complete: true } : {}),
+      ...(scope ? { scope } : {}),
     }),
   })
   return await readJsonOrThrow(res, 'Could not create review chat')
@@ -1092,7 +1108,7 @@ export async function createAppChat(title, token, { ownerVisible = false, agent 
 // first turn in the same step, so two panes or devices asking at once still
 // reach one agent. A chat that already started gets `followUp` instead.
 // Deleting the chat releases the scope; the Store never cancels one.
-export async function sendToScopedAgentChat(token, { title, scope, scopeLabel, first, followUp }) {
+export async function sendToScopedAgentChat(token, { title, scope, scopeLabel, first, followUp, archiveOnGoalComplete = false }) {
   const res = await fetch('/api/app-chats/start', {
     method: 'POST',
     headers: {
@@ -1101,6 +1117,7 @@ export async function sendToScopedAgentChat(token, { title, scope, scopeLabel, f
     },
     body: JSON.stringify({
       title, scope, ...(scopeLabel ? { scope_label: scopeLabel } : {}), owner_visible: true, content: first,
+      ...(archiveOnGoalComplete ? { archive_on_goal_complete: true } : {}),
     }),
   })
   if (!res.ok) {
@@ -1119,7 +1136,8 @@ export async function sendToScopedAgentChat(token, { title, scope, scopeLabel, f
 }
 
 // The Store's newest chat in one scope (most recent first from the server),
-// with whether its agent is working now or waiting for the owner; null when
+// with whether its agent is working now, waits for the owner, and still asks
+// them (not a question they set aside); null when
 // there is none. Rows are matched by their own scope: a Möbius that predates
 // scoped chats ignores the filter, and following an unrelated chat would show
 // another agent's progress on this listing.
@@ -1129,7 +1147,7 @@ export async function latestScopedAppChat(scope, token) {
   })
   const rows = await readJsonOrThrow(res, 'Could not read the agent chat')
   const chat = Array.isArray(rows) ? rows.find((row) => row?.scope === scope) : null
-  return chat?.id ? { id: chat.id, running: !!chat.running, awaitingOwner: !!chat.awaiting_owner } : null
+  return chat?.id ? { id: chat.id, running: !!chat.running, awaitingOwner: !!chat.awaiting_owner, needsOwner: !!(chat.needs_owner ?? chat.awaiting_owner) } : null
 }
 
 export async function seedChatMessage(chatId, content, token) {
@@ -1146,9 +1164,11 @@ export async function seedChatMessage(chatId, content, token) {
   }
 }
 
-export function openChat(chatId) {
+// `preview` reads the chat beside the Store (over it on a phone) instead of
+// leaving for it; its own "Open chat" goes there.
+export function openChat(chatId, { preview = false } = {}) {
   window.parent.postMessage(
-    { type: 'moebius:open-chat', chatId },
+    { type: 'moebius:open-chat', chatId, ...(preview ? { preview: true } : {}) },
     window.location.origin,
   )
 }

@@ -10,7 +10,6 @@ import {
 import { CategoryIcon, CategorySort } from './CategoryBrowse.jsx'
 import { CategoryList, CreatorStorefront, FeatureCard, RowShelf, SectionHead, TabbedShelf, hasFeatureArt } from './StoreSections.jsx'
 import { Spotlight, listingFor } from './Spotlight.jsx'
-import { SelfUpdateRow } from './SelfUpdate.jsx'
 
 // Editorial shelves appear only with enough apps to be a real selection.
 const MIN_SHELF_APPS = 3
@@ -46,10 +45,8 @@ function itemManifestId(item) {
 
 export function CatalogList({
   appId,
-  selfUpdate = null,
   libraryTab = null,
   libraryGroups = null,
-  sameAccessAction = null,
   categoryBackLabel = null,
   items,
   installed,
@@ -68,7 +65,6 @@ export function CatalogList({
   // Apps a server update batch is applying right now.
   updatingItemIds = [],
   busyActionKind,
-  checkingUpdateItemId = null,
   errors,
   errorRetries,
   onAskAgentError,
@@ -102,9 +98,9 @@ export function CatalogList({
   layout = 'grid',
   savedItems = [],
   savedStatus = 'ready',
-  // A Library row's own byline, when it has one ("Shared by @login").
-  bylineFor = null,
   updateStages = {},
+  // One app's update, run where its button is (see UpdateReviewModal.jsx).
+  updateFor,
   searchQuery = '',
   allItems = [],
   creatorFilter = { name: '', value: 'all' },
@@ -173,13 +169,11 @@ export function CatalogList({
       onUninstall={onUninstall}
       pickOpensApp={pickOpensApp}
       onRetryInstalled={onRetryInstalled}
-      busy={busyItemId === item.id || checkingUpdateItemId === item.id || updatingItemIds.includes(item.id)}
+      busy={busyItemId === item.id || updatingItemIds.includes(item.id)}
       busyActionKind={busyItemId === item.id
         ? busyActionKind
-        : checkingUpdateItemId === item.id ? 'checking_update'
-          : updatingItemIds.includes(item.id) ? 'update' : null}
-      blocked={(busy && busyItemId !== item.id) ||
-        (checkingUpdateItemId !== null && checkingUpdateItemId !== item.id)}
+        : updatingItemIds.includes(item.id) ? 'update' : null}
+      blocked={busy && busyItemId !== item.id}
       error={errors?.[item.id]}
       onRetryError={errorRetries?.[item.id] || null}
       onAskAgentError={onAskAgentError}
@@ -191,18 +185,17 @@ export function CatalogList({
       systemSetupReady={systemSetupReady}
       layout={cardLayout}
       updateStage={updateStages[item.id] || null}
-      byline={bylineFor?.(item) || ''}
+      update={cardLayout === 'list' ? updateFor?.(item) || null : null}
     />
   )
   // Every featured card and row shares the same action wiring as CatalogCard.
   const actionPropsFor = (item) => ({
     installed, updateChecks, installedUnavailable, setupCompletions, systemSetupReady,
     onOpenInstalled, onReviewUpdate, onRetryInstalled, onUpdate,
-    busy: busyItemId === item.id || checkingUpdateItemId === item.id || updatingItemIds.includes(item.id),
-    blocked: (busy && busyItemId !== item.id) || (checkingUpdateItemId !== null && checkingUpdateItemId !== item.id),
+    busy: busyItemId === item.id || updatingItemIds.includes(item.id),
+    blocked: busy && busyItemId !== item.id,
     busyActionKind: busyItemId === item.id ? busyActionKind
-      : checkingUpdateItemId === item.id ? 'checking_update'
-        : updatingItemIds.includes(item.id) ? 'update' : null,
+      : updatingItemIds.includes(item.id) ? 'update' : null,
     updateStage: updateStages[item.id] || null,
   })
   const row = (item) => renderCard(item, 'row')
@@ -224,14 +217,11 @@ export function CatalogList({
     const groups = libraryGroups || libraryCollections(items, lifecycleById)
     const groupItems = (id) => groups.find((group) => group.id === id)?.items || []
     const tab = libraryTab || 'installed'
-    const selfHere = selfUpdate?.pending
     const listed = tab === 'needs' ? groupItems('attention')
-      : tab === 'update' ? groupItems('updates')
-        : tab === 'saved' ? []
-          : [...items].sort((a, b) => (a.manifest?.name || a.name || a.id).localeCompare(b.manifest?.name || b.name || b.id))
+      : tab === 'saved' ? []
+        : [...items].sort((a, b) => (a.manifest?.name || a.name || a.id).localeCompare(b.manifest?.name || b.name || b.id))
     const EMPTY = {
       needs: ['Nothing needs you', 'No apps are waiting for setup, a retry, or an update fix.'],
-      update: ['You’re all set', 'Every app is up to date. If an update needs you first, it’s under Needs you.'],
       // Saved community apps appear once their listings have loaded.
       saved: savedStatus === 'loading'
         ? ['Finding your saved apps', 'They show here as soon as the Store’s listings load.']
@@ -248,7 +238,7 @@ export function CatalogList({
         </div>
       )
     }
-    if (!listed.length && !selfHere) {
+    if (!listed.length) {
       const [title, text] = EMPTY[tab]
       return (
         <div className={`st-libpane is-${tab}`}>
@@ -256,59 +246,20 @@ export function CatalogList({
         </div>
       )
     }
-    if (tab === 'update') {
-      // Updates split by what they would change to the app's access. Only a
-      // verified "unchanged" counts as same access; a change that does not
-      // widen, or a check that could not compare, gets its own honest group.
-      const ACCESS_GROUPS = [
-        ['widens', 'Asks for more access'],
-        ['changed', 'Changes access'],
-        ['unchanged', 'Same access as now'],
-        ['unknown', 'Access not checked'],
-      ]
-      const kindOf = (change) => (['widens', 'changed', 'unchanged'].includes(change) ? change : 'unknown')
-      const accessOf = (item) => {
-        const installedId = lifecycleById.get(item.id)?.installedApp?.id
-        return kindOf(installedId != null ? updateChecks?.[installedId]?.accessChange : null)
-      }
-      const selfKind = selfHere ? kindOf(selfUpdate.accessChange) : null
-      const groupsByAccess = ACCESS_GROUPS
-        .map(([kind, title]) => ({
-          kind, title, rows: listed.filter(item => accessOf(item) === kind), self: selfKind === kind,
-        }))
-        .filter(({ rows, self }) => rows.length || self)
-      return (
-        <div className={`st-libpane is-${tab}`} aria-busy={searchLoading || undefined}>
-          {groupsByAccess.map(({ kind, title, rows, self }) => (
-            <section key={kind} className="st-lib-accessgroup" aria-label={title}>
-              <div className="st-lib-grouphead">
-                <h3 className="st-lib-grouptitle">{title} <span>{rows.length + (self ? 1 : 0)}</span></h3>
-                {kind === 'unchanged' ? sameAccessAction : null}
-              </div>
-              <div className="st-lib-panel">
-                {self ? <SelfUpdateRow self={selfUpdate} appId={appId} /> : null}
-                {rows.map((item) => renderCard(item, 'list', false, tab))}
-              </div>
-            </section>
-          ))}
-        </div>
-      )
-    }
     if (tab === 'needs') {
-      // Needs you splits the same way: updates that need a fix first, then
-      // apps whose setup is unfinished. The App Store's own conflict is a fix.
-      const fixes = (item) => ['conflict', 'rejected', 'unverified', 'unavailable'].includes(lifecycleById.get(item.id)?.key)
+      // Needs you splits the same way: updates that cannot go in first, then
+      // apps whose setup is unfinished.
+      const fixes = (item) => ['rejected', 'unavailable'].includes(lifecycleById.get(item.id)?.key)
       const groupsByKind = [
-        ['Updates to review', listed.filter(fixes), !!selfHere],
-        ['Finish setup', listed.filter((item) => !fixes(item)), false],
-      ].filter(([, rows, self]) => rows.length || self)
+        ['Updates to review', listed.filter(fixes)],
+        ['Finish setup', listed.filter((item) => !fixes(item))],
+      ].filter(([, rows]) => rows.length)
       return (
         <div className={`st-libpane is-${tab}`} aria-busy={searchLoading || undefined}>
-          {groupsByKind.map(([title, rows, self]) => (
+          {groupsByKind.map(([title, rows]) => (
             <section key={title} className="st-lib-accessgroup" aria-label={title}>
-              <h3 className="st-lib-grouptitle">{title} <span>{rows.length + (self ? 1 : 0)}</span></h3>
+              <h3 className="st-lib-grouptitle">{title} <span>{rows.length}</span></h3>
               <div className="st-lib-panel">
-                {self ? <SelfUpdateRow self={selfUpdate} appId={appId} /> : null}
                 {rows.map((item) => renderCard(item, 'list', false, tab))}
               </div>
             </section>
@@ -319,7 +270,6 @@ export function CatalogList({
     return (
       <div className={`st-libpane is-${tab}`} aria-busy={searchLoading || undefined}>
         <div className="st-lib-panel">
-          {selfHere ? <SelfUpdateRow self={selfUpdate} appId={appId} /> : null}
           {listed.map((item) => renderCard(item, 'list', false, tab))}
         </div>
       </div>

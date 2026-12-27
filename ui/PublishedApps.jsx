@@ -243,10 +243,10 @@ export function LocalAppsList({ apps, statusFor, onOpen }) {
             <AppIcon app={app} />
             <span className="st-mine-copy">
               <strong title={app.name}>{app.name}</strong>
-              {app.description ? <span className="st-pv-description">{app.description}</span> : null}
-              <span className="st-mine-status">{statusFor(app)}</span>
+              {app.description ? <span className="st-mine-description">{app.description}</span> : null}
+              <span className="st-mine-facts"><span className="st-mine-status">{statusFor(app)}</span></span>
             </span>
-            <span className="st-mine-view" aria-hidden="true">View</span>
+            <span className="st-mine-view" aria-hidden="true">Details</span>
           </button>
         </li>
       ))}
@@ -271,11 +271,11 @@ export function LocalAppPage({ app, status, onBack, onSharePrivately, onPublish,
       <div className="st-pv-rows">
         <button type="button" className="st-pv-actrow is-button" onClick={onSharePrivately} data-focus-return={`share:${app.id}`}>
           <span><strong>Share privately</strong><span>Only people you invite by GitHub username can install it.</span></span>
-          <span className="st-pv-go" aria-hidden="true">Share privately<ChevronRight width={16} height={16} /></span>
+          <span className="st-lib-go" aria-hidden="true">Share privately<ChevronRight width={16} height={16} /></span>
         </button>
         <button type="button" className="st-pv-actrow is-button" onClick={onPublish} disabled={publishDisabled}>
           <span><strong>Publish to the Store</strong><span>List it for everyone on Möbius. You’ll check its listing first.</span></span>
-          <span className="st-pv-go" aria-hidden="true">Publish<ChevronRight width={16} height={16} /></span>
+          <span className="st-lib-go" aria-hidden="true">Publish<ChevronRight width={16} height={16} /></span>
         </button>
       </div>
     </section>

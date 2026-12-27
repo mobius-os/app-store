@@ -119,13 +119,22 @@ export function createLibraryUpdates({ appId, token }) {
   const headers = { Authorization: `Bearer ${token}` }
   let unsupported = false
 
-  async function edit(change, signal) {
+  // One write at a time: every finished app reports here, and writes that
+  // overlap refuse each other.
+  let queue = Promise.resolve()
+  function edit(change, signal) {
+    const next = queue.then(() => write(change, signal))
+    queue = next.catch(() => {})
+    return next
+  }
+
+  async function write(change, signal) {
     for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt += 1) {
       const read = await fetch(path, { headers, signal })
       if (!read.ok && read.status !== 404) return null
       const version = read.ok ? read.headers.get('ETag') : null
       const next = change(cleanLibraryUpdates(read.ok ? await read.json() : null))
-      const write = await fetch(path, {
+      const answer = await fetch(path, {
         method: 'PUT',
         signal,
         headers: {
@@ -135,8 +144,8 @@ export function createLibraryUpdates({ appId, token }) {
         },
         body: JSON.stringify(next),
       })
-      if (write.ok) return next
-      if (write.status !== 412) return null
+      if (answer.ok) return next
+      if (answer.status !== 412) return null
     }
     return null
   }

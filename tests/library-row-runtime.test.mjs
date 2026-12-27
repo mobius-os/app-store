@@ -133,20 +133,10 @@ test('every Library row keeps Details in its More menu, only a ready app launche
     assert.equal(row.querySelector('.st-lib-status').textContent, 'Update available')
     assert.equal(row.querySelector('.st-card-update-summary, .st-status-badge'), null)
     assert.equal(historyReads, 0, 'Installed does not request release notes')
-    await show({ listNote: 'update', updateChecks: { 7: { ...check, accessChange: 'widens' } } })
-    const summary = doc.querySelector('.st-card-update-line')
-    assert.match(summary.textContent, /^Rebuilt · .+ · Improve sync$/)
-    assert.equal(summary.querySelector('time').dateTime, '2026-10-12T10:00:00Z', 'the date comes from source history, not checkedAt')
-    assert.equal(row.querySelectorAll('.st-status-badge').length, 1)
-    assert.equal(row.querySelector('.st-status-badge.is-warning').textContent, 'Requests broader access')
-    await show({ listNote: 'update', updateChecks: { 7: { ...check, installedSourceRevision: null, accessChange: 'unchanged' } } })
-    assert.equal(row.querySelector('.st-card-update-line').textContent, 'Rebuilt')
-    assert.equal(row.querySelector('time, .st-status-badge'), null, 'no guessed date or unchanged chip')
-    await show({ listNote: 'update', updateChecks: { 7: { ...check, upstreamVersion: '1.2', accessChange: 'changed' } } })
-    assert.match(row.querySelector('.st-card-update-line').textContent, /^v1\.0 → v1\.2 · Improve sync$/)
-    assert.equal(row.querySelector('.st-status-badge.is-neutral').textContent, 'Changes app access')
-    assert.equal(row.querySelector('.st-status-badge.is-warning'), null)
-    assert.equal(historyReads, 1, 'source notes for the same candidate are cached')
+    await show({ listNote: 'needs', updateChecks: { 7: { ...check, available: null, upstreamVersion: '1.2', candidateRejected: { code: 'repository_moved', message: 'It moved to another repository.' } } } })
+    assert.match(row.textContent, /It moved to another repository\./)
+    assert.equal(row.querySelector('.st-status-badge'), null)
+    assert.equal(historyReads, 0, 'Needs you does not request release notes')
 
     await show({ item: { ...item, setup: { required: true } } })
     await tapRow()
@@ -325,13 +315,13 @@ test('a More menu item runs with focus back on More, so its page can return ther
 })
 
 test('an Updates row and the app page share one GitHub read for what changed', async () => {
-  // A Library row and the app page bundled together, so they share api.js's
+  // The Updates page and the app page bundled together, so they share api.js's
   // per-session cache as they do in the Store.
   const require = createRequire(join(process.env.MOBIUS_FRONTEND_NODE_MODULES, 'package.json'))
   const { rolldown } = await import(pathToFileURL(require.resolve('rolldown')).href)
   await mkdir(buildDir, { recursive: true })
   const entry = join(buildDir, 'shared-read-entry.mjs')
-  await writeFile(entry, `export { CatalogCard } from ${JSON.stringify(join(here, '..', 'ui', 'CatalogCard.jsx'))}\n`
+  await writeFile(entry, `export { LibraryUpdates } from ${JSON.stringify(join(here, '..', 'ui', 'LibraryHome.jsx'))}\n`
     + `export { fetchRecentChanges } from ${JSON.stringify(join(here, '..', 'api.js'))}\n`)
   const build = await rolldown({ input: entry, platform: 'node', tsconfig: false,
     external: ['react', 'react/jsx-runtime'],
@@ -339,7 +329,7 @@ test('an Updates row and the app page share one GitHub read for what changed', a
     transform: { jsx: 'react-jsx' } })
   const output = join(buildDir, 'shared-read.mjs')
   await build.write({ file: output, format: 'es' }); await build.close()
-  const { CatalogCard, fetchRecentChanges } = await import(pathToFileURL(output).href)
+  const { LibraryUpdates, fetchRecentChanges } = await import(pathToFileURL(output).href)
 
   const since = 'a'.repeat(40)
   const manifestUrl = 'https://raw.githubusercontent.com/example/pocket/main/mobius.json'
@@ -357,16 +347,22 @@ test('an Updates row and the app page share one GitHub read for what changed', a
     } })
   const root = createRoot(dom.window.document.getElementById('root'))
   try {
-    await act(async () => root.render(React.createElement(CatalogCard, {
-      item: { id: 'pocket', manifest_url: manifestUrl, manifest: { id: 'pocket', name: 'Pocket', package_id: 'pkg.pocket' } },
-      installed: [{ id: 7, slug: 'pocket', name: 'Pocket', package_id: 'pkg.pocket', version: '1.0.0', upstream_commit: since }],
+    const doc = dom.window.document
+    const installedApp = { id: 7, slug: 'pocket', name: 'Pocket', version: '1.0.0', upstream_commit: since }
+    const updated = []
+    await act(async () => root.render(React.createElement(LibraryUpdates, {
+      items: [{ id: 'pocket', manifest_url: manifestUrl, manifest: { id: 'pocket', name: 'Pocket' } }],
+      lifecycleById: new Map([['pocket', { installedApp }]]), batches: [], count: 1, token: 't', appId: 1,
       updateChecks: { 7: { available: true, upstreamVersion: '1.1.0', installedSourceRevision: since } },
-      layout: 'list', pickOpensApp: true, listNote: 'update', token: 't',
-      onPick() {}, onOpenInstalled() {}, onUpdate() {},
+      updateFor: item => ({ state: { kind: 'ready' }, onUpdate: () => updated.push(item.id) }), onUpdateAll() {}, onOpenBatch() {},
     })))
     await act(async () => {})
-    assert.match(dom.window.document.querySelector('.st-card-update-summary')?.textContent || '', /^v1\.0\.0 → v1\.1\.0 · Speed up search/,
-      'the row shows the newest change')
+    const row = doc.querySelector('[data-library-item="pocket"]')
+    assert.match(row.textContent, /^Pocket3 changes · /, 'the row says how much changed')
+    await act(async () => row.querySelector('button').click())
+    assert.deepEqual([...doc.querySelectorAll('.st-up-more li')].map(node => node.textContent), ['Speed up search', 'Fix sync', 'Add tags'])
+    await act(async () => doc.querySelector('.st-up-pill').click())
+    assert.deepEqual(updated, ['pocket'])
     // The app page's What's new asks for the same changes with its own defaults.
     const page = await fetchRecentChanges({ manifestUrl, sinceCommit: since, token: 't' })
     assert.deepEqual(page.items.map(change => change.text), ['Speed up search', 'Fix sync', 'Add tags'])

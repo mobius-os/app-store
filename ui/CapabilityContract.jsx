@@ -91,6 +91,53 @@ export function capabilityChangeRows(preview) {
   return rows
 }
 
+const alwaysLoaded = contract => new Set((contract?.agent?.tools || []).filter(tool => tool?.always_load).map(tool => tool.name))
+
+// The one question an update asks when it widens access, in plain words:
+// a short title, what the app could do, and why. The platform's own rows
+// supply the wording; `other` counts the access changes the question does not
+// spell out, which the full review lists.
+export function accessQuestion(preview, name) {
+  if (preview?.capability_diff?.unknown_previous !== false) {
+    return {
+      title: `Check what ${name} can use`,
+      text: 'Möbius has no earlier record to compare with, so look through its access first.',
+      why: '', other: 0, full: true,
+    }
+  }
+  const rows = capabilityChangeRows(preview)
+  const installed = new Map((preview.installed_access_rows || []).map(row => [row.id, row]))
+  const changed = (preview.access_rows || []).filter(row => rows.some(item => item.key === row.id))
+  const agent = changed.find(row => row.id === 'agent_start' && row.grant)
+  if (agent) {
+    const before = installed.get('agent_start')
+    const same = before && before.level === agent.level && before.grant === agent.grant
+    return {
+      title: agent.level === 'Admin' ? `${name} ${same ? 'uses' : 'wants'} full access` : `${name} wants to run agents`,
+      text: agent.grant.replace(/^Can /, same ? 'It can ' : 'It could '),
+      why: [agent.declared ? agent.text : '', same ? 'It can already do this. The new version says so openly.' : ''].filter(Boolean).join(' '),
+      other: rows.length - 1,
+    }
+  }
+  const job = changed.find(row => row.id === 'background_job' && !installed.has(row.id))
+  if (job) return { title: `${name} wants to run by itself`, text: job.text, why: '', other: rows.length - 1 }
+  const before = alwaysLoaded(preview.installed_contract)
+  const loaded = [...alwaysLoaded(preview.capability_contract)].filter(tool => !before.has(tool))
+  if (loaded.length) {
+    return {
+      title: `${name} wants to be ready in every chat`,
+      text: `Its tools (${loaded.join(', ')}) would always be loaded for your agents.`,
+      why: '', other: rows.filter(row => !loaded.some(tool => row.key === `agent.tools:${tool}`)).length,
+    }
+  }
+  const main = rows.find(row => row.kind === 'Added') || rows.find(row => row.proposed) || rows[0]
+  return {
+    title: `${name} wants more access`,
+    text: main ? `${main.label}: ${main.proposed || main.previous}` : 'Its access changes in this version.',
+    why: '', other: Math.max(rows.length - 1, 0),
+  }
+}
+
 function CapabilityRows({ preview }) {
   // An older Möbius sends no rows; say so rather than claim nothing is requested.
   if (!hasAccessRows(preview)) {
@@ -169,7 +216,7 @@ export function CapabilityContract({ review, onRetry, isInstalled = false, updat
       : unknownPrevious
         ? 'This app was installed before access receipts were recorded, so the old and new access cannot be compared automatically.'
         : 'The publisher changed this app’s capabilities after your last review.'} Nothing was installed. Review the current access below, then click again.`
-    : review.status === 'changed'
+    : review.status === 'changed' && !(updateReview && !unknownPrevious)
       ? unknownPrevious
         ? 'Möbius has no earlier access record for this app, so the old and new access cannot be compared automatically. Review the complete access below.'
         : 'This version changes the app’s access. Review the permissions below before approving.'

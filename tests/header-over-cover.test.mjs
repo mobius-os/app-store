@@ -42,7 +42,7 @@ test('header text over a cover stays readable, or the header keeps its own bar',
 test('the softer tab colour that is checked is the one the header uses', () => {
   const { HEADER_INK } = images
   for (const [ink, { value, soft }] of Object.entries(HEADER_INK)) {
-    const rule = CSS.split('\n').find(line => line.includes(`[data-over="${ink}"]`))
+    const rule = CSS.split('\n').find(line => line.includes(`[data-over~="${ink}"] :is(.st-store-brand`))
     assert.ok(rule.includes(`--muted: rgb(${value} ${value} ${value} / ${String(soft).replace(/^0/, '')})`), ink)
   }
 })

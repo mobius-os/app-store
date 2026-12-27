@@ -73,6 +73,23 @@ test('a round reports the Library\'s ready updates as the sidebar count', async 
   assert.equal(platform.badge.revision, platform.file.generation)
 })
 
+test('apps that finish together report one after another instead of refusing each other', async () => {
+  const platform = fakeMoebius()
+  let refused = 0
+  const send = platform.fetch
+  platform.fetch = async (url, init) => {
+    await new Promise(resolve => setImmediate(resolve))
+    const answer = await send(url, init)
+    if (answer.status === 412) refused += 1
+    return answer
+  }
+  const ids = Array.from({ length: 12 }, (_, i) => i + 1)
+  await withPlatform(platform, library => Promise.all(ids.map(id => library.confirm({ [id]: id === 5 ? READY : CURRENT }))))
+  assert.equal(refused, 0)
+  assert.equal(Object.keys(platform.file.apps).length, 12, 'and none of them is lost')
+  assert.equal(platform.badge.count, 1)
+})
+
 test('the sidebar count is announced as available updates, not unread items', async () => {
   const platform = fakeMoebius()
   await withPlatform(platform, async (library) => {
