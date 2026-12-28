@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Check, ChevronDown, ChevronLeft, ChevronRight, SavedFilledXs, SavedXs, Share, X } from '@openai/apps-sdk-ui/components/Icon'
 import { appLifecycleFor, busyLabelForAction, catalogCardDescription, catalogCategory, catalogKind, catalogPublisher, checkedInstallDigest, communityFeedbackOf, formatDownloadSize, storeCategory, hasAccessRows, isTrustedHost, MISSING_ACCESS_ROWS, recoveryNote, scheduleSummary, sourceAvailabilityStatus, shortDate, storeDisplayName } from '../domain.js'
+import { DescriptionText, descriptionBlocks } from './DescriptionText.jsx'
 import { IconBox, installedIconUrl, useEdgeTone } from './IconBox.jsx'
 import { CommunityFeedback, StarIcon } from './CommunityFeedback.jsx'
 import { StoreImage, artFocus, headerInkFor, headerInkOver, readableCopy, storeAssetUrls } from './StoreImage.jsx'
@@ -604,25 +605,6 @@ export function AppCover({ art, item, iconItem, hue, wash = [20, 20], band = fal
   )
 }
 
-// Makers write listings with blank lines between paragraphs and "- " lists.
-export function descriptionBlocks(text) {
-  const blocks = []
-  for (const part of String(text || '').trim().split(/\n\s*\n/)) {
-    let prose = []
-    let list = null
-    const flush = () => { if (prose.length) blocks.push({ text: prose.join(' ') }); prose = [] }
-    for (const line of part.split('\n').map(value => value.trim()).filter(Boolean)) {
-      const bullet = /^[-*•]\s+(.+)$/.exec(line)
-      if (!bullet) { list = null; prose.push(line); continue }
-      flush()
-      if (!list) { list = []; blocks.push({ list }) }
-      list.push(bullet[1])
-    }
-    flush()
-  }
-  return blocks
-}
-
 const LONG_DESCRIPTION = 280
 
 // Opens as the first paragraph, four lines at most, so the pictures stay close;
@@ -634,13 +616,8 @@ function AppDescription({ text }) {
   const lead = blocks[0]?.text || blocks[0]?.list?.join(' ')
   return (
     <div className="st-detail-desc-wrap">
-      {long && !open ? <p id="st-detail-desc" className="st-detail-desc is-folded">{lead}</p> : (
-        <div id="st-detail-desc" className="st-detail-desc">
-          {blocks.map((block, index) => block.list
-            ? <ul key={index}>{block.list.map((entry, n) => <li key={n}>{entry}</li>)}</ul>
-            : <p key={index} className={blocks[index + 1]?.list && block.text.length <= 60 ? 'is-label' : undefined}>{block.text}</p>)}
-        </div>
-      )}
+      {long && !open ? <p id="st-detail-desc" className="st-detail-desc is-folded">{lead}</p>
+        : <DescriptionText id="st-detail-desc" text={text} />}
       {long ? (
         <button type="button" className="st-see st-detail-more" aria-controls="st-detail-desc"
           aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? 'Less' : 'More'}</button>

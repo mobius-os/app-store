@@ -157,6 +157,78 @@ test('with nothing new to publish, the page offers a quiet Edit listing until th
   }
 })
 
+test('the publish step never offers a version the Store already has, and says what Publish waits for', async () => {
+  const tree = '1'.repeat(40)
+  const states = (accepted, status = 'approved') => ({ [app.id]: { id: 'pub-1', status: 'live', community_app_id: 'pocket-list',
+    accepted_tree_sha: accepted, review: { status, version: '1.1.0', note: 'No.', commit_sha: COMMIT, tree_sha: tree } } })
+  const panel = await mountPublisher({ props: { view: 'choose', publicationStates: states(tree), onLoadReviews: async () => [] } })
+  const { doc } = panel
+  const panelText = () => doc.querySelector('.st-listing-release-panel').textContent
+  try {
+    assert.match(doc.querySelector('.st-publish-row').textContent, /Live · Up to date/)
+    await panel.click('Edit listing')
+    await panel.settle()
+    await panel.click('Back to publishing')
+    assert.match(panelText(), /The Store already has this version/)
+    assert.ok(!panel.button('Publish…') && !doc.querySelector('.st-publish-consent'))
+    await panel.update({ publicationStates: states(tree, 'rejected') })
+    assert.match(panelText(), /Version 1\.1\.0 was not approved, and the app hasn’t changed since/)
+
+    // Saved or changed since: publishing is offered, and it says what it needs.
+    await panel.update({ publicationStates: states('2'.repeat(40)) })
+    const needs = () => doc.getElementById(panel.button('Publish…').getAttribute('aria-describedby'))?.textContent
+    assert.equal(needs(), 'Tick the box above to publish.')
+    await panel.consent()
+    assert.equal(panel.button('Publish…').disabled, false)
+    assert.equal(doc.querySelector('.st-publish-needs'), null)
+    await panel.update({ publicationStates: states('2'.repeat(40)), viewer: { github: { connected: false } } })
+    assert.equal(needs(), 'Connect GitHub to publish.')
+  } finally {
+    await panel.close()
+  }
+})
+
+test('the publish step shows the description as written and no empty artwork', async () => {
+  const listing = { ...readyPreview().listing, description: 'One line.\n\n- First\n- Second' }
+  const panel = await mountPublisher({ props: { onPreviewLocal: async () => ({ ...readyPreview(), asset_root: '/a/', listing }) } })
+  const { doc } = panel
+  try {
+    await panel.click('Publish an app')
+    await panel.click('Prepare listing')
+    await panel.settle()
+    assert.deepEqual([...doc.querySelectorAll('.st-listing-body li')].map(item => item.textContent), ['First', 'Second'])
+    assert.equal(doc.querySelector('.st-listing-hero').hasAttribute('data-plain'), true)
+    await panel.update({ onPreviewLocal: async () => ({ ...readyPreview(), asset_root: '/a/', listing: { ...listing, hero: { path: 'hero.png' } } }) })
+    await panel.click('Back')
+    await panel.click('Prepare listing')
+    await panel.settle()
+    assert.equal(doc.querySelector('.st-listing-hero').hasAttribute('data-plain'), false)
+    await act(async () => doc.querySelector('.st-listing-hero > img').dispatchEvent(new panel.dom.window.Event('error')))
+    assert.equal(doc.querySelector('.st-listing-hero').hasAttribute('data-plain'), true, 'artwork that fails to load leaves no block')
+  } finally {
+    await panel.close()
+  }
+})
+
+test('the outcome of a publish is dismissed once the owner moves on', async () => {
+  let dismissed = 0
+  const panel = await mountPublisher({ props: { onDismissPublication: () => { dismissed += 1 } } })
+  try {
+    await panel.click('Publish an app')
+    const before = dismissed
+    await panel.update({ publication: { name: 'Pocket List', status: 'live' } })
+    assert.match(panel.text(), /Pocket List is live/)
+    assert.equal(dismissed, before, 'it is shown first')
+    await panel.click('Prepare listing')
+    assert.equal(dismissed, before + 1)
+    await panel.click('Back')
+    await panel.click('Your apps')
+    assert.equal(dismissed, before + 2)
+  } finally {
+    await panel.close()
+  }
+})
+
 test('No matching apps is announced from a mounted status while focus stays in the search field', async () => {
   const panel = await mountPublisher({ keyboard: true })
   const { doc } = panel

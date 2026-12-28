@@ -1,8 +1,8 @@
 /* PublishedApps is the creator's view of apps they have already published:
    one simple list, then one page per app with its numbers and reviews. */
 import { ChevronLeft, ChevronRight } from '@openai/apps-sdk-ui/components/Icon'
-import React, { useEffect, useRef, useState } from 'react'
-import { formatCount, heldBackReview, publishedStatusLine } from '../domain.js'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { formatCount, publishedStatusLine, reviewProgress } from '../domain.js'
 import { StarIcon } from './CommunityFeedback.jsx'
 
 function AppIcon({ app, size = 48 }) {
@@ -133,14 +133,106 @@ export function YourAppsList({ entries, onOpen }) {
   )
 }
 
+const REVIEW_STEPS = ['Submitted', 'In review']
+
+// A reviewer's note can be long: it starts at a few lines, and View more opens
+// all of it. The button is there only when lines are really hidden, which
+// depends on the width.
+function ReviewReason({ text }) {
+  const [open, setOpen] = useState(false)
+  const [cut, setCut] = useState(false)
+  const textRef = useRef(null)
+  useLayoutEffect(() => {
+    const element = textRef.current
+    if (!element || open) return undefined
+    const measure = () => setCut(element.scrollHeight > element.clientHeight + 1)
+    measure()
+    if (typeof ResizeObserver !== 'function') return undefined
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [text, open])
+  return (
+    <div className="st-review-reason">
+      <p ref={textRef} id="st-review-reason" className={open ? '' : 'is-short'}>
+        {/* A blank line would spend one of the few lines on nothing. */}
+        {open ? text : text.replace(/\n\s*\n/g, '\n')}
+      </p>
+      {cut ? (
+        <button type="button" className="st-link-btn" aria-expanded={open} aria-controls="st-review-reason"
+                onClick={() => setOpen(!open)}>{open ? 'View less' : 'View more'}</button>
+      ) : null}
+    </div>
+  )
+}
+
+// The agent's part after a version wasn't approved: it fixes the app, and the
+// owner publishes the result. See useReviewFix for what `fix` holds.
+function ReviewFix({ fix, onFix, onOpenChat, onPublishUpdate, publishDisabled, canRepublish }) {
+  if (fix === undefined) return null
+  if (!fix) return <button type="button" className="st-btn st-btn-primary" onClick={onFix}>Fix with an agent</button>
+  if (fix.starting) return <button type="button" className="st-btn st-btn-primary" disabled>Starting agent…</button>
+  const view = label => <button type="button" className="st-btn st-btn-secondary" onClick={() => onOpenChat(fix.chatId)}>{label}</button>
+  if (fix.awaitingOwner) return <>{view('Answer the agent')}<span>The agent has a question for you.</span></>
+  if (fix.active) return <>{view('View work')}<span>An agent is fixing it.</span></>
+  if (!canRepublish) return <>{view('View work')}<span>The agent stopped without changing the app.</span></>
+  return (
+    <>
+      <button type="button" className="st-btn st-btn-primary" disabled={publishDisabled} onClick={onPublishUpdate}>Publish again</button>
+      {view('View work')}
+      <span>The agent is done. Check its work, then publish.</span>
+    </>
+  )
+}
+
+function ReviewBanner({ progress, repositoryUrl, children }) {
+  const { stage, step, title, detail, reason } = progress
+  const last = stage === 'rejected' ? 'Not approved' : 'Live'
+  return (
+    <section className={`st-review is-${stage}`} aria-label="Store review">
+      <div role="status">
+        <strong>{title}</strong>
+        {detail ? <span>{detail}</span> : null}
+      </div>
+      {reason ? <ReviewReason key={reason} text={reason} /> : null}
+      <ol className="st-review-steps">
+        {[...REVIEW_STEPS, last].map((label, index) => (
+          <li key={index} className={index + 1 < step || step === 3 ? 'is-done' : index + 1 === step ? 'is-now' : ''}
+              aria-current={index + 1 === step ? 'step' : undefined}>{label}</li>
+        ))}
+      </ol>
+      {children ? <div className="st-review-actions">{children}</div> : null}
+      {repositoryUrl && stage !== 'rejected' ? (
+        <a href={repositoryUrl} target="_blank" rel="noopener noreferrer">View source on GitHub</a>
+      ) : null}
+    </section>
+  )
+}
+
 export function PublishedAppPage({
   app, state, onBack, onPublishUpdate, onEditListing, publishDisabled, onLoadReviews, onViewInStore,
+  reviewFix = null, onFixReview, onOpenChat,
 }) {
   const stats = state?.stats
   const live = state?.status === 'live'
   // With nothing new to publish, the listing itself can still be edited.
   const upToDate = state?.freshness === 'current'
-  const review = heldBackReview(state)
+  // A version seen waiting here is followed to its result.
+  const [followed, setFollowed] = useState('')
+  const waitingCommit = state?.review?.status === 'in_review' ? state.review.commit_sha : ''
+  useEffect(() => { if (waitingCommit) setFollowed(waitingCommit) }, [waitingCommit])
+  const progress = reviewProgress(state, followed)
+  // Being live is news once: leaving the page ends it, and so does looking away.
+  const announced = progress?.stage === 'live'
+  useEffect(() => {
+    if (!announced) return undefined
+    const stop = window.mobius?.onVisibilityChange?.((visible) => { if (!visible) setFollowed('') })
+    return () => { if (typeof stop === 'function') stop() }
+  }, [announced])
+  // Then the banner itself offers Publish again.
+  const bannerPublishes = !upToDate && progress?.stage === 'rejected' && !!reviewFix?.chatId
+    && !reviewFix.active && !reviewFix.awaitingOwner
+  const editsOnly = upToDate || bannerPublishes
   const listingUnavailable = state?.listing === 'unavailable'
   const communityId = state?.community_app_id || ''
   const publishedDate = state?.published_at ? new Date(state.published_at) : null
@@ -178,19 +270,26 @@ export function PublishedAppPage({
         <AppIcon app={app} size={64} />
         <div className="st-mine-title">
           <h2 data-publish-step-heading>{app.name}</h2>
-          <StatusLine state={state} hosted={app.hosted_publication} />
+          {/* The banner below says how the newest version stands. */}
+          {!progress ? <StatusLine state={state} hosted={app.hosted_publication} />
+            : live ? <span className="st-mine-status">Live</span> : null}
         </div>
         {communityId && state?.status === 'live' && onViewInStore ? (
           <button type="button" className="st-btn st-btn-secondary" onClick={() => onViewInStore(communityId)}>View in Store</button>
         ) : null}
-        <button type="button" className={`st-btn ${upToDate ? 'st-btn-secondary' : 'st-btn-primary'}`} disabled={publishDisabled} data-focus-return={`publish:${app.id}`}
-                onClick={upToDate ? onEditListing : onPublishUpdate}>
-          {upToDate ? 'Edit listing' : 'Publish update'}
+        <button type="button" className={`st-btn ${editsOnly || (progress && !announced) ? 'st-btn-secondary' : 'st-btn-primary'}`} disabled={publishDisabled} data-focus-return={`publish:${app.id}`}
+                onClick={editsOnly ? onEditListing : onPublishUpdate}>
+          {editsOnly ? 'Edit listing' : 'Publish update'}
         </button>
       </header>
 
-      {review ? (
-        <p className={`st-notice st-mine-review-state${review.rejected ? ' is-warning' : ''}`}>{review.detail}</p>
+      {progress ? (
+        <ReviewBanner progress={progress} repositoryUrl={state?.repository_url}>
+          {progress.stage === 'rejected' && onFixReview ? (
+            <ReviewFix fix={reviewFix} onFix={onFixReview} onOpenChat={onOpenChat}
+                       onPublishUpdate={onPublishUpdate} publishDisabled={publishDisabled} canRepublish={!upToDate} />
+          ) : null}
+        </ReviewBanner>
       ) : null}
       <dl className="st-mine-release">
         <div><dt>Published version</dt><dd>{state?.published_version || (state?.listing === 'loading' ? 'Loading…' : 'Not available')}</dd></div>

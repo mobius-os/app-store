@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Notify once per distinct set of available App Store updates, once per new
-private-app invite, and once when the Store approved or rejected a version the
-owner published. Each run also records what it found for the Library and sets
-the Store's sidebar pill to the number of updates ready, the same count as the
+private-app invite, and at each step while the Store reviews a version the owner
+published. Each run also records what it found for the Library and sets the
+Store's sidebar pill to the number of updates ready, the same count as the
 Library's Updates tab.
 
 The supervised runner supplies APP_TOKEN and the Store's numeric app id. The
@@ -23,6 +23,7 @@ import json
 import os
 import re
 import sys
+import textwrap
 import time
 import urllib.error
 import urllib.parse
@@ -552,8 +553,11 @@ def recorded_listings(state):
 
 INVITE_STATE = "invite-notifications.json"
 REVIEW_STATE = "review-notifications.json"
-# An hour while a review is running; a few minutes while nothing answers.
-REVIEW_LOOKS, UNANSWERED_LOOKS, REVIEW_LOOK_SECONDS = 40, 3, 90
+REVIEW_STEPS = ["Submitted", "In review", "Live"]
+# While a review is running: often for eight minutes, when most are decided, and
+# an hour in all. A few minutes while nothing answers.
+QUICK_LOOKS, REVIEW_LOOKS, UNANSWERED_LOOKS = 32, 67, 3
+QUICK_LOOK_SECONDS, REVIEW_LOOK_SECONDS = 15, 90
 
 
 def pending_invites():
@@ -614,35 +618,53 @@ def already_notified(state_path):
   return {str(item) for item in remembered} if isinstance(remembered, list) else set()
 
 
-def notify_reviews(dry_run: bool, announced: set[str]) -> set[str]:
-  """One push for each version of the owner's apps the Store approved or not.
-  Answers the versions that still wait for their review."""
+def notify_reviews(dry_run: bool, announced: set[str], waiting: set[str]) -> None:
+  """One notification per version of the owner's apps that follows its review:
+  submitted, being reviewed, decided. Each step replaces the one before it.
+  `waiting` becomes the versions without a result, also when a notice fails."""
   payload = request("GET", "/api/community/publications?limit=100") or {}
   if payload.get("registry_unavailable"):
     raise OSError("only this device's own list answered")
-  reviews = [item.get("review") or {} for item in payload.get("items") or []]
-  decided = {
-    f"{review['commit_sha']}:{review['status']}": review
-    for review in reviews
-    if review.get("status") in ("approved", "rejected")
-    and {"commit_sha", "name", "version", "note"} <= review.keys()
-  }
+  news = {}
+  waiting.clear()
+  for item in payload.get("items") or []:
+    review = item.get("review") or {}
+    if not {"status", "commit_sha", "name", "version", "note"} <= review.keys():
+      continue
+    stage = review["status"]
+    if stage == "in_review":
+      waiting.add(review["commit_sha"])
+      stage = "started" if review.get("started_at") else "submitted"
+    if stage in ("submitted", "started", "approved", "rejected"):
+      news[f"{review['commit_sha']}:{stage}"] = (stage, review, item.get("local_app_id"))
   state_path = f"/api/storage/apps/{APP_ID}/store/{REVIEW_STATE}"
-  notified = already_notified(state_path) if decided else set()
+  notified = already_notified(state_path) if news else set()
   if notified is None:
     raise OSError("the versions announced before can't be read")
-  target = f"/shell/?app={APP_ID}&intent=yours"
-  for key in sorted(decided.keys() - notified):
-    review = decided[key]
+  for key in sorted(news.keys() - notified):
+    stage, review, local_app_id = news[key]
     version = f"{review['name']} {review['version']}"
-    approved = review["status"] == "approved"
+    title, body, step = {
+      # A push has no bar of its own, so the text names the step too.
+      "submitted": (f"{version} submitted for review", "Step 1 of 3: in the review queue. You’ll be notified when the review starts.", 1),
+      "started": (f"{version} is in review", "Step 2 of 3: under review. You’ll be notified when a decision is made.", 2),
+      "approved": (f"{version} is now live", "Your app was approved and is available in the App Store.", 0),
+      "rejected": (f"{version} was not approved", textwrap.shorten(review["note"], 300, placeholder="…"), 0),
+    }[stage]
+    # The app's own page, which follows the review and holds the whole reason.
+    app = re.match(r"app:(\d+)(?::|$)", str(local_app_id or ""))
+    target = f"/shell/?app={APP_ID}&intent=yours{f':{app[1]}' if app else ''}"
     payload = {
-      "title": f"{version} is live in the Store" if approved else f"{version} wasn’t approved",
-      "body": "It passed the Store’s review." if approved else review["note"][:300],
+      "title": title,
+      "body": body,
+      "tag": f"review:{review['commit_sha'][:40]}",
       "source_id": str(APP_ID),
       "target": target,
-      "actions": [{"action": "open_your_apps", "title": "See your apps", "target": target}],
     }
+    if step:
+      payload["progress"] = {"steps": REVIEW_STEPS, "current": step}
+    if stage == "rejected":
+      payload["actions"] = [{"action": "open_reason", "title": "See the reason", "target": target}]
     if dry_run:
       print(json.dumps(payload, indent=2))
       continue
@@ -651,23 +673,21 @@ def notify_reviews(dry_run: bool, announced: set[str]) -> set[str]:
       announced.add(key)
     notified.add(key)
     request("PUT", state_path, {"notified": sorted(notified)})
-  return {review["commit_sha"] for review in reviews if review.get("status") == "in_review"}
 
 
-def follow_reviews(dry_run: bool) -> None:
+def follow_reviews(dry_run: bool, announced: set[str]) -> None:
   """Announce decisions, and stay while a review is running.
 
   The Store also starts this job when it publishes a version, and most reviews
   take minutes. It stays for an hour after the last version came in; the next
   run announces a later decision.
   """
-  announced: set[str] = set()
   waiting: set[str] = set()
   looks = 0
   while True:
-    before = waiting
+    before = set(waiting)
     try:
-      waiting = notify_reviews(dry_run, announced)
+      notify_reviews(dry_run, announced, waiting)
       if not waiting:
         return
     except urllib.error.HTTPError as error:
@@ -679,7 +699,7 @@ def follow_reviews(dry_run: bool) -> None:
     looks = 0 if waiting - before else looks + 1
     if dry_run or looks >= (REVIEW_LOOKS if waiting else UNANSWERED_LOOKS):
       return
-    time.sleep(REVIEW_LOOK_SECONDS)
+    time.sleep(QUICK_LOOK_SECONDS if waiting and looks < QUICK_LOOKS else REVIEW_LOOK_SECONDS)
 
 
 def notify_invites(dry_run: bool) -> None:
@@ -768,10 +788,19 @@ def main() -> int:
   APP_ID = str(args.app_id or APP_ID)
   if not TOKEN or not APP_ID:
     return 0
-  for notify in (notify_invites, notify_updates, follow_reviews):
+  announced: set[str] = set()
+  steps = [
+    lambda: notify_invites(args.dry_run),
+    lambda: notify_updates(args.dry_run),
+    lambda: follow_reviews(args.dry_run, announced),
+  ]
+  if not args.dry_run:
+    # A version just published is announced before the slower update checks.
+    steps.insert(0, lambda: notify_reviews(False, announced, set()))
+  for step in steps:
     try:
-      notify(args.dry_run)
-    except (OSError, ValueError, urllib.error.HTTPError):
+      step()
+    except (OSError, ValueError, KeyError, urllib.error.HTTPError):
       pass
   return 0
 

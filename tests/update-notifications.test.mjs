@@ -9,6 +9,8 @@ import {
 test('the update notification intent opens the Store update destination', () => {
   assert.deepEqual(storeDestinationFromIntent('updates'), { kind: 'updates' })
   assert.deepEqual(storeDestinationFromIntent('yours'), { kind: 'yours' })
+  assert.deepEqual(storeDestinationFromIntent('yours:42'), { kind: 'yours', appId: 42 })
+  assert.equal(storeDestinationFromIntent('yours:list'), null)
   assert.equal(storeDestinationFromIntent('update:42'), null)
   assert.deepEqual(storeDestinationFromIntent(' app:Voice '), {
     kind: 'app', itemId: 'voice',
