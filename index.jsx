@@ -505,7 +505,7 @@ export default function App({ appId, token }) {
   const shelfScrollRef = useRef({})
   const homeScrollRef = useRef(0)
   const [category, setCategory] = useState(savedLocation?.tab === 'library' ? savedLocation.category : 'all')
-  // Private sharing: Library › Invites, "Shared by" on shared apps, and Share
+  // Private sharing: Library › Shared, "Shared by" on shared apps, and Share
   // privately in Your apps. All of it stays hidden on a Möbius without the
   // routes (see usePrivateSharing).
   const privateSharing = usePrivateSharing({ token, sharesWanted: tab === 'library' && category === 'yours' })
@@ -2748,7 +2748,7 @@ export default function App({ appId, token }) {
     try {
       await declinePrivateInvite(token, invite.id)
       privateSharing.dropInvite(invite.id)
-      setToast({ kind: 'success', message: invite.expired ? 'Removed from Invites' : 'Invite declined' })
+      setToast({ kind: 'success', message: invite.expired ? 'Invite removed' : 'Invite declined' })
     } catch (error) {
       setToast({ kind: 'error', message: privateSharingProblem(error).message })
       void privateSharing.refreshInvites()
@@ -3978,6 +3978,7 @@ export default function App({ appId, token }) {
             privateAccess={privateSharing.privateAccess} busyId={inviteBusy}
             error={privateSharing.invitesError} onRetry={privateSharing.retry}
             sentShares={privateSharing.shares} onRefreshSent={privateSharing.refreshShares}
+            installed={installed} onManageShare={setShareSheetApp}
             onAccept={handleAcceptInvite} onDecline={handleDeclineInvite} onGet={openInviteInstall}
             onLeave={handleLeavePrivate} onOpenGithubSettings={openGithubSettings} token={token} />
         ) : null}
