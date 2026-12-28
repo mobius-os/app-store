@@ -29,6 +29,8 @@ import {
   updateFixScope,
   buildPublishCheckMessage,
   buildPublishFixMessage,
+  buildReviewFixMessage,
+  reviewFixScope,
   listingDraftFromPreview,
   listingPayload,
   utf8Length,
@@ -473,6 +475,9 @@ export default function App({ appId, token }) {
   const [tab, setTab] = useState(savedLocation?.tab || 'browse')
   // Which publishing step Library's Your apps tab shows: home, choose or app.
   const [publishView, setPublishView] = useState('home')
+  // The app whose page a notification asked for; see PublisherTab's openRequest.
+  const [publishedToOpen, setPublishedToOpen] = useState(null)
+  const showPublishStepRef = useRef(null)
   // Discover, Apps and Games share one community window; Library never needs it.
   const discoveryTab = DISCOVERY_TABS.has(tab)
   const [query, setQuery] = useState(savedLocation?.query || '')
@@ -945,7 +950,11 @@ export default function App({ appId, token }) {
     const invalidation = ++checkGenerationRef.current
     for (const id of pendingCheckIdsRef.current) checkGenerationsRef.current.set(id, invalidation)
     const read = (async () => {
-      const listClaim = await libraryUpdates.claim()
+      // Only an update round uses the claim, and none runs before the catalog is
+      // ready. The first read then holds the first paint and any linked app
+      // page, so it must not wait for the claim's read and write. The startup
+      // round after it makes its own claim.
+      const listClaim = catalogReadyRef.current ? await libraryUpdates.claim() : null
       let apps
       try {
         apps = await loadInstalledApps(token)
@@ -1122,21 +1131,34 @@ export default function App({ appId, token }) {
 
   const newestRead = useNewestRead()
 
-  // The publications viewer also carries the owner's handle.
+  // The publications viewer also carries the owner's handle. True once its
+  // answer is the one shown.
   const refreshPublicationStates = useCallback(async () => {
     const isNewest = newestRead('publications')
     try {
       const payload = await loadCommunityPublications(token)
-      if (isNewest()) showPublications(payload)
+      if (!isNewest()) return false
+      showPublications(payload)
+      return true
     } catch (error) {
-      if (!isNewest()) return
+      if (!isNewest()) return false
       setPublicationStatesError(error?.message || 'Publication status is unavailable right now.')
       // The app may have changed since the last answer, so nothing here can
       // say it is up to date until a read succeeds again.
       setPublicationStates(current => Object.fromEntries(Object.entries(current)
         .map(([id, state]) => [id, { ...state, accepted_tree_sha: '' }])))
+      return false
     }
   }, [token, newestRead, showPublications])
+  const handleSaveListing = useCallback(async (localAppId, listing) => {
+    const saved = await saveLocalListing(token, localAppId, listing)
+    // A saved listing is a new version: until the next read answers, nothing
+    // here can say the app has nothing new to publish.
+    setPublicationStates(current => (current[localAppId]
+      ? { ...current, [localAppId]: { ...current[localAppId], accepted_tree_sha: '' } } : current))
+    void refreshPublicationStates()
+    return saved
+  }, [token, refreshPublicationStates])
   // A new accepted version of a published app may leave something new to
   // publish. Library's home and Your apps both say so, so the read lives here.
   const publishedVersions = installed.filter(app => publicationStates[app.id])
@@ -1288,6 +1310,8 @@ export default function App({ appId, token }) {
     }
   }, [appId, publishingId, refreshCommunity, refreshPublicationStates, token])
 
+  const dismissPublication = useCallback(() => setPublication(null), [])
+
   const handlePublishLocal = useCallback(async (localAppId, repositoryName, reviewedCommit = '') => {
     if (publishingId) return false
     setPublishingId(localAppId)
@@ -1308,7 +1332,9 @@ export default function App({ appId, token }) {
         revision_moved: !!(reviewedCommit && result?.published_commit
           && result.published_commit !== String(reviewedCommit).toLowerCase()),
       })
-      await Promise.allSettled([refreshCommunity(), refreshPublicationStates()])
+      const [, read] = await Promise.allSettled([refreshCommunity(), refreshPublicationStates()])
+      // From here on, the app's own page can follow the review.
+      if (read.value) setPublication(current => current && { ...current, followed: true })
       return true
     } catch (error) {
       setPublicationError(error?.message || 'This local app could not be published.')
@@ -2411,6 +2437,26 @@ export default function App({ appId, token }) {
     }
   }, [token])
 
+  // An agent fixes what the Store's review found; publishing stays the owner's.
+  const handleReviewFix = useCallback(async (app, review) => {
+    const name = app.name || app.slug
+    const request = buildReviewFixMessage({ app, review })
+    try {
+      const { chatId } = await sendToScopedAgentChat(token, {
+        title: `Fix ${name} for the Store`, scope: reviewFixScope(app.id, review.commit_sha), scopeLabel: name,
+        first: request, followUp: request,
+      })
+      return { chatId }
+    } catch (error) {
+      setToast({ kind: 'error', message: error.message || 'Could not open an agent chat.' })
+      return null
+    }
+  }, [token])
+
+  const handleReviewFixStatus = useCallback((app, review) => (
+    latestScopedAppChat(reviewFixScope(app.id, review.commit_sha), token)
+  ), [token])
+
   const loadPublisherReviews = useCallback((communityAppId) => (
     loadCommunityReviews(token, communityAppId)
   ), [token])
@@ -3211,6 +3257,10 @@ export default function App({ appId, token }) {
           // Your apps may already be open, still showing what was true before the decision.
           setPublication(null)
           void refreshPublicationStates()
+          if (destination.appId) {
+            setPublishedToOpen({ appId: destination.appId })
+            showPublishStepRef.current('app')
+          }
         }
       } else if (destination.kind === 'collection') {
         await openCollection(destination.collectionId, signal)
@@ -3321,6 +3371,7 @@ export default function App({ appId, token }) {
       if (status !== 'owned' && publishNavRef.current === handle) publishNavRef.current = null
     })
   }
+  showPublishStepRef.current = showPublishStep
   // Publish an app opens Your apps from any Library tab.
   const openYourApps = (step = 'home') => {
     if (tab !== 'library') selectTab('library')
@@ -3867,6 +3918,7 @@ export default function App({ appId, token }) {
           <PublisherTab
             view={publishView}
             onViewChange={showPublishStep}
+            openRequest={publishedToOpen}
             installed={installed}
             identity={communityIdentity}
             identityError={communityIdentityError}
@@ -3875,13 +3927,15 @@ export default function App({ appId, token }) {
             onPublishLocal={handlePublishLocal}
             onFindPublished={(localAppId, repositoryName) => findPublishedSource(token, localAppId, repositoryName)}
             onPreviewLocal={(localAppId) => loadLocalPublicationPreview(token, localAppId)}
-            onSaveListing={(localAppId, listing) => saveLocalListing(token, localAppId, listing)}
+            onSaveListing={handleSaveListing}
             onPrepareImage={prepareListingImage}
             onListingAgent={handleListingAgent}
             onListingAgentStatus={handleListingAgentStatus}
             onOpenChat={openChat}
             onRunCheck={handlePublishCheck}
             onFixCheck={handlePublishFix}
+            onFixReview={handleReviewFix}
+            onReviewFixStatus={handleReviewFixStatus}
             onLoadReviews={loadPublisherReviews}
             onViewInStore={(communityId) => {
               cancelPendingDestination()
@@ -3895,6 +3949,7 @@ export default function App({ appId, token }) {
             publicationListings={publicationListings}
             publicationStatesError={publicationStatesError}
             onRefreshPublicationStates={refreshPublicationStates}
+            onDismissPublication={dismissPublication}
             onNavigate={() => {
               if (gridScrollRef.current) gridScrollRef.current.scrollTop = 0
             }}
