@@ -145,6 +145,55 @@ test('each Library tab controls the same rendered panel and supplies its current
   }
 })
 
+test('a publish whose status read fails is followed by its banner from the next read that works', async () => {
+  const { dom, restore } = useDom()
+  const doc = dom.window.document
+  const commit = 'a'.repeat(40)
+  const pocket = { id: 42, slug: 'pocket-list', name: 'Pocket List', source_dir: '/data/apps/pocket-list', manifest: { id: 'pocket-list', name: 'Pocket List', version: '1.0.0' } }
+  const listing = { tagline: 'Lists', description: 'A list app', screenshots: [] }
+  const click = async label => {
+    const target = [...doc.querySelectorAll('button')].find(button => button.textContent.trim() === label)
+    assert.ok(target, `${label} in: ${doc.body.textContent}`)
+    await act(async () => { target.click(); await wait(20) })
+  }
+  let sent = false, offline = false, root
+  try {
+    root = await mountApp(dom, async (path, options) => {
+      if (path === '/api/apps/') return json([pocket])
+      if (path === '/api/apps/update-batches') return json({ batches: [] })
+      if (path === '/api/community/identity') return json({ linked: true, issuer: 'iss', subject: 'owner', instance_id: 'inst' })
+      if (path === '/api/community/github-status') return json({ connected: true, login: 'owner' })
+      if (path.startsWith('/api/community/publications/github/preview?')) {
+        return json({ ready: true, accepted_commit: commit, name: 'Pocket List', repository_name: 'pocket-list', listing, draft: listing, checklist: [] })
+      }
+      if (path === '/api/community/publications/github' && options.method === 'POST') {
+        sent = offline = true
+        return json({ status: 'in_review', manifest: { name: 'Pocket List' }, accepted_commit: commit })
+      }
+      if (path.startsWith('/api/community/publications?')) {
+        if (offline) return json({ detail: 'offline' }, 503)
+        return json({ viewer: { handle: 'owner' }, items: sent ? [{ id: 'pub-1', local_app_id: 'app:42', status: 'rejected',
+          review: { status: 'rejected', name: 'Pocket List', version: '1.0.0', note: 'No icon.', commit_sha: commit, started_at: null } }] : [] })
+      }
+      return null
+    })
+    await act(async () => doc.querySelector('[data-library-tab="yours"]').click())
+    await click('Publish an app')
+    await click('Prepare listing')
+    await act(async () => doc.querySelector('.st-publish-consent input').click())
+    await click('Publish…')
+    await click('Publish')
+    assert.match(doc.body.textContent, /Pocket List is submitted/)
+    offline = false
+    await click('Try again')
+    assert.match(doc.body.textContent, /Pocket List 1\.0\.0 was not approved/)
+    assert.doesNotMatch(doc.body.textContent, /Pocket List is submitted/)
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+  }
+})
+
 test('searching from Library opens Store results without remounting the Store body', async () => {
   const { dom, restore } = useDom()
   const doc = dom.window.document

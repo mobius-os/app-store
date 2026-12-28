@@ -68,14 +68,14 @@ test('the open app page shows the reason in full and hands the fix to an agent',
   const click = name => act(async () => button(name).click())
   const pass = ms => act(async () => { t.mock.timers.tick(ms); for (let i = 0; i < 9; i += 1) await Promise.resolve() })
   const asked = [], opened = []
-  let looks = 0, chat = null, view = 'home'
+  let looks = 0, chat = null, view = 'home', ask = async () => ({ chatId: 'chat-1' })
   const refresh = async () => { looks += 1 }
-  const show = state => act(async () => root.render(React.createElement(PublisherTab, {
+  const show = (state, extra) => act(async () => root.render(React.createElement(PublisherTab, {
     installed: [{ id: 42, name: 'Pocket List', source_dir: '/data/apps/pocket-list' }], publicationStates: { 42: state },
     identity: { linked: true }, viewer: { github: { connected: true, login: 'o' } }, view,
     onViewChange: next => { view = next }, onRefreshPublicationStates: refresh, onLoadReviews: async () => ({ items: [] }),
-    onFixReview: async (app, held) => { asked.push([app.id, held.note]); return { chatId: 'chat-1' } },
-    onReviewFixStatus: async () => chat, onOpenChat: id => opened.push(id),
+    onFixReview: async (app, held) => { asked.push([app.id, held.note]); return ask() },
+    onReviewFixStatus: async () => chat, onOpenChat: id => opened.push(id), ...extra,
   })))
   const waiting = { status: 'in_review', repository_url: 'https://github.com/o/pocket-list', review: review('in_review') }
   try {
@@ -131,6 +131,20 @@ test('the open app page shows the reason in full and hands the fix to an agent',
     chat = null
     await show({ ...rejected, review: { ...rejected.review, version: '1.3.0', commit_sha: 'c'.repeat(40) } })
     assert.ok(button('Fix with an agent'), 'a later version starts without the earlier work')
+
+    let answer, found
+    ask = () => new Promise(resolve => { answer = resolve })
+    await click('Fix with an agent')
+    const garden = { ...rejected, review: review('rejected', { name: 'Garden Log', note: 'No icon.', commit_sha: 'f'.repeat(40) }) }
+    await show(null, { openRequest: { appId: 43 }, publicationStates: { 43: garden },
+      installed: [{ id: 43, name: 'Garden Log', source_dir: '/data/apps/garden-log' }],
+      onReviewFixStatus: () => new Promise(resolve => { found = resolve }) })
+    assert.match(doc.body.textContent, /Garden Log 1\.2\.0 was not approved/)
+    assert.equal(button('Fix with an agent'), undefined, 'an agent may already be at work')
+    found({ id: 'chat-3', running: true, awaitingOwner: false }); await pass(0)
+    assert.ok(button('View work'))
+    answer({ chatId: 'chat-2' }); await pass(0)
+    assert.ok(button('View work'), 'an agent starting on one app leaves what the other app shows')
   } finally {
     await act(async () => root.unmount()); t.mock.timers.reset(); Object.assign(globalThis, old); dom.window.close()
     await rm(buildDir, { recursive: true, force: true })

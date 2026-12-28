@@ -1126,28 +1126,26 @@ export default function App({ appId, token }) {
     setPublicationStates(communityPublicationsByLocalApp(payload))
     setPublisherHandle(publicationViewerHandle(payload))
     setPublicationStatesError('')
+    // From here on, the page of the app just published can follow its review.
+    setPublication(current => current && { ...current, followed: true })
     refreshPublicationListings(payload?.items)
   }, [refreshPublicationListings])
 
   const newestRead = useNewestRead()
 
-  // The publications viewer also carries the owner's handle. True once its
-  // answer is the one shown.
+  // The publications viewer also carries the owner's handle.
   const refreshPublicationStates = useCallback(async () => {
     const isNewest = newestRead('publications')
     try {
       const payload = await loadCommunityPublications(token)
-      if (!isNewest()) return false
-      showPublications(payload)
-      return true
+      if (isNewest()) showPublications(payload)
     } catch (error) {
-      if (!isNewest()) return false
+      if (!isNewest()) return
       setPublicationStatesError(error?.message || 'Publication status is unavailable right now.')
       // The app may have changed since the last answer, so nothing here can
       // say it is up to date until a read succeeds again.
       setPublicationStates(current => Object.fromEntries(Object.entries(current)
         .map(([id, state]) => [id, { ...state, accepted_tree_sha: '' }])))
-      return false
     }
   }, [token, newestRead, showPublications])
   const handleSaveListing = useCallback(async (localAppId, listing) => {
@@ -1323,6 +1321,7 @@ export default function App({ appId, token }) {
       if (listed?.status === 'in_review') void announceReviewWhenDecided(token, appId)
       setPublication({
         ...listed,
+        local_app_id: localAppId,
         name: listed?.manifest?.name || repositoryName,
         status: communityPublicationStatus(listed),
         repository_url: communityRepositoryUrl(listed?.repository_url || (
@@ -1332,9 +1331,7 @@ export default function App({ appId, token }) {
         revision_moved: !!(reviewedCommit && result?.published_commit
           && result.published_commit !== String(reviewedCommit).toLowerCase()),
       })
-      const [, read] = await Promise.allSettled([refreshCommunity(), refreshPublicationStates()])
-      // From here on, the app's own page can follow the review.
-      if (read.value) setPublication(current => current && { ...current, followed: true })
+      await Promise.allSettled([refreshCommunity(), refreshPublicationStates()])
       return true
     } catch (error) {
       setPublicationError(error?.message || 'This local app could not be published.')

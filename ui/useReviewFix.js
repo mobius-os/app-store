@@ -47,7 +47,9 @@ export function useReviewFix(app, review, { ask, status }) {
     if (!key || fix) return
     update({ starting: true })
     const started = await ask(app, review)
-    update(started?.chatId ? startedListingAgentRun(null, { appId: app.id, chatId: started.chatId }) : null)
+    const next = started?.chatId ? startedListingAgentRun(null, { appId: app.id, chatId: started.chatId }) : null
+    // Another app's page may be open by now, and what it shows is its own.
+    setCurrent((held) => (held.key === key ? { key, fix: next } : held))
   }
 
   return { fix, start }

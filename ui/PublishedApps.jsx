@@ -213,7 +213,7 @@ function ReviewBanner({ progress, repositoryUrl, children }) {
 
 export function PublishedAppPage({
   app, state, onBack, onPublishUpdate, onEditListing, publishDisabled, onLoadReviews, onViewInStore,
-  reviewFix = null, onFixReview, onOpenChat,
+  reviewFix, onFixReview, onOpenChat,
 }) {
   const stats = state?.stats
   const live = state?.status === 'live'
