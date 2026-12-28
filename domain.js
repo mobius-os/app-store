@@ -34,7 +34,7 @@ export function catalogItemIdFromMessage(event, expectedOrigin, expectedSource) 
 export function storeDestinationFromIntent(intent) {
   if (typeof intent !== 'string') return null
   if (intent.trim().toLowerCase() === 'updates') return { kind: 'updates' }
-  // The invite push opens Library › Invites.
+  // The invite push opens Library › Shared.
   if (intent.trim().toLowerCase() === 'invites') return { kind: 'invites' }
   // The push about the Store's review of your app opens that app's page in
   // Library › Your apps.

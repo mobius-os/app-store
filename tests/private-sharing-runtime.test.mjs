@@ -679,6 +679,8 @@ test('Sent without private access rechecks on Refresh and on coming back from Se
     await click(env.doc.querySelector('[data-library-tab="invites"]'))
     await settle()
     assert.match(env.doc.body.textContent, /Connect GitHub with private access/)
+    assert.equal(env.doc.querySelector('.st-pv-sentapp .st-lib-need-reason').textContent, 'Status unavailable',
+      'a folded row never counts nobody as accepted when GitHub could not be asked')
     const before = sharesRead()
     await click(env.doc.querySelector('[aria-label="Refresh"]'))
     await settle()
@@ -696,6 +698,68 @@ test('Sent without private access rechecks on Refresh and on coming back from Se
     await act(async () => { env.dom.window.dispatchEvent(new env.dom.window.Event('focus')) })
     await settle()
     assert.equal(sharesRead(), settled)
+  } finally {
+    if (store) await act(async () => store.root.unmount())
+    env.restore()
+  }
+})
+
+test('without private access on either side Shared says so once, and clears as soon as the owner is back', async () => {
+  const env = useDom()
+  let store
+  let access = false
+  try {
+    store = await mountStore(env, {
+      routes(method, path) {
+        if (path === '/api/private-invites') return access
+          ? json({ invites: [{ id: 7, repository: 'jonas-k/mobius-plants', from: { login: 'jonas-k' }, app_name: 'Plant Diary', invited_at: ago(1), expired: false }] })
+          : json({ detail: 'Private access is off.', code: 'github_private_access_required' }, 409)
+        if (path === '/api/private-invites/received') return json({ apps: [] })
+        if (path === '/api/private-shares') return json({
+          github: { connected: true, private_access: access },
+          shares: [{ app_id: 16, app_name: 'Pocket List', people_available: access,
+            sent_invites: [{ login: 'pal', status: access ? 'joined' : 'unknown', invited_at: ago(1) }] }],
+        })
+      },
+    })
+    await click(env.doc.querySelector('[data-library-tab="invites"]'))
+    await settle()
+    assert.match(env.doc.body.textContent, /Turn on private GitHub access to see invites/)
+    assert.equal(buttons(env.doc, 'Open GitHub settings').length, 1, 'missing access is said once')
+    // Back from Settings well within the usual minute between reads.
+    access = true
+    await act(async () => { env.dom.window.dispatchEvent(new env.dom.window.Event('focus')) })
+    await settle()
+    assert.doesNotMatch(env.doc.body.textContent, /private GitHub access/)
+    assert.ok(env.doc.querySelector('[data-private-invite="7"]'))
+    assert.equal(env.doc.querySelector('.st-pv-sentapp .st-lib-need-reason').textContent, '1 of 1 accepted')
+  } finally {
+    if (store) await act(async () => store.root.unmount())
+    env.restore()
+  }
+})
+
+test('an app shared with nobody yet stays on Shared, where it can be managed', async () => {
+  const env = useDom()
+  let store
+  try {
+    store = await mountStore(env, {
+      installed: [{ id: 16, slug: 'pocket-list', name: 'Pocket List', version: '0.1.0' }],
+      routes(method, path) {
+        if (path === '/api/private-invites') return json({ invites: [] })
+        if (path === '/api/private-invites/received') return json({ apps: [] })
+        if (path === '/api/private-shares') return json({ github: { connected: true, private_access: true }, shares: [
+          { app_id: 16, app_name: 'Pocket List', sent_at: ago(1), people: [], people_available: true, sent_invites: [] },
+        ] })
+      },
+    })
+    await click(env.doc.querySelector('[data-library-tab="invites"]'))
+    await settle()
+    assert.doesNotMatch(env.doc.body.textContent, /Nothing shared yet/)
+    assert.equal(env.doc.querySelector('.st-pv-sentapp .st-pv-copy').textContent, 'Pocket ListNobody yet')
+    await click(env.doc.querySelector('.st-pv-sentapp'))
+    await click(button(env.doc, 'Manage'))
+    assert.match(env.doc.querySelector('.st-pv-sheet').textContent, /Share privately/)
   } finally {
     if (store) await act(async () => store.root.unmount())
     env.restore()

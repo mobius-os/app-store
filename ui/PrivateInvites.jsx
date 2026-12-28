@@ -63,19 +63,22 @@ function InviteIcon({ name, from, token }) {
 // Both directions on one page: what people shared with you, then what you
 // shared. A side with nothing to show or say is left out.
 export function PrivateInvitesPanel({ sentShares, onRefreshSent, installed = [], onManageShare = null, ...received }) {
-  const { invites, pendingInstalls, privateAccess, error, onOpenGithubSettings, token } = received
+  const { invites, pendingInstalls, privateAccess, error, onRetry, onOpenGithubSettings, token } = received
   const canRead = !!sentShares
-  const refreshRef = useRef(onRefreshSent)
-  refreshRef.current = onRefreshSent
-  useEffect(() => { if (canRead) void refreshRef.current?.() }, [canRead])
-  // Without private access the owner leaves for Settings › GitHub; coming
-  // back re-reads, so the notice clears once access is on. That read asks
-  // only Möbius (GitHub isn't called without access), so no throttle.
   const awaitingAccess = sentShares?.available === true && !sentShares.github?.privateAccess
+  const reads = useRef({})
+  reads.current = { sent: onRefreshSent, received: privateAccess ? null : onRetry }
+  useEffect(() => { if (canRead) void reads.current.sent?.() }, [canRead])
+  // Without private access the owner leaves for Settings › GitHub; coming
+  // back re-reads both sides, so the notice clears once access is on. Möbius
+  // refuses those reads without calling GitHub, so no throttle.
+  const lacksAccess = awaitingAccess || !privateAccess
   useEffect(() => {
-    if (!awaitingAccess) return undefined
+    if (!lacksAccess) return undefined
     const onReturn = () => {
-      if (document.visibilityState !== 'hidden') void refreshRef.current?.()
+      if (document.visibilityState === 'hidden') return
+      void reads.current.sent?.()
+      void reads.current.received?.()
     }
     window.addEventListener('focus', onReturn)
     document.addEventListener('visibilitychange', onReturn)
@@ -83,13 +86,14 @@ export function PrivateInvitesPanel({ sentShares, onRefreshSent, installed = [],
       window.removeEventListener('focus', onReturn)
       document.removeEventListener('visibilitychange', onReturn)
     }
-  }, [awaitingAccess])
+  }, [lacksAccess])
 
   const showReceived = !privateAccess || !!error || invites.length > 0 || pendingInstalls.length > 0
   const groups = sentByApp(sentShares?.items || [])
   const incomplete = !!sentShares?.items.some(share => !share.peopleAvailable)
   // Missing access is said once: by the received side when it lacks it too.
-  const showSent = !!sentShares && (groups.length > 0 || !!sentShares.error || incomplete || (awaitingAccess && privateAccess))
+  const sentNeedsAccess = awaitingAccess && privateAccess
+  const showSent = !!sentShares && (groups.length > 0 || !!sentShares.error || sentNeedsAccess)
   const checking = !!sentShares && sentShares.available === null && !sentShares.error
   return (
     <div className="st-pv-invites">
@@ -101,7 +105,7 @@ export function PrivateInvitesPanel({ sentShares, onRefreshSent, installed = [],
       ) : null}
       {showSent ? (
         <section aria-labelledby="st-pv-sent">
-          <SentInvites shares={sentShares} groups={groups} incomplete={incomplete} awaitingAccess={awaitingAccess}
+          <SentInvites shares={sentShares} groups={groups} incomplete={incomplete} needsAccess={sentNeedsAccess}
             onRefresh={onRefreshSent} installed={installed} onManage={onManageShare}
             onOpenGithubSettings={onOpenGithubSettings} token={token} />
         </section>
@@ -123,16 +127,26 @@ const SENT_STATUS = {
   unknown: 'Status unavailable',
 }
 
-// One entry per shared app, holding everyone it was sent to. The app and the
-// person invited last come first.
+// One entry per app you share, holding everyone it was sent to. The app and
+// the person invited last come first; an app shared with nobody yet stays, so
+// it can still be managed.
 function sentByApp(shares) {
   return shares
     .map(share => ({
       share,
       people: [...(share.sentInvites || [])].sort((a, b) => b.invitedAt.localeCompare(a.invitedAt)),
     }))
-    .filter(({ people }) => people.length)
-    .sort((a, b) => b.people[0].invitedAt.localeCompare(a.people[0].invitedAt))
+    .sort((a, b) => lastSent(b).localeCompare(lastSent(a)))
+}
+
+const lastSent = ({ share, people }) => people[0]?.invitedAt || share.sentAt
+
+// The closed row's answer. A count is only true when GitHub could say who
+// joined.
+function sentSummary(share, people) {
+  if (!share.peopleAvailable) return SENT_STATUS.unknown
+  if (!people.length) return 'Nobody yet'
+  return `${people.filter(person => person.status === 'joined').length} of ${people.length} accepted`
 }
 
 function sentStatus(invite) {
@@ -158,7 +172,6 @@ function PeopleStack({ people, token }) {
 function SentApp({ share, people, app, onManage, token }) {
   const [open, setOpen] = useState(false)
   const panelId = `st-pv-people-${share.appId}`
-  const accepted = people.filter(person => person.status === 'joined').length
   return (
     <div role="listitem">
       <button type="button" className="st-pv-sentapp" aria-expanded={open} aria-controls={open ? panelId : undefined}
@@ -166,26 +179,28 @@ function SentApp({ share, people, app, onManage, token }) {
         <IconBox item={{ name: share.appName, installed_icon_url: installedIconUrl(app) }} token={token} />
         <span className="st-pv-copy">
           <span className="st-lib-need-name">{share.appName}</span>
-          <span className="st-lib-need-reason">{accepted} of {people.length} accepted</span>
+          <span className="st-lib-need-reason">{sentSummary(share, people)}</span>
         </span>
         <PeopleStack people={people} token={token} />
         <ChevronDown className="st-pv-chevron" width={18} height={18} aria-hidden="true" />
       </button>
       {open ? (
         <div className="st-pv-sentopen" id={panelId}>
-          <ul className="st-pv-sentpeople" aria-label={`People invited to ${share.appName}`}>
-            {people.map(invite => (
-              <li className="st-pv-sentperson" key={invite.login}>
-                <PersonAvatar login={invite.login} avatarUrl={invite.avatarUrl} token={token} />
-                <span className="st-pv-who">
-                  <strong>@{invite.login}</strong>
-                  <span className="st-pv-status">
-                    {invite.status === 'joined' ? <Check width={14} height={14} aria-hidden="true" /> : null}{sentStatus(invite)}
+          {people.length ? (
+            <ul className="st-pv-sentpeople" aria-label={`People invited to ${share.appName}`}>
+              {people.map(invite => (
+                <li className="st-pv-sentperson" key={invite.login}>
+                  <PersonAvatar login={invite.login} avatarUrl={invite.avatarUrl} token={token} />
+                  <span className="st-pv-who">
+                    <strong>@{invite.login}</strong>
+                    <span className="st-pv-status">
+                      {invite.status === 'joined' ? <Check width={14} height={14} aria-hidden="true" /> : null}{sentStatus(invite)}
+                    </span>
                   </span>
-                </span>
-              </li>
-            ))}
-          </ul>
+                </li>
+              ))}
+            </ul>
+          ) : null}
           {people.some(person => person.status === 'closed') ? (
             <p className="st-pv-note">GitHub doesn’t say why an invitation closed, so “No longer pending” doesn’t mean it was declined.</p>
           ) : null}
@@ -196,7 +211,7 @@ function SentApp({ share, people, app, onManage, token }) {
   )
 }
 
-function SentInvites({ shares, groups, incomplete, awaitingAccess, onRefresh, installed, onManage, onOpenGithubSettings, token }) {
+function SentInvites({ shares, groups, incomplete, needsAccess, onRefresh, installed, onManage, onOpenGithubSettings, token }) {
   return (
     <>
       <div className="st-pv-headrow">
@@ -206,7 +221,7 @@ function SentInvites({ shares, groups, incomplete, awaitingAccess, onRefresh, in
       </div>
       {shares.error ? (
         <div className="st-notice is-warning" role="status">{shares.error}{groups.length ? ' Showing last known statuses.' : ''}</div>
-      ) : awaitingAccess ? (
+      ) : needsAccess ? (
         <div className="st-lib-notice st-pv-notice" role="status">
           <Lock width={18} height={18} aria-hidden="true" />
           <span className="st-lib-notice-copy">
