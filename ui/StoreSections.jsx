@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowUpRight, ChevronLeft, ChevronRight } from '@openai/apps-sdk-ui/components/Icon'
-import { catalogCategory, catalogKind, creatorStorefront, storeCategory, storeDisplayName } from '../domain.js'
+import { ArrowUpRight, Check, ChevronLeft, ChevronRight } from '@openai/apps-sdk-ui/components/Icon'
+import { catalogCategory, catalogKind, creatorStorefront, officialStorefront, storeCategory, storeDisplayName } from '../domain.js'
 import { InstalledSeal, appPrimaryAction, progressStageFor } from './CatalogCard.jsx'
 import { StatusBadge } from './StatusBadge.jsx'
 import { LibraryStatus, libraryStatusAria } from './LibraryStatus.jsx'
@@ -327,3 +327,80 @@ export function CreatorStorefront({ name, items, token, onPick, hasMore, loading
   )
 }
 
+// Möbius's own page: a cover made of its app icons, then every app in groups.
+// The cover's places run from the logo outwards, [left %, top %, size, strength];
+// a phone has room for the first eight, at places of their own (see theme.js).
+const COVER_ICONS = [
+  ['atlas', 29, 30, 96, 1], ['pages', 71, 27, 96, 1], ['notes', 24, 66, 88, .95], ['voice', 76, 64, 88, .95],
+  ['memory', 15, 42, 72, .8], ['maps', 85, 41, 72, .8], ['kanban', 12, 80, 64, .62], ['habits', 88, 79, 64, .62],
+  ['reflection', 19, 13, 60, .62], ['social', 81, 11, 60, .62], ['latex', 38, 10, 54, .6], ['webstudio', 62, 9, 54, .6],
+  ['integrations', 36, 86, 54, .6], ['workout', 64, 87, 54, .6], ['beat-machine', 5, 58, 56, .42], ['news', 95, 57, 56, .42],
+  ['connect', 6, 22, 52, .36], ['tasks', 94, 20, 52, .36],
+]
+
+export function OfficialStorefront({ items, token, onPick, libraryRouteFor = () => null, onOpenLibraryRoute,
+  lifecycleById = new Map(), updateStages = {} }) {
+  const { items: work, groups } = officialStorefront(items)
+  const byId = new Map(work.map(item => [item.manifest.id, item]))
+  const starters = work.filter(item => listingHero(item)).slice(0, 4)
+  const summary = item => listingFor(item)?.tagline || item.summary || item.manifest.description
+  const card = (item, shelf) => {
+    const route = libraryRouteFor(item.id)
+    return (
+      <button type="button" className={shelf === 'start' ? 'st-official-start' : 'st-official-row'} data-focus-return={`official-${shelf}:${item.id}`}
+        onClick={event => route ? onOpenLibraryRoute(route, event.currentTarget) : onPick(item)}
+        aria-label={route ? libraryStatusAria(item.manifest.name, route, updateStages[item.id]) : `${item.manifest.name} — open details`}>
+        {shelf === 'start' ? <span className="st-official-art"><StoreImage item={item} path={listingHero(item)} token={token} alt="" /></span> : null}
+        <span className="st-official-app">
+          <span className="st-icon-slot">
+            <IconBox item={item} token={token} />
+            {lifecycleById.get(item.id)?.cardVariant === 'update' ? <InstalledSeal update /> : null}
+          </span>
+          <span className="st-official-copy">
+            <strong>{storeDisplayName(item.manifest.name)}</strong>
+            <span>{summary(item)}</span>
+            {route ? <LibraryStatus route={route} updateStage={updateStages[item.id]} /> : null}
+          </span>
+        </span>
+      </button>
+    )
+  }
+  return (
+    <div className="st-official">
+      <div className="st-official-cover" aria-hidden="true">
+        <div className="st-official-sky">
+          {COVER_ICONS.map(([id, x, y, size, strength]) => byId.has(id) ? (
+            <span key={id} className="st-official-float" style={{ '--x': `${x}%`, '--y': `${y}%`, '--size': `${size}px`, opacity: strength }}>
+              <IconBox item={byId.get(id)} token={token} />
+            </span>
+          ) : null)}
+          {/* The shell serves its own mark, so every Möbius shows its current logo. */}
+          <img className="st-official-mark" src="/moebius.png" alt="" onError={event => { event.currentTarget.style.display = 'none' }} />
+        </div>
+      </div>
+      <header className="st-official-head">
+        <div>
+          <div className="st-official-name">
+            <h1>Möbius</h1>
+            <span className="st-official-badge"><Check width={14} height={14} aria-hidden="true" />Official</span>
+          </div>
+          <p>Apps from the team that makes Möbius.</p>
+        </div>
+        <a className="st-creator-source" href="https://github.com/mobius-os" target="_blank" rel="noopener noreferrer">GitHub <ArrowUpRight width={16} height={16} aria-hidden="true" /></a>
+      </header>
+      {starters.length > 1 ? (
+        <section className="st-official-group" aria-labelledby="st-official-start-title">
+          <h2 id="st-official-start-title">Start here</h2>
+          <ul className="st-official-starts">{starters.map(item => <li key={item.id}>{card(item, 'start')}</li>)}</ul>
+        </section>
+      ) : null}
+      {groups.map(group => (
+        <section key={group.id} className="st-official-group" aria-labelledby={`st-official-${group.id}`}>
+          <h2 id={`st-official-${group.id}`}>{group.title}</h2>
+          <ul className="st-official-rows">{group.items.map(item => <li key={item.id}>{card(item, group.id)}</li>)}</ul>
+        </section>
+      ))}
+      {!work.length ? <p className="st-empty-text">Möbius’s apps could not be loaded. Try again in a moment.</p> : null}
+    </div>
+  )
+}

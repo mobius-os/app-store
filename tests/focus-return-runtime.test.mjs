@@ -61,7 +61,8 @@ const newListings = ['One', 'Two', 'Three', 'Four'].map((name, day) => ({
 
 // `reviews` holds the shared listing's reviews read until the test resolves it.
 // `installed` and `publications` are this Möbius's apps and what it has published.
-async function mountStore({ reviews = null, installed = [], publications = [], listings = [sharedListing] } = {}) {
+// `manifests` holds the app files the Store can read, by address.
+async function mountStore({ reviews = null, installed = [], publications = [], listings = [sharedListing], manifests = {} } = {}) {
   const dom = new JSDOM('<div id="root"></div>', { url: 'https://store.test/', pretendToBeVisual: true })
   const keys = ['window', 'document', 'HTMLElement', 'ResizeObserver', 'fetch', 'IS_REACT_ACT_ENVIRONMENT']
   const old = Object.fromEntries(keys.map(key => [key, globalThis[key]]))
@@ -98,6 +99,8 @@ async function mountStore({ reviews = null, installed = [], publications = [], l
         return json({ items: [{ id: 'r1', stars: 5, review_text: 'Useful.', author_handle: 'someone' }] })
       }
       if (path === `/api/community/apps/${sharedListing.id}`) return json(sharedListing)
+      const read = path.startsWith('/api/proxy?') && new URL(path, dom.window.location.href).searchParams.get('url')
+      if (read && manifests[read]) return json(manifests[read])
       return json({}, 404)
     },
   })
@@ -119,6 +122,10 @@ async function mountStore({ reviews = null, installed = [], publications = [], l
     async hostBack(label) {
       const entry = entries.findLast(candidate => candidate.label === label && !candidate.closed)
       await act(async () => { entry.closed = true; entry.callbacks.onBack() })
+    },
+    async hostForward(label) {
+      const entry = entries.findLast(candidate => candidate.label === label && candidate.closed)
+      await act(async () => { entry.closed = false; entry.callbacks.onForward() })
     },
     async settle() {
       for (let turn = 0; turn < 10; turn += 1) {
@@ -200,6 +207,107 @@ test('a creator page opened from an app page returns focus to the developer link
     await view.hostBack('app-store-creator')
     await until(() => view.doc.querySelector('#st-detail-name'), 'the app page to return')
     assert.ok(view.focused()?.matches('.st-dh-dev'), 'focus is back on the developer link in the header')
+  } finally { await view.close() }
+})
+
+test('the maker on a Library app page opens their creator page, and Back returns to that Library page', async () => {
+  // The app opened last is the Library cover; the other one is a row with a menu.
+  const official = (id, slug, name, opened) => ({ id, slug, name, version: '1.0.0', last_opened_at: opened,
+    manifest_url: `https://raw.githubusercontent.com/mobius-os/app-${slug}/main#manifest-id=${slug}`,
+    source_manifest: { id: slug, url: `https://raw.githubusercontent.com/mobius-os/app-${slug}/main/mobius.json` },
+    manifest: { id: slug, name, version: '1.0.0' } })
+  const view = await mountStore({ installed: [
+    official(11, 'voice', 'Voice', '2026-12-01T10:00:00Z'), official(12, 'memory', 'Memory', '2026-12-02T10:00:00Z'),
+  ] })
+  try {
+    await act(async () => tabNamed(view.doc, 'Library').click())
+    await view.activate(await view.find('[aria-label="More for Voice"]', 'the app row menu'))
+    await view.activate(await view.find('[aria-label="Voice page in Library"]', 'the App page item'))
+    const list = () => view.doc.querySelector('.st-scroll:not(.is-detail)')
+    list().scrollTop = 120
+    await view.activate(await view.find('.st-lib-app button.st-dh-dev', 'the maker link'))
+    await until(() => view.focused()?.matches('.st-official h1'), 'the official page title to take focus')
+    assert.equal(list().scrollTop, 0, 'the official page opens at its top')
+    list().scrollTop = 500
+    await view.activate(await view.find('.st-official [aria-label$="open details"]', 'an app on the official page'))
+    await view.hostBack('app-store-detail')
+    await until(() => view.doc.querySelector('.st-official'), 'the official page to return')
+    assert.equal(list().scrollTop, 500, 'Back from an app keeps the place on the official page')
+    await view.hostBack('app-store-creator')
+    await until(() => view.doc.querySelector('.st-lib-app'), 'the Library app page to return')
+    assert.ok(view.focused()?.matches('.st-lib-app button.st-dh-dev'), 'focus is back on the maker link')
+    assert.equal(list().scrollTop, 120, 'the Library app page is where it was left')
+  } finally { await view.close() }
+})
+
+for (const author of ['mobius-os', ['mobius-os']]) test(`an app that only calls its author ${JSON.stringify(author)} never links to the official page`, async () => {
+  const url = 'https://gitlab.com/someone/clock/-/raw/main/mobius.json'
+  const manifest = { id: 'clock', name: 'Clock', version: '1.0.0', description: 'Tells the time.', author }
+  const row = (id, slug, name, opened, source) => ({ id, slug, name, version: '1.0.0', last_opened_at: opened,
+    manifest_url: source, source_manifest: { id: slug, url: source }, manifest: { id: slug, name, version: '1.0.0' } })
+  const view = await mountStore({ manifests: { [url]: manifest }, installed: [
+    row(21, 'clock', 'Clock', '2026-12-01T10:00:00Z', url),
+    row(12, 'memory', 'Memory', '2026-12-02T10:00:00Z', 'https://raw.githubusercontent.com/mobius-os/app-memory/main/mobius.json'),
+  ] })
+  try {
+    await act(async () => tabNamed(view.doc, 'Library').click())
+    await view.activate(await view.find('[aria-label="More for Clock"]', 'the app row menu'))
+    await view.activate(await view.find('[aria-label="Clock page in Library"]', 'the App page item'))
+    await until(() => /Tells the time\./.test(view.doc.querySelector('.st-lib-app')?.textContent), "the app's own details to load")
+    await view.activate(await view.find('.st-lib-app button.st-dh-dev', 'the maker link'))
+    await until(() => view.doc.querySelector('.st-official, .st-creator'), 'the maker page')
+    assert.ok(!view.doc.querySelector('.st-official'), 'the official page is not theirs')
+    assert.match(view.doc.querySelector('.st-creator').textContent, /Clock/, 'their page lists their app')
+  } finally { await view.close() }
+})
+
+test("a creator page opens at its top, and Back returns every page to where it was scrolled", async () => {
+  const view = await mountStore()
+  const list = () => view.doc.querySelector('.st-scroll:not(.is-detail)')
+  try {
+    await act(async () => tabNamed(view.doc, 'Apps').click())
+    const card = await view.find('[aria-label="Shared Notes — open details"]', 'the shared listing')
+    list().scrollTop = 900
+    await view.activate(card)
+    await view.activate(await view.find('.st-dh-dev[data-focus-return]', 'the developer link'))
+    await until(() => view.doc.querySelector('.st-creator h1'), 'the creator page')
+    assert.equal(list().scrollTop, 0, 'the creator page opens at its top')
+
+    list().scrollTop = 300
+    await view.activate(await view.find('[aria-label="Shared Notes — open details"]', 'the app on the creator page'))
+    await view.hostBack('app-store-detail')
+    await until(() => view.doc.querySelector('.st-creator h1'), 'the creator page to return')
+    assert.equal(list().scrollTop, 300, 'Back from an app keeps the place on the creator page')
+
+    await view.hostBack('app-store-creator')
+    await until(() => view.doc.querySelector('#st-detail-name'), 'the app page to return')
+    await view.hostBack('app-store-detail')
+    await until(list, 'the list to return')
+    assert.equal(list().scrollTop, 900, 'the list is where it was left')
+
+    await view.hostForward('app-store-detail')
+    await view.hostForward('app-store-creator')
+    await until(() => view.doc.querySelector('.st-creator h1'), 'the creator page again')
+    assert.equal(list().scrollTop, 0, 'Forward opens the creator page at its top too')
+  } finally { await view.close() }
+})
+
+test('a category page opened from an app opens at its top, and Back returns the list to its place', async () => {
+  const view = await mountStore()
+  const list = () => view.doc.querySelector('.st-scroll:not(.is-detail)')
+  try {
+    await act(async () => tabNamed(view.doc, 'Apps').click())
+    const card = await view.find('[aria-label="Shared Notes — open details"]', 'the shared listing')
+    list().scrollTop = 900
+    await view.activate(card)
+    await view.activate(await view.find('[aria-label^="Category: "]', 'the category link'))
+    await until(list, 'the category page')
+    assert.equal(list().scrollTop, 0)
+    await view.hostBack('app-store-category')
+    await until(() => view.doc.querySelector('#st-detail-name'), 'the app page to return')
+    await view.hostBack('app-store-detail')
+    await until(list, 'the list to return')
+    assert.equal(list().scrollTop, 900)
   } finally { await view.close() }
 })
 

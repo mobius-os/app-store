@@ -2127,6 +2127,7 @@ export const CSS = `
 .st-dh-category:hover { color: var(--st-link); }
 .st-dh-dev { display: block; margin-top: 4px; padding: 0; min-height: 30px; border: 0; background: none; color: var(--st-link); font: 600 var(--t-body) var(--font); text-align: left; cursor: pointer; }
 button.st-dh-dev:hover { text-decoration: underline; }
+span.st-dh-dev { cursor: default; }
 .st-dh-sub { margin: 2px 0 0; color: var(--muted); font-size: var(--t-body); line-height: 1.5; }
 .st-dh-acts { display: flex; align-items: center; gap: 10px; margin-top: 13px; }
 .st-dbtn {
@@ -2386,6 +2387,72 @@ button.st-dh-dev:hover { text-decoration: underline; }
   .st-creator-work-head h2 { width: 100%; font: 700 var(--t-heading)/1.25 var(--font); letter-spacing: -.02em; }
 }
 @media (prefers-reduced-motion: reduce) { .st-creator-card-art { transition: none; } }
+
+/* Möbius's own page: a violet cover that fades into the page, floating its app
+   icons around the logo, then plain rows in groups. */
+.st-root { --st-official-wash: color-mix(in srgb, var(--accent) 20%, var(--bg)); }
+.st-lnav[data-cover] { border-bottom-color: transparent; background: var(--st-official-wash); }
+.st-scroll:has(> * .st-official-cover) { padding-top: 0; }
+.st-official { padding-bottom: 24px; }
+.st-official-cover { position: relative; left: 50%; width: calc(100vw + 2px); height: 370px; transform: translateX(-50%); overflow: hidden; background: linear-gradient(var(--st-official-wash), var(--bg) 96%); }
+.st-official-sky { position: absolute; inset: 0 0 48px; max-width: 1240px; margin: 0 auto; }
+.st-official-float { position: absolute; left: var(--x); top: var(--y); width: var(--size); height: var(--size); translate: -50% -50%; }
+.st-official-float > .st-icon-wrap { width: 100%; height: 100%; margin: 0; border: 0; background: none; box-shadow: none; animation: none; }
+.st-official-float > .st-icon-wrap .st-icon-img { width: 100%; height: 100%; }
+.st-official-float > .st-icon-wrap--letter { visibility: hidden; }
+.st-official-mark { position: absolute; left: 50%; top: 49%; width: 216px; height: 216px; translate: -50% -50%; object-fit: contain; }
+@media (prefers-reduced-motion: no-preference) {
+  .st-official-float { animation: st-official-drift 7s ease-in-out infinite alternate; }
+  .st-official-float:nth-child(3n) { animation-duration: 9s; animation-delay: -3s; }
+  .st-official-float:nth-child(3n + 1) { animation-duration: 8s; animation-delay: -5s; }
+  @keyframes st-official-drift { from { transform: translateY(-4px); } to { transform: translateY(5px); } }
+}
+.st-official-head { position: relative; display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; }
+.st-official-name { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.st-official-head h1 { margin: 0; font: 700 var(--t-display)/1.05 var(--font); letter-spacing: -.035em; }
+.st-official-head p { margin: 12px 0 0; font-size: var(--t-body); line-height: 1.5; }
+.st-official-badge { display: inline-flex; align-items: center; gap: 5px; min-height: 28px; padding: 0 11px 0 8px; border-radius: 999px; background: var(--text); color: var(--bg); font: 600 var(--t-small)/1 var(--font); }
+.st-official-group { margin-top: 40px; }
+.st-official-group h2 { margin: 0 0 14px; font: 700 var(--t-heading)/1.25 var(--font); letter-spacing: -.02em; }
+.st-official :is(.st-official-rows, .st-official-starts) { display: grid; margin: 0; padding: 0; list-style: none; }
+.st-official-rows { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 28px; }
+.st-official-starts { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; }
+.st-official li { min-width: 0; }
+.st-official-start, .st-official-row { display: block; width: 100%; padding: 0; border: 0; border-radius: 14px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.st-official-row { width: calc(100% + 16px); margin: 0 -8px; padding: 8px; border-radius: 16px; }
+.st-official-art { display: block; overflow: hidden; aspect-ratio: 16 / 10; margin-bottom: 12px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface-2); }
+.st-official-art img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 72% 50%; transition: transform .2s; }
+.st-official-app { display: flex; align-items: center; gap: 14px; min-height: 56px; }
+.st-official-start .st-official-app { align-items: flex-start; gap: 12px; }
+.st-official-app > .st-icon-slot { flex: none; margin: 0; }
+.st-official-app .st-icon-wrap { width: 56px; height: 56px; border-radius: 13px; }
+.st-official-start .st-icon-wrap { width: 40px; height: 40px; border-radius: 10px; }
+.st-official-copy { display: block; min-width: 0; }
+.st-official-copy > strong { display: block; font-size: var(--t-body); font-weight: 600; line-height: 1.35; }
+.st-official-copy > strong + span { display: -webkit-box; margin-top: 2px; overflow: hidden; color: var(--muted); font-size: var(--t-small); line-height: 1.4; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.st-official button:focus-visible, .st-official a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+@media (hover: hover) { .st-official-row:hover { background: var(--surface); } .st-official-start:hover .st-official-art img { transform: scale(1.025); } }
+@media (prefers-reduced-motion: reduce) { .st-official-art img { transition: none; } }
+@media (max-width: 680px) {
+  .st-official-cover { height: 290px; }
+  .st-official-sky { bottom: 28px; }
+  .st-official-mark { width: 148px; height: 148px; }
+  .st-official-float { width: var(--phone-size, 60px); height: var(--phone-size, 60px); left: var(--px); top: var(--py); }
+  .st-official-float:nth-child(1) { --px: 17%; --py: 20%; }
+  .st-official-float:nth-child(2) { --px: 83%; --py: 20%; }
+  .st-official-float:nth-child(3) { --px: 14%; --py: 60%; --phone-size: 54px; }
+  .st-official-float:nth-child(4) { --px: 86%; --py: 60%; --phone-size: 54px; }
+  .st-official-float:nth-child(5) { --px: 37%; --py: 9%; --phone-size: 40px; }
+  .st-official-float:nth-child(6) { --px: 63%; --py: 9%; --phone-size: 40px; }
+  .st-official-float:nth-child(7) { --px: 33%; --py: 91%; --phone-size: 42px; }
+  .st-official-float:nth-child(8) { --px: 67%; --py: 91%; --phone-size: 42px; }
+  .st-official-float:nth-child(n + 9) { display: none; }
+  .st-official-head { flex-direction: column; align-items: flex-start; gap: 16px; }
+  .st-official-group { margin-top: 32px; }
+  .st-official-rows { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .st-official .st-official-starts { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 78%; gap: 14px; margin-inline: -16px; padding-inline: 16px; overflow-x: auto; overscroll-behavior-x: contain; scroll-padding-inline: 16px; scroll-snap-type: x mandatory; scrollbar-width: none; }
+  .st-official-starts > li { scroll-snap-align: start; }
+}
 
 /* Row hover: rows only have a divider above them, so hover is a
    soft rounded highlight behind the whole row rather than a coloured line,

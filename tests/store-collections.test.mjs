@@ -8,6 +8,16 @@ test('an app keeps the owner of its repository, not the person behind its commun
   assert.equal(catalogPublisher({repository:'mobius-os/app-kanban',community_feedback:{author:{handle:'example-publisher'}}}), 'mobius-os')
   assert.equal(catalogPublisher({repository:'example/published-app'}), 'example')
 })
+test('only an app from a mobius-os repository is credited to mobius-os', () => {
+  const claims = {manifest:{author:'mobius-os'}, publisher:{handle:'mobius-os'}, community:{author:{handle:'mobius-os'}}}
+  assert.equal(catalogPublisher({...claims, repository:'mobius-os/app-maps'}), 'mobius-os')
+  assert.equal(catalogPublisher({...claims, repository:'someone/maps'}), 'someone')
+  assert.equal(catalogPublisher({...claims, manifest_url:'https://gitlab.com/someone/maps/-/raw/main/mobius.json'}), 'Community')
+  assert.equal(catalogPublisher({manifest:{author:'Someone'}}), 'Someone', 'other names stay as written')
+  for (const author of [['mobius-os'], [['mobius-os']], {name:'mobius-os'}, 7, '', ' mobius-os ']) {
+    assert.equal(catalogPublisher({manifest:{author}}), 'Community', `an author written as ${JSON.stringify(author)}`)
+  }
+})
 test('Library counts each installed app once across Needs you and Updates, even when both tabs contain it', () => {
   const rows = ['fix', 'setup', 'setup-and-update', 'ready', 'alias', 'uninstalled',
     ...Array.from({ length: 6 }, (_, index) => `update-${index}`)].map(id => ({ id, name: id }))
@@ -99,5 +109,5 @@ test('a creator page keeps its Back control and the shell menu, not Store sectio
   assert.match(source,/\(phone && tab === 'search' && !creatorOpen\)/)
   assert.match(source,/\{tab === 'search' && !query\.trim\(\) && !creatorOpen \? \(/)
   // Back sits in the app page's fixed bar, above the scrolling page.
-  assert.match(source,/\{creatorOpen \? \(\s*<div className="st-lnav">\s*<button type="button" className="st-backlink" onClick=\{closeCollection\}>/)
+  assert.match(source,/\{creatorOpen \? \(\s*<div className="st-lnav"[^\n]*>\s*<button type="button" className="st-backlink" onClick=\{closeCollection\}>/)
 })
