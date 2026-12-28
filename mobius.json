@@ -13,7 +13,7 @@
   "embeds_agent": true,
   "agent": {
     "scope": "admin",
-    "reason": "Reviews updates and prepares, checks and fixes the apps you publish"
+    "reason": "Reviews updates, and prepares and fixes the apps you publish"
   },
   "offline": {
     "reads": true,

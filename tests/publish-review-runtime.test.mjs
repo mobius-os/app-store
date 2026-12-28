@@ -158,7 +158,7 @@ test('the publish step never offers a version the Store already has, and says wh
     accepted_tree_sha: accepted, review: { status, version: '1.1.0', note: 'No.', commit_sha: COMMIT, tree_sha: tree } } })
   const panel = await mountPublisher({ props: { view: 'choose', publicationStates: states(tree), onLoadReviews: async () => [] } })
   const { doc } = panel
-  const panelText = () => doc.querySelector('.st-listing-release-panel').textContent
+  const panelText = () => doc.querySelector('.st-listing-page').textContent
   try {
     assert.match(doc.querySelector('.st-publish-row').textContent, /Live · Up to date/)
     await panel.click('Edit listing')
@@ -166,6 +166,7 @@ test('the publish step never offers a version the Store already has, and says wh
     await panel.click('Back to publishing')
     assert.match(panelText(), /The Store already has this version/)
     assert.ok(!panel.button('Publish app') && !doc.querySelector('.st-publish-consent'))
+    assert.ok(!doc.querySelector('.st-review-row[aria-expanded]'), 'no repository to name')
     await panel.update({ publicationStates: states(tree, 'rejected') })
     assert.match(panelText(), /Version 1\.1\.0 was not approved, and the app hasn’t changed since/)
 
@@ -183,6 +184,35 @@ test('the publish step never offers a version the Store already has, and says wh
   }
 })
 
+test('the repository name stays open while it is typed, and says what is wrong beside the field', async () => {
+  const panel = await openReleasePanel()
+  const { doc, dom } = panel
+  const field = () => doc.querySelector('.st-review-repository input')
+  const row = () => doc.querySelector('.st-review-row[aria-expanded]')
+  const type = value => act(async () => {
+    Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(field(), value)
+    field().dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+  })
+  try {
+    assert.equal(field(), null)
+    await act(async () => row().click())
+    const input = field()
+    await type('')
+    assert.match(doc.getElementById(input.getAttribute('aria-describedby')).textContent, /letters, numbers/)
+    assert.match(doc.getElementById('st-publish-needs').className, /st-sr-only/, 'said once on screen, so the field does not jump')
+    await act(async () => row().click())
+    assert.equal(row().getAttribute('aria-expanded'), 'true', 'a name that cannot be used keeps its field showing')
+    await type('a')
+    assert.equal(field(), input, 'the first valid letter does not close the field')
+    assert.equal(row().getAttribute('aria-expanded'), 'true')
+    assert.equal(input.hasAttribute('aria-describedby'), false)
+    await act(async () => row().click())
+    assert.equal(field(), null)
+  } finally {
+    await panel.close()
+  }
+})
+
 test('the publish step shows the description as written and no empty artwork', async () => {
   const listing = { ...readyPreview().listing, description: 'One line.\n\n- First\n- Second' }
   const panel = await mountPublisher({ props: { onPreviewLocal: async () => ({ ...readyPreview(), asset_root: '/a/', listing }) } })
@@ -191,15 +221,18 @@ test('the publish step shows the description as written and no empty artwork', a
     await panel.click('Publish an app')
     await panel.click('Prepare listing')
     await panel.settle()
+    await panel.click('More')
     assert.deepEqual([...doc.querySelectorAll('.st-listing-body li')].map(item => item.textContent), ['First', 'Second'])
-    assert.equal(doc.querySelector('.st-listing-hero').hasAttribute('data-plain'), true)
+    assert.equal(!!doc.querySelector('.st-cover.is-icon'), true)
+    assert.equal(doc.querySelector('.st-review-row .st-icon-wrap'), null)
     await panel.update({ onPreviewLocal: async () => ({ ...readyPreview(), asset_root: '/a/', listing: { ...listing, hero: { path: 'hero.png' } } }) })
     await panel.click('Back')
     await panel.click('Prepare listing')
     await panel.settle()
-    assert.equal(doc.querySelector('.st-listing-hero').hasAttribute('data-plain'), false)
-    await act(async () => doc.querySelector('.st-listing-hero > img').dispatchEvent(new panel.dom.window.Event('error')))
-    assert.equal(doc.querySelector('.st-listing-hero').hasAttribute('data-plain'), true, 'artwork that fails to load leaves no block')
+    assert.equal(!!doc.querySelector('.st-cover.is-art'), true)
+    assert.ok(doc.querySelector('.st-review-row .st-icon-wrap'), 'artwork takes the cover, so the icon shows on its row')
+    await act(async () => doc.querySelector('.st-cover-art').dispatchEvent(new panel.dom.window.Event('error')))
+    assert.equal(!!doc.querySelector('.st-cover.is-icon'), true, 'artwork that fails to load leaves the icon, not an empty block')
   } finally {
     await panel.close()
   }
@@ -307,8 +340,8 @@ test('an older Möbius asks for a category without holding publishing back', asy
   })
   try {
     assert.match(view.text(), /Choose a category so people can find your app/)
-    await view.click('Choose category')
-    assert.ok(view.doc.querySelector('.st-edit-category'))
+    await view.click('CategoryChooseChoose a category so people can find your app.')
+    assert.ok(view.doc.querySelector('.st-edit-category').contains(view.doc.activeElement), 'the row opens at its own picker')
     await view.click('Back to publishing')
     await view.consent()
     await view.click('Publish app')

@@ -1154,46 +1154,16 @@ export const CSS = `
 .st-publish-row-copy .st-publish-row-message { display: block; margin-top: 4px; color: var(--danger-text, var(--danger)); }
 .st-publish-icon { position: relative; width: 48px; height: 48px; border-radius: 12px; overflow: hidden; display: grid; place-items: center; color: var(--muted); background: var(--surface-2, var(--bg)); font-weight: 700; }
 .st-publish-icon img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.st-listing-review { overflow: hidden; border: 1px solid var(--border); border-radius: 20px; background: var(--surface); }
-.st-listing-review-top { min-height: 50px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; }
+.st-listing-review-top { min-height: 50px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .st-listing-review-top > span { color: var(--muted); font-size: var(--t-small); }
 .st-listing-loading { min-height: 260px; display: grid; place-items: center; color: var(--muted); }
 .st-listing-incomplete { min-height: 220px; padding: 28px; display: flex; align-items: center; justify-content: center; gap: 16px; color: var(--muted); text-align: left; }
 .st-listing-incomplete > div { display: grid; gap: 4px; max-width: 440px; }
 .st-listing-incomplete strong { color: var(--text); font-size: var(--t-body); }
 .st-listing-agent { justify-self: start; margin-top: 8px; }
-.st-listing-review > .st-listing-agent { margin: 0 22px 18px; }
 .st-listing-incomplete span { font-size: var(--t-small); line-height: 1.45; }
-.st-listing-hero { grid-area: hero; position: relative; min-height: clamp(280px, 46vw, 420px); overflow: hidden; background: var(--bg); }
-/* Without artwork the name is a plain heading, not a caption over a picture. */
-.st-listing-hero[data-plain] { min-height: 0; padding: 22px 22px 0; background: none; }
-.st-listing-hero > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.st-listing-hero-shade { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(4, 6, 8, .88) 0%, rgba(4, 6, 8, .45) 48%, rgba(4, 6, 8, .05) 82%); }
-.st-listing-hero-copy { position: absolute; z-index: 1; left: clamp(18px, 5vw, 48px); bottom: clamp(22px, 5vw, 48px); max-width: min(420px, 72%); color: white; }
-.st-listing-hero-copy > img { width: 58px; height: 58px; margin-bottom: 14px; border-radius: 16px; object-fit: cover; box-shadow: 0 12px 30px #0007; }
-.st-listing-hero-copy h3 { margin: 5px 0 7px; font: 700 var(--t-display)/1.05 var(--font); letter-spacing: -.035em; }
-.st-listing-hero-copy p { margin: 0; max-width: 32ch; font-size: var(--t-body); line-height: 1.35; color: rgba(255,255,255,.82); }
-.st-listing-hero[data-plain] > .st-listing-hero-copy { position: static; max-width: none; color: var(--text); }
-.st-listing-hero[data-plain] > .st-listing-hero-copy > img { box-shadow: none; }
-.st-listing-hero[data-plain] > .st-listing-hero-copy p { color: var(--muted); }
-.st-listing-body { grid-area: body; min-width: 0; padding: 22px; }
-/* Every screenshot whole and in its own shape, so the owner sees what goes public. */
-.st-listing-gallery { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; }
-.st-listing-gallery figure { margin: 0; max-width: 100%; }
-.st-listing-gallery img { display: block; box-sizing: border-box; width: auto; max-width: 100%; height: auto; max-height: 320px; border: 1px solid var(--border); border-radius: 12px; }
-.st-listing-gallery figcaption { contain: inline-size; padding: 8px 2px 0; color: var(--muted); font-size: var(--t-small); }
-.st-listing-ready-layout {
-  display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(280px, .75fr);
-  border-top: 1px solid var(--border); grid-template-rows: auto 1fr; grid-template-areas: "hero release" "body release";
-}
-.st-listing-release-panel { grid-area: release; display: grid; align-content: start; gap: 20px; padding: 24px; border-left: 1px solid var(--border); }
-.st-listing-release-panel > * { min-width: 0; }
-.st-listing-release-copy h3 { margin: 0 0 7px; font: 700 var(--t-heading)/1.25 var(--font); letter-spacing: -.02em; }
-.st-listing-release-copy p { margin: 0; color: var(--muted); font-size: var(--t-small); line-height: 1.55; }
-.st-listing-release-copy p + p { margin-top: 8px; }
-.st-listing-revise { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 20px; border-top: 1px solid var(--border); }
-.st-publish-needs { margin: -10px 0 0; color: var(--muted); font-size: var(--t-small); line-height: 1.45; }
-.st-listing-work { display: grid; gap: 20px; padding: 4px 18px 22px; }
+.st-publish-needs { margin: 0; color: var(--muted); font-size: var(--t-small); line-height: 1.45; }
+.st-listing-work { display: grid; gap: 20px; padding-top: 8px; }
 .st-listing-work > .st-listing-agent { margin: 0; }
 
 .st-find-sent { font-size: var(--t-small); }
@@ -1306,9 +1276,11 @@ export const CSS = `
 .st-edit-error { margin: 0; color: var(--danger-text, var(--danger)); font-size: var(--t-small); }
 .st-edit-actions {
   position: sticky; bottom: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  margin: 0 -18px -22px; padding: 12px 18px; border-top: 1px solid var(--border);
-  background: color-mix(in srgb, var(--surface) 94%, transparent); backdrop-filter: blur(8px);
+  padding: 12px 0; border-top: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg) 94%, transparent); backdrop-filter: blur(8px);
 }
+/* It sticks above the page's own bottom padding; this covers what would show there. */
+.st-edit-actions::after { content: ""; position: absolute; inset: 100% 0 auto; height: max(16px, env(safe-area-inset-bottom)); background: var(--bg); }
 .st-edit-actions > span { color: var(--muted); font-size: var(--t-small); line-height: 1.4; }
 .st-edit-actions .st-btn { flex: none; }
 
@@ -1338,9 +1310,7 @@ export const CSS = `
   .st-edit-add:hover:not(:disabled) { border-color: var(--st-line-strong); color: var(--st-link); }
 }
 @media (max-width: 680px) {
-  .st-listing-work { padding: 4px 12px 18px; }
   .st-checklist-actions { width: 100%; }
-  .st-edit-actions { margin: 0 -12px -18px; padding: 12px; }
 }
 @media (max-width: 480px) {
   .st-checklist li { grid-template-columns: 20px minmax(0, 1fr); }
@@ -1359,15 +1329,6 @@ export const CSS = `
   .st-publish-list { grid-template-columns: 1fr; }
   .st-publish-row { grid-template-columns: auto minmax(0, 1fr); }
   .st-publish-row > .st-btn { grid-column: 1 / -1; }
-  .st-listing-ready-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-template-areas: "hero" "release" "body"; }
-  .st-listing-hero { min-height: 280px; }
-  .st-listing-hero[data-plain] { padding: 20px 16px; }
-  .st-listing-body { padding: 20px 16px; border-top: 1px solid var(--border); }
-  .st-listing-release-panel { gap: 16px; padding: 20px 16px; border-left: 0; border-top: 1px solid var(--border); }
-  .st-listing-gallery { gap: 12px; }
-  .st-listing-gallery img { max-height: 240px; }
-  .st-listing-hero-copy { max-width: 82%; }
-  .st-listing-hero-shade { background: linear-gradient(0deg, rgba(4, 6, 8, .9) 0%, rgba(4, 6, 8, .15) 88%); }
 }
 
 /* Spotlight: the Store's top carousel. One app at a time, story-style
@@ -1804,13 +1765,6 @@ export const CSS = `
 .st-license-badge { white-space: nowrap; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--st-tint) 14%, transparent); color: var(--st-link); font: 600 var(--t-micro)/1.5 var(--font); }
 .st-license-summary { color: var(--muted); font: 400 var(--t-small)/1.45 var(--font); }
 .st-edit-hint.is-needed { color: var(--text); font-weight: 600; }
-.st-publish-facts { border-block: 1px solid var(--border); }
-.st-publish-facts:empty { display: none; }
-.st-publish-facts > * + * { border-top: 1px solid var(--border); }
-.st-publish-facts .st-edit-hint { margin: 0 0 12px; }
-.st-publish-license { display: grid; grid-template-columns: 76px minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 48px; font-size: var(--t-small); }
-.st-publish-license > span { color: var(--muted); font-size: var(--t-small); font-weight: 600; }
-.st-publish-license > strong { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: reduce) { .st-license-option { transition: none; } }
 
 /* Phone Library rows: the actions sit under the text, so names, descriptions
@@ -3235,6 +3189,71 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
   .st-detail-v2 .st-dh-sub { margin-top: 8px; font-size: var(--t-body); }
   .st-detail-v2 .st-dh-acts { margin-top: 20px; }
   .st-facts { margin-top: 20px; }
+}
+
+/* The publish step is the app's own Store page (.st-detail-v2, .st-cover and
+   .st-dh), so what goes public is what the owner reads. Beside the name are the
+   review tick and Publish; under them, one plain row per thing to change.
+   The step has its own Back, so the Library's tabs make room for it. */
+.st-root:has(.st-publisher.is-reviewing) { --st-strip: 0px; }
+.st-root:has(.st-publisher.is-reviewing) > .st-libtabs-frame { display: none; }
+/* The cover is as wide as the window, so the header's fade over it is too. */
+.st-root:has(.st-listing-page) > .st-header::after { left: 50%; right: auto; width: 100vw; margin-left: -50vw; }
+.st-listing-review-top:has(+ .st-listing-page) { position: relative; z-index: 2; height: 56px; }
+.st-listing-review-top:has(+ .st-listing-page) .st-back-btn { position: relative; min-height: 36px; margin: 0; padding: 0 14px 0 10px; border-radius: 999px; background: var(--bg); }
+.st-listing-review-top:has(+ .st-listing-page) .st-back-btn::before { content: ""; position: absolute; inset: -4px 0; }
+.st-listing-page > .st-cover, .st-listing-page::before { left: 50%; right: auto; width: 100vw; transform: translateX(-50%); }
+.st-listing-page::before { top: -56px; }
+/* Takes focus when the step opens, like a view's heading: not a control, so no ring. */
+.st-listing-review:focus-visible { outline: none; }
+/* The tick and Publish stand taller than the name, so they start lower on the fade. */
+.st-detail-v2.st-listing-page .st-dh { margin-top: -36px; }
+.st-listing-page > .st-cover.is-art { height: clamp(360px, 36vw, 430px); }
+.st-listing-page .st-publish-consent { align-items: center; min-height: 44px; }
+.st-listing-page .st-publish-consent input { appearance: none; flex: none; display: grid; place-items: center; width: 24px; height: 24px; border: 2px solid var(--muted); border-radius: 50%; cursor: pointer; }
+.st-listing-page .st-publish-consent input:checked { border-color: var(--text); background: var(--text); }
+.st-listing-page .st-publish-consent input:checked::after { content: ""; width: 9px; height: 5px; margin-top: -2px; border: solid var(--bg); border-width: 0 0 2.5px 2.5px; transform: rotate(-45deg); }
+.st-detail-v2.st-listing-page .st-dh-acts { flex-direction: column; align-items: flex-end; }
+.st-listing-page .st-dh-acts .st-btn { min-height: 44px; padding: 0 22px; border-color: transparent; border-radius: 999px; background: var(--text); color: var(--bg); }
+.st-listing-page .st-dh-acts .st-btn:disabled { opacity: 1; background: var(--surface-2); color: var(--muted); }
+.st-listing-columns { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 28px 56px; align-items: start; margin-top: 26px; padding-top: 28px; border-top: 1px solid var(--border); }
+.st-review-rows { grid-area: 1 / 2; margin-top: -8px; }
+.st-listing-body { grid-area: 1 / 1; min-width: 0; }
+/* No picture is wider than its column; on most widths the next one peeks in. */
+.st-listing-page .st-shot .st-detail-gallery-image { height: auto; max-width: min(78vw, 460px); max-height: 320px; }
+.st-listing-page .st-shot:not([data-state="ready"]) { width: min(78vw, 460px); height: auto; aspect-ratio: 8 / 5; }
+.st-review-row {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) 16px; align-items: center; gap: 0 10px;
+  width: calc(100% + 24px); min-height: 52px; margin: 0 -12px; padding: 8px 12px; border: 0; border-radius: 12px;
+  background: none; color: var(--text); font: 600 var(--t-body)/1.3 var(--font); text-align: left; cursor: pointer; touch-action: manipulation;
+}
+.st-review-row > span { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font: 400 var(--t-small)/1.4 var(--font); text-align: right; }
+.st-review-row > svg { grid-column: 3; grid-row: 1; color: var(--muted); }
+.st-review-row[aria-expanded="true"] > svg { transform: rotate(90deg); }
+.st-review-row > small { grid-column: 1 / 3; color: var(--muted); font: 400 var(--t-small)/1.4 var(--font); }
+.st-review-row:disabled { opacity: .55; cursor: default; }
+.st-review-row:focus-visible { outline-offset: -2px; }
+.st-review-check { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 12px; padding-bottom: 14px; }
+.st-review-check > b { font: 600 var(--t-body)/1.3 var(--font); }
+.st-review-check > .st-link-btn { min-height: 44px; }
+.st-review-check > p { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: var(--t-small); line-height: 1.45; }
+.st-review-check > .is-needed { margin-top: 6px; color: var(--text); font-weight: 600; }
+.st-review-row .st-icon-wrap { width: 32px; height: 32px; margin-left: auto; border-radius: 8px; }
+.st-review-row .st-icon-letter { font-size: var(--t-body); }
+.st-review-repository { padding: 4px 0 12px; }
+.st-review-repository > .st-edit-hint { margin: 8px 0 0; }
+.st-review-repository input { flex: 1; min-height: 44px; padding: 0 12px 0 0; color: var(--text); font: 400 var(--t-body) var(--font); }
+@media (hover: hover) {
+  .st-review-row:hover:not(:disabled) { background: var(--surface); }
+  .st-listing-review-top:has(+ .st-listing-page) .st-back-btn:hover { background: var(--surface-2); }
+}
+@media (max-width: 900px) {
+  .st-detail-v2.st-listing-page .st-dh { grid-template-columns: minmax(0, 1fr); margin-top: -48px; }
+  .st-detail-v2.st-listing-page .st-dh-acts { align-items: flex-start; margin-top: 14px; }
+  .st-listing-columns { grid-template-columns: minmax(0, 1fr); margin-top: 20px; padding-top: 12px; }
+  .st-review-rows, .st-listing-body { grid-area: auto; margin-top: 0; }
+  .st-listing-page .st-detail-gallery { margin-inline: -16px; padding-inline: 16px; scroll-padding: 16px; }
+  .st-listing-page .st-shot .st-detail-gallery-image { max-height: 380px; }
 }
 
 /* Library's cover starts under the tabs, like an app page's under the header. */
