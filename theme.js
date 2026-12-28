@@ -2533,12 +2533,16 @@ button.st-dh-dev:hover { text-decoration: underline; }
   }
 }
 
-/* The Store shares this bar with the shell's menu on compact workspaces. */
+/* The Store shares this bar with the shell's menu on compact workspaces. It is
+   as tall as the Möbius bar it stands in for (46px up to 620px wide, 58px above),
+   so the logo and the page stay put when the Store opens. */
+.st-root { --st-bar: 58px; }
+@media (max-width: 620px) { .st-root { --st-bar: 46px; } }
 @media (max-width: 680px) {
   .st-phonebar { flex-shrink: 0; padding: 0 max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left)); background: var(--bg); }
   .st-phonebar + .st-scroll { padding-top: 8px; }
   .st-phonebar { overflow: hidden; }
-  .st-storebar { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; height: 52px; }
+  .st-storebar { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; height: var(--st-bar); padding-bottom: 1px; }
   .st-phonebar.has-shell-menu .st-storebar-start { min-width: 44px; }
   .st-storebar-start { justify-self: start; }
   .st-storebar-brand { display: flex; align-items: center; gap: 8px; font: 700 var(--t-body) var(--font); letter-spacing: 0; }
@@ -2704,13 +2708,13 @@ button.st-dh-dev:hover { text-decoration: underline; }
   padding-inline-end: max(12px, var(--mobius-safe-right, 0px));
 }
 .st-header[data-compact-menu] .st-title-row {
-  min-height: 51px;
+  min-height: calc(var(--st-bar) - 1px);
   gap: 0 8px;
   grid-template-columns: auto minmax(0, 1fr) clamp(144px, 24%, 185px);
 }
 .st-header[data-compact-menu] .st-store-brand { gap: 7px; }
 .st-header[data-compact-menu] .st-brand-icon { width: 28px; height: 28px; }
-.st-header[data-compact-menu] .st-tab { padding-inline: 8px; }
+.st-header[data-compact-menu] .st-tab { min-height: calc(var(--st-bar) - 1px); padding-inline: 8px; }
 @media (max-width: 680px) {
   .st-phonebar.has-shell-menu { padding-inline-start: max(16px, var(--mobius-safe-left, 0px)); padding-inline-end: max(16px, var(--mobius-safe-right, 0px)); }
 }

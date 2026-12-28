@@ -37,7 +37,7 @@ export function isPhoneScreen(screenValue = typeof window !== 'undefined' ? wind
 
 // On a phone the Store asks Möbius to step its own bars aside, so the owner is
 // not looking at two stacked toolbars. The request is made each time the Store
-// comes on screen (Möbius drops it whenever the owner leaves). Tapping the
+// comes on screen, in case Möbius dropped it when the owner left. Tapping the
 // Möbius button brings the bars back and the Store leaves them be until the
 // owner's next visit. Wider screens always keep the Möbius bars.
 export function useMobiusBars(phone, compactMenuLayout = phone) {
@@ -63,6 +63,9 @@ export function useMobiusBars(phone, compactMenuLayout = phone) {
           else keptRef.current = false
         })
       : (request(), () => {})
+    // Möbius keeps this request while the Store is hidden, so ask as soon as it
+    // loads in the background: the header is then in place on the first look.
+    if (menuSupported && mobius.visible === false) request()
     return () => { stopVisibility(); stopBars() }
   }, [requestCompact, menuSupported])
   const showMobius = useCallback(() => {
