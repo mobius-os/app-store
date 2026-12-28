@@ -10,7 +10,7 @@ export function inLibrary(PublisherTab) {
   if (!hosts.has(PublisherTab)) {
     hosts.set(PublisherTab, function LibraryYourApps(props) {
       const [view, setView] = React.useState(props.view || 'home')
-      return React.createElement(PublisherTab, { ...props, view, onViewChange: setView })
+      return React.createElement(PublisherTab, { ...props, view, onViewChange: next => { props.onViewChange?.(next); setView(next) } })
     })
   }
   return hosts.get(PublisherTab)

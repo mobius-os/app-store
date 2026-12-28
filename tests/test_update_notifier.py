@@ -705,6 +705,14 @@ class ReviewNotifierTests(unittest.TestCase):
     self.assertTrue(sent[2]["body"].endswith("word…"), "a long reason says that it goes on")
     self.assertNotIn("actions", sent[1], "a tap already opens the page that follows it")
 
+  def test_a_version_replaced_before_its_result_hands_over_its_notification(self):
+    running = {**self.review("in_review"), "started_at": "2026-12-28T09:05:02+00:00"}
+    self.run_job([running], {}, sent := [], later=[[self.review("in_review", "1.2.0")], [self.review("approved", "1.2.0")]])
+    self.assertEqual([push["title"] for push in sent], [
+      "Pocket List 1.1.0 is in review", "Pocket List 1.2.0 submitted for review", "Pocket List 1.2.0 is now live",
+    ])
+    self.assertEqual({push["tag"] for push in sent}, {"review:app-0"})
+
   def test_the_job_looks_often_at_first_and_for_an_hour_in_all(self):
     self.run_job([self.review("in_review")], {}, [], later=[[self.review("in_review")]] * 99)
     self.assertEqual((self.waits[:32], set(self.waits[32:])), ([15] * 32, {90}))

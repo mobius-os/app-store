@@ -296,7 +296,7 @@ export function PublisherTab({
   // never under the owner's cursor when an agent's part arrives.
   const [editorEpoch, setEditorEpoch] = useState(0)
   if (!previewGateRef.current) previewGateRef.current = createPublicationPreviewGate()
-  liveRef.current = { candidate, saving, imagePending }
+  liveRef.current = { candidate, saving, imagePending, publishingId }
   const agentActive = !!(agentRun?.active && candidate && agentRun.appId === candidate.id)
   const repositoryValid = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository.trim())
   const commitValid = /^[0-9a-fA-F]{40,64}$/.test(commitSha.trim())
@@ -320,6 +320,8 @@ export function PublisherTab({
   const published = publishedEntries(installed, publicationStates, publicationListings)
   useEffect(() => { onRefreshPublicationStates() }, [onRefreshPublicationStates])
   const openEntry = published.find((entry) => entry.app.id === openAppId) || null
+  // The open page's banner says how the version just published stands.
+  const bannerFollows = view === 'app' && !!openEntry && !!publication?.followed && publication.status === 'in_review'
   const { fix: reviewFix, start: startReviewFix } = useReviewFix(openEntry?.app, openEntry?.state?.review, {
     ask: onFixReview, status: onReviewFixStatus,
   })
@@ -367,11 +369,19 @@ export function PublisherTab({
   useEffect(() => { setConfirmingAnyway(false) }, [checkState, candidate?.id])
   // Back to Your apps (the host Back gesture included) also leaves an open
   // listing review, unless it is mid-publish.
+  const mountedRef = useRef(false)
   useEffect(() => {
     if (view === 'home' && liveRef.current.candidate) closePreview()
-    if (view === 'home') { setOpenAppId(null); onDismissPublication?.() }
+    if (view === 'home') setOpenAppId(null)
+    // An outcome that arrived while this tab was closed is still news.
+    if (view === 'home' && mountedRef.current) leaveOutcome()
+    mountedRef.current = true
   }, [view])
-  useEffect(() => () => onDismissPublication?.(), [onDismissPublication])
+  useEffect(() => () => { mountedRef.current = false; leaveOutcome() }, [])
+  // A publish still running has not been seen yet.
+  function leaveOutcome() {
+    if (!liveRef.current.publishingId) onDismissPublication?.()
+  }
   useEffect(() => {
     if (!openRequest) return
     if (liveRef.current.candidate) closePreview()
@@ -442,7 +452,8 @@ export function PublisherTab({
 
   async function publish() {
     const ok = await onPublishLocal?.(candidate.id, localRepositoryName.trim(), acceptedCommit)
-    if (!ok) return
+    // Library shows something else by now, and keeps it.
+    if (!ok || !mountedRef.current) return
     closePreview({ force: true })
     // Its page follows the review.
     setOpenAppId(candidate.id)
@@ -867,7 +878,7 @@ export function PublisherTab({
         </section>
       ) : null}
 
-      {publication && !(publication.followed && publication.status === 'in_review') ? (
+      {publication && !bannerFollows ? (
         <div className="st-publish-result" role="status">
           <strong>{publication.name || 'Your app'} is {publication.status === 'live' ? 'live' : 'submitted'}</strong>
           <span>{publication.status === 'live' ? 'Anyone can install it now.' : 'It becomes available once it’s approved. You’ll be notified when a decision is made.'}</span>
@@ -879,7 +890,7 @@ export function PublisherTab({
           ) : null}
         </div>
       ) : null}
-      {publication?.revision_moved && publication.followed && publication.status === 'in_review' ? (
+      {publication?.revision_moved && bannerFollows ? (
         <div className="st-notice is-warning" role="status">The app changed after you reviewed it, so a newer version than the one you reviewed was submitted.</div>
       ) : null}
       {publicationError ? <div className="st-notice is-warning" role="alert">{publicationError}</div> : null}

@@ -168,14 +168,16 @@ function ReviewReason({ text }) {
 
 // The agent's part after a version wasn't approved: it fixes the app, and the
 // owner publishes the result. See useReviewFix for what `fix` holds.
-function ReviewFix({ fix, onFix, onOpenChat, onPublishUpdate, publishDisabled, canRepublish }) {
+function ReviewFix({ fix, onFix, onOpenChat, onPublishUpdate, publishDisabled, freshness }) {
   if (fix === undefined) return null
   if (!fix) return <button type="button" className="st-btn st-btn-primary" onClick={onFix}>Fix with an agent</button>
   if (fix.starting) return <button type="button" className="st-btn st-btn-primary" disabled>Starting agent…</button>
   const view = label => <button type="button" className="st-btn st-btn-secondary" onClick={() => onOpenChat(fix.chatId)}>{label}</button>
   if (fix.awaitingOwner) return <>{view('Answer the agent')}<span>The agent has a question for you.</span></>
   if (fix.active) return <>{view('View work')}<span>An agent is fixing it.</span></>
-  if (!canRepublish) return <>{view('View work')}<span>The agent stopped without changing the app.</span></>
+  if (freshness === 'current') return <>{view('View work')}<span>The agent stopped without changing the app.</span></>
+  // The Store turns the same version down again, so only a changed one is offered.
+  if (freshness !== 'changed') return <>{view('View work')}<span>The agent has stopped. Check what it changed before you publish an update.</span></>
   return (
     <>
       <button type="button" className="st-btn st-btn-primary" disabled={publishDisabled} onClick={onPublishUpdate}>Publish again</button>
@@ -230,7 +232,7 @@ export function PublishedAppPage({
     return () => { if (typeof stop === 'function') stop() }
   }, [announced])
   // Then the banner itself offers Publish again.
-  const bannerPublishes = !upToDate && progress?.stage === 'rejected' && !!reviewFix?.chatId
+  const bannerPublishes = state?.freshness === 'changed' && progress?.stage === 'rejected' && !!reviewFix?.chatId
     && !reviewFix.active && !reviewFix.awaitingOwner
   const editsOnly = upToDate || bannerPublishes
   const listingUnavailable = state?.listing === 'unavailable'
@@ -287,7 +289,7 @@ export function PublishedAppPage({
         <ReviewBanner progress={progress} repositoryUrl={state?.repository_url}>
           {progress.stage === 'rejected' && onFixReview ? (
             <ReviewFix fix={reviewFix} onFix={onFixReview} onOpenChat={onOpenChat}
-                       onPublishUpdate={onPublishUpdate} publishDisabled={publishDisabled} canRepublish={!upToDate} />
+                       onPublishUpdate={onPublishUpdate} publishDisabled={publishDisabled} freshness={state?.freshness} />
           ) : null}
         </ReviewBanner>
       ) : null}

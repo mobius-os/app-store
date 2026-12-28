@@ -1127,19 +1127,23 @@ export default function App({ appId, token }) {
 
   const newestRead = useNewestRead()
 
-  // The publications viewer also carries the owner's handle.
+  // The publications viewer also carries the owner's handle. True once its
+  // answer is the one shown.
   const refreshPublicationStates = useCallback(async () => {
     const isNewest = newestRead('publications')
     try {
       const payload = await loadCommunityPublications(token)
-      if (isNewest()) showPublications(payload)
+      if (!isNewest()) return false
+      showPublications(payload)
+      return true
     } catch (error) {
-      if (!isNewest()) return
+      if (!isNewest()) return false
       setPublicationStatesError(error?.message || 'Publication status is unavailable right now.')
       // The app may have changed since the last answer, so nothing here can
       // say it is up to date until a read succeeds again.
       setPublicationStates(current => Object.fromEntries(Object.entries(current)
         .map(([id, state]) => [id, { ...state, accepted_tree_sha: '' }])))
+      return false
     }
   }, [token, newestRead, showPublications])
   const handleSaveListing = useCallback(async (localAppId, listing) => {
@@ -1316,8 +1320,6 @@ export default function App({ appId, token }) {
       setPublication({
         ...listed,
         name: listed?.manifest?.name || repositoryName,
-        // Your apps lists it, and its page follows the review.
-        followed: true,
         status: communityPublicationStatus(listed),
         repository_url: communityRepositoryUrl(listed?.repository_url || (
           githubIdentity?.login ? `https://github.com/${githubIdentity.login}/${repositoryName}` : ''
@@ -1326,7 +1328,9 @@ export default function App({ appId, token }) {
         revision_moved: !!(reviewedCommit && result?.published_commit
           && result.published_commit !== String(reviewedCommit).toLowerCase()),
       })
-      await Promise.allSettled([refreshCommunity(), refreshPublicationStates()])
+      const [, read] = await Promise.allSettled([refreshCommunity(), refreshPublicationStates()])
+      // From here on, the app's own page can follow the review.
+      if (read.value) setPublication(current => current && { ...current, followed: true })
       return true
     } catch (error) {
       setPublicationError(error?.message || 'This local app could not be published.')

@@ -229,6 +229,52 @@ test('the outcome of a publish is dismissed once the owner moves on', async () =
   }
 })
 
+test('the outcome of a publish waits for an owner who left, and moves no other page', async () => {
+  let dismissed = 0, finish
+  const views = []
+  const props = { onDismissPublication: () => { dismissed += 1 }, onViewChange: next => views.push(next) }
+  const panel = await openReleasePanel({ props: { ...props, onPublishLocal: () => new Promise((resolve) => { finish = resolve }) } })
+  await panel.consent()
+  await panel.click('Publish…')
+  await panel.click('Publish')
+  await panel.update({ publishingId: app.id })
+  const before = [dismissed, views.length]
+  await panel.close()
+  finish(true)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual([dismissed, views.length], before)
+
+  const publication = { name: 'Pocket List', status: 'in_review', followed: true, revision_moved: true }
+  const back = await mountPublisher({ props: { ...props, publication } })
+  try {
+    assert.equal(dismissed, before[0])
+    assert.match(back.text(), /Pocket List is submitted/)
+    assert.match(back.text(), /a newer version than the one you reviewed was submitted/)
+  } finally {
+    await back.close()
+  }
+})
+
+test('a submitted app whose status cannot be read still says that it was submitted', async () => {
+  let shown
+  const publication = { name: 'Pocket List', status: 'in_review', revision_moved: true }
+  const panel = await openReleasePanel({ props: { onPublishLocal: async () => true, onLoadReviews: async () => [] } })
+  try {
+    await panel.consent()
+    await panel.click('Publish…')
+    await panel.click('Publish')
+    await panel.update({ publication, publicationStatesError: 'offline' })
+    assert.match(panel.text(), /Pocket List is submitted/)
+    shown = { [app.id]: { id: 'pub-1', status: 'in_review', review: { status: 'in_review', version: '1.0.0', name: 'Pocket List', commit_sha: COMMIT, note: '' } } }
+    await panel.update({ publication: { ...publication, followed: true }, publicationStates: shown })
+    assert.doesNotMatch(panel.text(), /Pocket List is submitted/)
+    assert.match(panel.text(), /1\.0\.0 submitted for review/)
+    assert.match(panel.text(), /a newer version than the one you reviewed was submitted/)
+  } finally {
+    await panel.close()
+  }
+})
+
 test('No matching apps is announced from a mounted status while focus stays in the search field', async () => {
   const panel = await mountPublisher({ keyboard: true })
   const { doc } = panel

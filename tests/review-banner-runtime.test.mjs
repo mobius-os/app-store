@@ -116,6 +116,10 @@ test('the open app page shows the reason in full and hands the fix to an agent',
     assert.ok(button('Answer the agent'))
     chat = { id: 'chat-1', running: false, awaitingOwner: false }
     await pass(5000); await pass(5000)
+    assert.equal(button('Publish again'), undefined, 'nothing says that the app changed')
+    assert.match(doc.querySelector('.st-review-actions').textContent, /Check what it changed/)
+    assert.ok(button('Publish update'))
+    await show({ ...rejected, accepted_tree_sha: 'e'.repeat(40), review: { ...rejected.review, tree_sha: 'd'.repeat(40) } })
     assert.ok(button('Publish again'))
     assert.equal(button('Publish update'), undefined, 'one button publishes')
     assert.equal(button('Fix with an agent'), undefined)

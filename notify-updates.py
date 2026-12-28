@@ -653,11 +653,14 @@ def notify_reviews(dry_run: bool, announced: set[str], waiting: set[str]) -> Non
     }[stage]
     # The app's own page, which follows the review and holds the whole reason.
     app = re.match(r"app:(\d+)(?::|$)", str(local_app_id or ""))
+    # By app: a version replaced before its result has none, so the next one
+    # takes over its notification.
+    tag = f"app-{app[1]}" if app else review["commit_sha"][:40]
     target = f"/shell/?app={APP_ID}&intent=yours{f':{app[1]}' if app else ''}"
     payload = {
       "title": title,
       "body": body,
-      "tag": f"review:{review['commit_sha'][:40]}",
+      "tag": f"review:{tag}",
       "source_id": str(APP_ID),
       "target": target,
     }
