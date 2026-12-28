@@ -354,7 +354,7 @@ for (const blocked of ['every app', 'only the App Store']) {
       assert.deepEqual(fixes, all
         ? [store, { path: '/api/apps/conflict-resolver-batch', body: { app_ids: [12, 11], resolution_policy: 'preserve_local' } }] : [store])
       for (const id of all ? ['store', 'voice', 'memory'] : ['store']) assert.ok(spotOf(doc, id).querySelector('.st-lines'), `${id} keeps its row while Möbius works`)
-      if (all) assert.match(doc.querySelector('.st-up-head').textContent, /Möbius is working on it[\s\S]*You changed these apps yourself/)
+      if (all) assert.match(doc.querySelector('.st-up-head').textContent, /Updating \d apps[\s\S]*You changed these apps yourself/)
       assert.ok(!doc.querySelector('.st-lib-allset'), 'not all set while Möbius is still working')
     } finally {
       if (root) await act(async () => root.unmount())
@@ -512,10 +512,11 @@ test('Update all runs every button at once: each app ticks off, goes to Möbius 
     await land({ 11: 'updated', 12: 'conflict', 13: 'applying' })
     assert.equal(updateButton(doc, 'voice').getAttribute('aria-label'), 'Voice is updated')
     assert.ok(busy('maps'), 'the others go on')
-    assert.ok(spotOf(doc, 'memory').querySelector('.st-lines .is-now').textContent, 'a changing line says Möbius is at work')
+    assert.ok(spotOf(doc, 'memory').querySelector('.st-lines .is-now').textContent, 'the row says an agent is at work')
+    assert.ok(updateButton(doc, 'memory').querySelector('[role="progressbar"]'), 'its button goes on filling')
     await act(async () => { doc.querySelector('button[aria-label="See the chat about Memory"]').click(); await wait(20) })
     assert.deepEqual(chats, ['resolver-chat'])
-    assert.equal(updatesTitle(doc), 'Updating 1 app')
+    assert.equal(updatesTitle(doc), 'Updating 2 apps', 'an app an agent has is still updating')
     await land({ 13: 'failed' })
     assert.match(spotText(doc, 'maps'), /Didn’t update[\s\S]*Git transfer timed out\. Your version still works/)
     assert.equal(updateButton(doc, 'maps').textContent, 'Try again')
@@ -812,11 +813,12 @@ test('a stale update-check meets a conflict-blocked preview: Möbius fixes it wi
     assert.ok(!doc.querySelector('[data-library-tab="update"] .st-libtab-count'), 'the conflict no longer counts as an update')
     assert.deepEqual(posts, ['/api/apps/conflict-resolver-batch'], 'only Möbius starts; nothing is installed')
     assert.deepEqual(openedChats, [])
-    assert.match(doc.querySelector('.st-up').textContent, /Möbius is working on it[\s\S]*Voice/)
-    assert.equal(updateButton(doc, 'voice').textContent, 'See chat', 'nor can it be updated twice')
+    assert.match(doc.querySelector('.st-up').textContent, /Voice[\s\S]*Working with an agent/)
+    assert.equal(updateButton(doc, 'voice').getAttribute('aria-label'), 'See the chat about Voice', 'nor can it be updated twice')
+    assert.ok(updateButton(doc, 'voice').querySelector('[role="progressbar"]'), 'its button goes on filling')
     await openLibrary(doc, 'home')
     assert.ok(!doc.querySelector('.st-lib-needsline'), 'it does not need the owner')
-    assert.match(spotText(doc, 'voice'), /Möbius is working on it/)
+    assert.match(spotText(doc, 'voice'), /Working with an agent/)
   } finally {
     if (root) await act(async () => root.unmount())
     restore()
@@ -849,7 +851,7 @@ test('the chat fixing an update can be watched beside the Store, and its questio
       await act(async () => dom.window.dispatchEvent(new dom.window.Event('focus')))
       await act(async () => { await wait(20) })
     }
-    assert.match(doc.querySelector('.st-up').textContent, /Möbius is working on it[\s\S]*Voice/)
+    assert.match(doc.querySelector('.st-up').textContent, /Voice[\s\S]*Working with an agent/)
     await tap('See the chat about Voice')
     assert.deepEqual(chats, [{ type: 'moebius:open-chat', chatId: 'fix-chat', preview: true }])
 
@@ -869,6 +871,37 @@ test('the chat fixing an update can be watched beside the Store, and its questio
     resolver = null
     await look()
     assert.doesNotMatch(doc.body.textContent, /needs your answer/i)
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+test('an update an agent finished says Done in its row, also after the Store was reopened', async () => {
+  const { dom, restore } = useDom()
+  Object.defineProperty(dom.window.document, 'visibilityState', { value: 'visible', configurable: true })
+  let done = false
+  let root
+  try {
+    // Nothing on this page started it: only the update check names its chat.
+    root = await mountApp(dom, async path => {
+      if (path === '/api/apps/') return json([voiceRow])
+      if (path === '/api/apps/update-batches') return json({ batches: [] })
+      if (/^\/api\/apps\/11\/update-check/.test(path)) return json(done ? { update_available: false, pending_update_state: 'none' }
+        : { update_available: true, pending_update_state: 'needs_resolution', resolver: { chat_id: 'fix-chat', running: true, awaiting_owner: false } })
+      return null
+    })
+    const doc = dom.window.document
+    const fill = updateButton(doc, 'voice').querySelector('[role="progressbar"]')
+    assert.ok(fill)
+    done = true
+    await act(async () => { dom.window.dispatchEvent(new dom.window.Event('focus')); await wait(40) })
+    assert.equal(updateButton(doc, 'voice').querySelector('[role="progressbar"]'), fill, 'the same fill runs to its end')
+    for (let tries = 0; tries < 20 && updateButton(doc, 'voice').textContent !== 'Done'; tries++) await act(async () => { await wait(100) })
+    assert.equal(updateButton(doc, 'voice').textContent, 'Done')
+    await act(async () => { await wait(2700) })
+    assert.ok(doc.querySelector('.st-lib-allset'), 'then its row leaves')
   } finally {
     if (root) await act(async () => root.unmount())
     restore()
@@ -897,13 +930,13 @@ test('a paused fix sends the owner to its chat instead of claiming to work', asy
       await act(async () => { dom.window.dispatchEvent(new dom.window.Event('focus')); await wait(20) })
       return doc.querySelector('.st-up').textContent
     }
-    assert.match(doc.querySelector('.st-up').textContent, /Möbius is working on it/, 'it goes on by itself')
+    assert.match(doc.querySelector('.st-up').textContent, /Working with an agent/, 'it goes on by itself')
     // Out of usage, stopped for good, or a question the owner set aside.
     for (const paused of [says('recovery'), says('none'), says('owner_input', { awaiting_owner: true })]) {
-      assert.match(await look(says('working', { running: true })), /Möbius is working on it/)
+      assert.match(await look(says('working', { running: true })), /Working with an agent/)
       const text = await look(paused)
       assert.match(text, /Möbius is paused[\s\S]*Voice/)
-      assert.doesNotMatch(text, /working on it|needs your answer|ready/i)
+      assert.doesNotMatch(text, /Working with an agent|needs your answer|ready/i)
       assert.equal(doc.querySelector('.st-lines'), null)
     }
     await act(async () => doc.querySelector('button[aria-label="Open the chat about Voice"]').click())
@@ -986,14 +1019,14 @@ test('a fix that stopped without finishing offers the update again', async () =>
     })
     const doc = dom.window.document
     await updateOne(doc, 'voice', () => wait(20))
-    assert.match(doc.querySelector('.st-up').textContent, /working on it[\s\S]*Voice/)
+    assert.match(doc.querySelector('.st-up').textContent, /Voice[\s\S]*Working with an agent/)
     Date.now = () => realNow() + 2 * 3600_000
     await act(async () => { dom.window.dispatchEvent(new dom.window.Event('focus')); await wait(20) })
-    assert.doesNotMatch(doc.querySelector('.st-up').textContent, /working on it/)
+    assert.doesNotMatch(doc.querySelector('.st-up').textContent, /Working with an agent/)
     assert.equal(updateButton(doc, 'voice').textContent, 'Update')
     await updateOne(doc, 'voice', () => wait(20))
     assert.equal(posts.filter(path => /conflict-resolver/.test(path)).length, 2)
-    assert.match(doc.querySelector('.st-up').textContent, /working on it[\s\S]*Voice/)
+    assert.match(doc.querySelector('.st-up').textContent, /Voice[\s\S]*Working with an agent/)
   } finally {
     Date.now = realNow
     if (root) await act(async () => root.unmount())
@@ -1020,7 +1053,7 @@ test('a fix that stopped right after Update all can be started again in its row'
     })
     const doc = dom.window.document
     await updateAll(doc, () => wait(60))
-    assert.equal(updatesTitle(doc), 'Möbius is working on it')
+    assert.equal(updatesTitle(doc), 'Updating 2 apps')
     Date.now = () => realNow() + 2 * 3600_000
     await act(async () => { dom.window.dispatchEvent(new dom.window.Event('focus')); await wait(20) })
     assert.equal(updatesTitle(doc), '2 updates ready')
@@ -1129,10 +1162,10 @@ test('a failed update shows what its chat is doing, and never gets a second one'
     assert.equal(sent[0][1].scope, 'update-fix:11')
     assert.equal(sent[0][1].archive_on_goal_complete, true)
     assert.match(sent[0][1].content, /^\/goal [\s\S]*Voice/)
-    assert.match(await look({ running: false }, 0.5), /Möbius is working on it/, 'a turn may take a moment to start')
-    assert.match(await look({ running: true }, 61), /Möbius is working on it/, 'still at it after an hour')
+    assert.match(await look({ running: false }, 0.5), /Working with an agent/, 'a turn may take a moment to start')
+    assert.match(await look({ running: true }, 61), /Working with an agent/, 'still at it after an hour')
     assert.match(await look({ running: false, awaiting_owner: true, needs_owner: true }, 61), /Möbius needs your answer/)
-    assert.match(await look({ running: true }, 62), /Möbius is working on it/)
+    assert.match(await look({ running: true }, 62), /Working with an agent/)
     assert.match(await look({ running: false }, 64), /Möbius is paused/, 'one that stopped says so')
     assert.doesNotMatch(spotText(doc, 'voice'), /Try again|Update$/, 'it is not offered as if nothing happened')
     await act(async () => { doc.querySelector('button[aria-label="Open the chat about Voice"]').click(); await wait(20) })
@@ -1153,7 +1186,7 @@ test('a failed update shows what its chat is doing, and never gets a second one'
     await pressSpot(doc, 'voice', 'Let Möbius fix it', () => {})
     await act(() => wait(60))
     assert.equal(sent.length, 3, 'nothing more is sent')
-    assert.match(doc.querySelector('.st-up').textContent, /Möbius is working on it/)
+    assert.match(doc.querySelector('.st-up').textContent, /Working with an agent/)
     chat = null
     assert.match(await look(null, 71), /1 update ready/, 'a deleted chat gives the update back')
   } finally {
@@ -1703,7 +1736,7 @@ test('the App Store waits while another app still needs the owner', async () => 
     await updateAll(doc, () => wait(90))
     assert.match(spotText(doc, 'voice'), /Didn’t update/)
     assert.equal(installs.length, 0, 'reloading the Store now would hide what went wrong')
-    assert.match(spotText(doc, 'store'), /Updates after the others/)
+    assert.match(spotText(doc, 'store'), /Waiting for Voice/)
     await updateOne(doc, 'store', () => wait(60))
     assert.equal(installs.length, 1, 'the owner can have it now')
   } finally {
@@ -1713,7 +1746,7 @@ test('the App Store waits while another app still needs the owner', async () => 
   }
 })
 
-test('the App Store never reloads over an app Möbius is working on; it follows when Möbius is done', async () => {
+test('the App Store waits only until an agent has started on a blocked app, not until it is done', async () => {
   const { dom, restore } = useDom()
   const installs = [], asks = []
   const answer = { resolve: null }
@@ -1735,12 +1768,14 @@ test('the App Store never reloads over an app Möbius is working on; it follows 
     await updateAll(doc, () => wait(90))
     assert.deepEqual(asks, [[11]])
     assert.ok(spotOf(doc, 'voice').querySelector('.st-lines'), 'said before its chat has even started')
-    await act(async () => { answer.resolve(); await wait(60) })
-    assert.match(spotText(doc, 'store'), /Updates after the others/)
-    assert.equal(installs.length, 0)
+    assert.equal(installs.length, 0, 'a reload now could lose the start')
+    assert.doesNotMatch(spotText(doc, 'store'), /Waiting/)
+    await act(async () => { answer.resolve(); await wait(80) })
+    assert.equal(installs.length, 1)
+    assert.equal(updateButton(doc, 'voice').getAttribute('aria-label'), 'See the chat about Voice', 'its work goes on')
     fixed = true
     await act(async () => { dom.window.dispatchEvent(new dom.window.Event('focus')); await wait(80) })
-    assert.equal(installs.length, 1)
+    assert.equal(updateButton(doc, 'voice').getAttribute('aria-label'), 'Voice is updated')
   } finally {
     if (root) await act(async () => root.unmount())
     restore()
@@ -1869,7 +1904,7 @@ test('a refused Try again keeps the App Store update that earlier finished work 
     assert.equal(submitted.length, 2)
     assert.match(spotText(doc, 'memory'), /unavailable while the server restarts/)
     assert.deepEqual(installed(), [], 'not while Memory is still open')
-    assert.match(spotText(doc, 'store'), /Updates after the others/)
+    assert.match(spotText(doc, 'store'), /Waiting for Memory/)
     await tapRow('store')
     assert.deepEqual(installed(), [999])
   })

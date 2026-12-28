@@ -1389,7 +1389,7 @@ test('an app page updates in place: its own button, no link away and no other pa
     assert.equal(doc.querySelector('.st-dh-acts button.is-primary').textContent, 'Open', 'the app still opens while its update waits')
     assert.equal(doc.querySelector('a.st-detail-status-link'), null)
     await act(async () => button().click())
-    await until(() => /Möbius is working on it/.test(doc.querySelector('.st-dh').textContent), 'Möbius took over')
+    await until(() => /Working with an agent/.test(doc.querySelector('.st-dh').textContent), 'Möbius took over')
     assert.deepEqual(starts, [{ app_ids: [11], resolution_policy: 'preserve_local' }])
     assert.equal(doc.querySelector('#st-detail-name')?.textContent, 'Voice', 'the page never changed')
     assert.equal(nav.reports.at(-1).detail, 'voice')
