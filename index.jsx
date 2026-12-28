@@ -6,6 +6,7 @@ import { highlightLibraryRow, libraryRoutesFor } from './store-library-route.js'
 import { watchCatalogFreshness, loadCommunityWindow } from './catalog-freshness.js'
 import { useSemanticSearch, mergeSearchResults, searchHitLookup } from './semantic-search.js'
 import { useStoredList } from './stored-list.js'
+import { APP_OUTDATED, NEEDS_NEWER_MOBIUS, mismatchCode, mobiusUpdatesSection } from './compatibility.js'
 // App Store — thin app shell. The module tree is declared in mobius.json's
 // source_files; the multi-file installer fetches each path and Rolldown bundles
 // from this entry, resolving the relative imports below at compile time.
@@ -163,7 +164,7 @@ import { selfReview, selfUpdateEntry, useSelfUpdate } from './ui/SelfUpdate.jsx'
 import { confirmsWithoutRelease, createLibraryUpdates } from './library-updates.js'
 import { useFixWatch, useFixes } from './ui/LibraryUpdateInfo.jsx'
 import { UninstallConfirmModal } from './ui/UninstallConfirmModal.jsx'
-import { UpdateAgentChooser, fixTitle, updateState } from './ui/UpdateReviewModal.jsx'
+import { NEEDS_NEWER_STATE, UpdateAgentChooser, fixTitle, updateState } from './ui/UpdateReviewModal.jsx'
 import { useCompactMenuLayout, useMobiusBars, usePhoneLayout } from './ui/phoneChrome.js'
 import { ChevronLeft, Compass, Grid, Search, Stack, X } from '@openai/apps-sdk-ui/components/Icon'
 import { CategoryIcon, Gamepad } from './ui/CategoryBrowse.jsx'
@@ -326,8 +327,8 @@ function Toast({ toast, onDismiss }) {
 }
 
 // Why the platform refuses a candidate for an installed app (the update
-// preview's 409 detail, as update-check's `candidate_rejected`).
-const CANDIDATE_REJECTION_CODES = new Set(['identity_mismatch', 'repository_moved'])
+// preview's refusal, as update-check's `candidate_rejected`).
+const CANDIDATE_REJECTION_CODES = new Set(['identity_mismatch', 'repository_moved', NEEDS_NEWER_MOBIUS, APP_OUTDATED])
 
 // Probe GET /api/apps/{id}/update-check for the given installed rows and return
 // a { [numericAppId]: source-provenance facts } map.
@@ -1126,28 +1127,26 @@ export default function App({ appId, token }) {
     setPublicationStates(communityPublicationsByLocalApp(payload))
     setPublisherHandle(publicationViewerHandle(payload))
     setPublicationStatesError('')
+    // From here on, the page of the app just published can follow its review.
+    setPublication(current => current && { ...current, followed: true })
     refreshPublicationListings(payload?.items)
   }, [refreshPublicationListings])
 
   const newestRead = useNewestRead()
 
-  // The publications viewer also carries the owner's handle. True once its
-  // answer is the one shown.
+  // The publications viewer also carries the owner's handle.
   const refreshPublicationStates = useCallback(async () => {
     const isNewest = newestRead('publications')
     try {
       const payload = await loadCommunityPublications(token)
-      if (!isNewest()) return false
-      showPublications(payload)
-      return true
+      if (isNewest()) showPublications(payload)
     } catch (error) {
-      if (!isNewest()) return false
+      if (!isNewest()) return
       setPublicationStatesError(error?.message || 'Publication status is unavailable right now.')
       // The app may have changed since the last answer, so nothing here can
       // say it is up to date until a read succeeds again.
       setPublicationStates(current => Object.fromEntries(Object.entries(current)
         .map(([id, state]) => [id, { ...state, accepted_tree_sha: '' }])))
-      return false
     }
   }, [token, newestRead, showPublications])
   const handleSaveListing = useCallback(async (localAppId, listing) => {
@@ -1323,6 +1322,7 @@ export default function App({ appId, token }) {
       if (listed?.status === 'in_review') void announceReviewWhenDecided(token, appId)
       setPublication({
         ...listed,
+        local_app_id: localAppId,
         name: listed?.manifest?.name || repositoryName,
         status: communityPublicationStatus(listed),
         repository_url: communityRepositoryUrl(listed?.repository_url || (
@@ -1332,9 +1332,7 @@ export default function App({ appId, token }) {
         revision_moved: !!(reviewedCommit && result?.published_commit
           && result.published_commit !== String(reviewedCommit).toLowerCase()),
       })
-      const [, read] = await Promise.allSettled([refreshCommunity(), refreshPublicationStates()])
-      // From here on, the app's own page can follow the review.
-      if (read.value) setPublication(current => current && { ...current, followed: true })
+      await Promise.allSettled([refreshCommunity(), refreshPublicationStates()])
       return true
     } catch (error) {
       setPublicationError(error?.message || 'This local app could not be published.')
@@ -1676,7 +1674,7 @@ export default function App({ appId, token }) {
       })
       settle({ status: 'ready', preview, error: '' })
     } catch (error) {
-      settle({ status: 'error', preview: null, error: error.message || 'Capabilities could not be checked.' })
+      settle({ status: 'error', preview: null, error: error.message || 'Capabilities could not be checked.', code: error.code || null })
     }
   }, [token])
 
@@ -1971,9 +1969,10 @@ export default function App({ appId, token }) {
         installedApp.id, updateItem.manifest_url, token, { signal },
       )
     } catch (error) {
-      if (error?.status === 409 && CANDIDATE_REJECTION_CODES.has(error.code)) {
-        // The platform would not apply this candidate to the installed app
-        // (a moved repository, or another package). The card says why too.
+      if (CANDIDATE_REJECTION_CODES.has(error?.code)) {
+        // The platform would not apply this candidate to the installed app (a
+        // moved repository, another package, or a release this Möbius cannot
+        // run). The card says why too.
         // Other coded 409s (a Git source that could not be read) are ordinary
         // failures, with Try again when they are retryable.
         checkGenerationsRef.current.set(String(installedApp.id), ++checkGenerationRef.current)
@@ -2679,7 +2678,7 @@ export default function App({ appId, token }) {
     try {
       review = { status: 'ready', preview: await previewApp({ manifest_url: entry.manifestUrl, token }), error: '' }
     } catch (error) {
-      review = { status: 'error', preview: null, error: error.message || 'This app’s access could not be checked.' }
+      review = { status: 'error', preview: null, error: error.message || 'This app’s access could not be checked.', code: error.code || null }
     }
     setInviteInstall(state => current(state) && state.review === checking ? { ...state, review } : state)
   }, [token])
@@ -2788,6 +2787,7 @@ export default function App({ appId, token }) {
   // Publishing and reviews need a linked mobius.you account with a handle.
   // Signing in and choosing the handle happen in Settings › Accounts › Möbius.
   const openMobiusAccount = useCallback(() => openSettings('mobius-account'), [openSettings])
+  const openMobiusUpdates = useCallback(() => openSettings(mobiusUpdatesSection(window.mobius?.runtimeFeatures)), [openSettings])
 
   // Apps a server batch is applying (or may be, for an unconfirmed
   // submission) show as updating and stay out of another "Update all".
@@ -2853,7 +2853,7 @@ export default function App({ appId, token }) {
   // waits while another one updates, asks, failed or is with Möbius.
   const othersRun = runningBatches.length > 0 || approvalPending() || Object.keys(fixStarts).some(id => !fixStarts[id].error)
     || Object.values(spots).some(spot => spot.phase !== 'review')
-  const othersOpen = Object.values(spots).some(spot => !spot.entries.some(fixStopped) && updateState({ review: spot }).kind !== 'done') || fixingItems.length > 0
+  const othersOpen = Object.values(spots).some(spot => !spot.entries.some(fixStopped) && !['done', 'blocked'].includes(updateState({ review: spot }).kind)) || fixingItems.length > 0
   const selfReady = selfUpdate.kind === 'update' || selfUpdate.kind === 'conflict'
   // One app's update, for the button and note that run it in place.
   const updateFor = item => {
@@ -2864,7 +2864,7 @@ export default function App({ appId, token }) {
     const review = spot && !(spot.phase === 'review' && spot.entries.some(fixStopped)) ? spot : null
     const start = fixStarts[app.id]
     const blocked = lifecycle.key === 'conflict'
-    const state = start?.error && !review ? { kind: 'failed', text: start.error, label: 'Try again' } : updateState({
+    const state = !review && lifecycle.candidateRejected?.code === NEEDS_NEWER_MOBIUS ? NEEDS_NEWER_STATE : start?.error && !review ? { kind: 'failed', text: start.error, label: 'Try again' } : updateState({
       review, stage: updateStages[item.id], fixing: lifecycle.key === 'fixing', ready: blocked || lifecycle.key === 'update',
     })
     return state && {
@@ -2874,6 +2874,8 @@ export default function App({ appId, token }) {
         ? () => { fixes.end([app.id]); void updateHere(item) } : null,
       disabled: updatesDisabled || (state.act === 'ask' && agentErrorItemId === item.id),
       onUpdate: () => {
+        if (state.kind === 'blocked') return openMobiusUpdates()
+        if (state.act === 'close') return endSpot(item.id)
         if (state.act === 'ask') return handleAskAgentAboutError(item, state.text, review.entries[0].prepared?.preview || null)
         return blocked ? fixUpdates([app.id]) : updateHere(item)
       },
@@ -2891,13 +2893,17 @@ export default function App({ appId, token }) {
     }
   }
   const selfQueued = selfSpot?.entries[0].status === 'queued'
+  const selfState = selfUpdate.kind === 'conflict' && selfUpdate.msg ? { kind: 'failed', text: selfUpdate.msg, label: 'Try again' }
+    : selfQueued && othersRun ? { kind: 'busy', label: 'Waiting' }
+      : selfQueued && othersOpen && !selfStep.now ? { kind: 'ready', sub: 'Updates after the others' }
+        : !selfSpot && selfUpdate.kind === 'update' && selfUpdate.refusal === NEEDS_NEWER_MOBIUS ? NEEDS_NEWER_STATE
+          : updateState({ review: selfSpot, fixing: selfUpdate.fixing, ready: selfReady })
   const selfUpdateHere = selfWaits || selfSpot || selfUpdate.fixing ? {
-    state: selfUpdate.kind === 'conflict' && selfUpdate.msg ? { kind: 'failed', text: selfUpdate.msg, label: 'Try again' }
-      : selfQueued && othersRun ? { kind: 'busy', label: 'Waiting' }
-        : selfQueued && othersOpen && !selfStep.now ? { kind: 'ready', sub: 'Updates after the others' }
-          : updateState({ review: selfSpot, fixing: selfUpdate.fixing, ready: selfReady }),
+    state: selfState,
     fix: shownFixes[appId] || null, onOpenFix: openFix, disabled: updatesDisabled,
     onUpdate: async () => {
+      if (selfState?.kind === 'blocked') return openMobiusUpdates()
+      if (selfState?.act === 'close') return setSelfStep(null)
       if (selfUpdate.kind === 'conflict') return selfUpdate.resolve()
       // Reloading over updates that may still start would lose them.
       await resendLost()
@@ -3071,15 +3077,24 @@ export default function App({ appId, token }) {
     })),
   ]
   // What the last check knows: apps it called current, and those it could not
-  // look at. Apps with no source of updates count as neither.
+  // look at. Apps with no source of updates count as neither, and a release this
+  // Möbius cannot run is an answer too.
   const libraryChecked = useMemo(() => {
     const checks = sourceBackedInstalledApps(libraryInstalledItems.map(item => lifecycleById.get(item.id)?.installedApp)).map(app => updateChecks[app.id])
-    return { count: checks.filter(check => check?.available === false).length, unchecked: checks.filter(check => typeof check?.available !== 'boolean').length, checking: !initialChecksSettled }
+    return { count: checks.filter(check => check?.available === false).length, unchecked: checks.filter(check => typeof check?.available !== 'boolean' && !mismatchCode(check?.candidateRejected?.code)).length,
+      waiting: checks.filter(check => check?.candidateRejected?.code === NEEDS_NEWER_MOBIUS).length, checking: !initialChecksSettled }
   }, [libraryInstalledItems, lifecycleById, updateChecks, initialChecksSettled])
   const lastCheckedAt = useMemo(() => Object.values(updateChecks || {})
     .map(check => check?.checkedAt).filter(Boolean).sort().pop() || null, [updateChecks])
   const libraryPublished = useMemo(() => publishedEntries(installed, publicationStates, publicationListings), [installed, publicationStates, publicationListings])
   const libraryPickItem = libraryPick?.kind === 'app' ? libraryInstalledItems.find(item => item.id === libraryPick.id) || null : null
+  // The listing leaves out what an app adds to chats; its checked manifest has it.
+  const libraryPickRef = useRef(null)
+  libraryPickRef.current = libraryPickItem
+  const libraryPickId = libraryPickItem?.id
+  useEffect(() => {
+    if (libraryPickRef.current?.manifest_url) void reviewCapabilities(libraryPickRef.current)
+  }, [libraryPickId, reviewCapabilities])
   const libraryPickCollection = libraryPick?.kind === 'collection' ? libraryOwnShown.find(c => c.id === libraryPick.id) || null : null
   const libraryPickAction = libraryPickItem ? appPrimaryAction(libraryPickItem, {
     lifecycleState: lifecycleById.get(libraryPickItem.id), installed, updateChecks,
@@ -3493,6 +3508,7 @@ export default function App({ appId, token }) {
             : ''}
           mobiusAccount={mobiusAccount}
           onOpenMobiusAccount={openMobiusAccount}
+          onUpdateMobius={openMobiusUpdates}
           token={token}
           installedUnavailable={!!installedLoadError}
           setupCompletions={setupCompletions}
@@ -3807,12 +3823,13 @@ export default function App({ appId, token }) {
                   {libraryHomeOpen ? (libraryPickItem ? (
               <LibraryAppPage item={libraryPickItem} lifecycleById={lifecycleById} routeFor={libraryRouteFor} token={token}
                 action={libraryPickAction}
+                preview={capabilityReviews[libraryPickItem.id]?.preview}
                 update={updateFor(libraryPickItem)} check={updateChecks[lifecycleById.get(libraryPickItem.id)?.installedApp?.id]}
                 ownCollections={libraryOwnShown} suggested={librarySuggested}
                 shared={sharedFor(libraryPickItem)}
                 sourceRemoved={updateChecks[lifecycleById.get(libraryPickItem.id)?.installedApp?.id]?.sourceAccess === 'removed'}
                 onBack={leaveLibraryPick} onOpenInstalled={handleOpenInstalled} onOpenRoute={openLibraryRoute}
-                onDetails={item => openDetailFromPage(item)} onUninstall={handleUninstall}
+                onDetails={item => openDetailFromPage(item)} onUninstall={handleUninstall} onUpdateMobius={openMobiusUpdates}
                 onToggleCollection={libraryOwnCollections.toggle} onCreateCollection={libraryOwnCollections.create} />
             ) : libraryPickCollection ? (
               <LibraryCollectionPage key={libraryPickCollection.id} collection={libraryPickCollection} items={libraryInstalledItems} lifecycleById={lifecycleById}

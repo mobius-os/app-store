@@ -1,4 +1,5 @@
 import { hasAccessRows, MISSING_ACCESS_ROWS } from '../domain.js'
+import { INSTALL_MISMATCH_TEXT, mismatchCode } from '../compatibility.js'
 
 // Permission rows come from the platform (`access_rows` on every preview, built
 // by the server's app_consent), so the Store carries no wording of its own for
@@ -194,6 +195,9 @@ export function CapabilityContract({ review, onRetry, isInstalled = false, updat
         Checking the app’s live capabilities…
       </div>
     )
+  }
+  if (review.status === 'error' && mismatchCode(review.code)) {
+    return <p className="st-notice is-warning" role="alert">{INSTALL_MISMATCH_TEXT[review.code]}</p>
   }
   if (review.status === 'error') {
     return (

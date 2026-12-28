@@ -928,6 +928,10 @@ test('Library opens on the last opened app, lists the rest, and reaches each app
       { ...routedInstalled[1], last_opened_at: '2026-03-10T11:00:00Z' },
     ])
     if (path.startsWith('/api/apps/12/update-check')) return json({ update_available: false, pending_update_state: 'none' })
+    // Only the checked manifest says what Voice adds to chats.
+    if (path === '/api/apps/preview') return json({ capability_contract: {}, manifest: {
+      id: 'voice', name: 'Voice', version: routedInstalled[0].version, contributes: { actions: [{ id: 'read', title: 'Read aloud', in: ['message'] }] },
+    } })
     return respond(path, options)
   })
   const window = view.dom.window
@@ -952,6 +956,8 @@ test('Library opens on the last opened app, lists the rest, and reaches each app
     await act(async () => doc.querySelector('[aria-label="Voice page in Library"]').click())
     assert.equal(doc.querySelector('.st-lib-app .st-dh-name')?.textContent, 'Voice')
     assert.ok(!hero(), 'the app page has no cover of another app')
+    await until(() => doc.querySelector('.st-lib-app .st-missing'), 'the part this Möbius cannot show')
+    assert.match(doc.querySelector('.st-missing').textContent, /“Read aloud” needs a newer Möbius/)
     await act(async () => doc.querySelector('.st-lib-app .st-backlink').click())
     assert.ok(hero())
   } finally { window.parent = parent; await view.close() }

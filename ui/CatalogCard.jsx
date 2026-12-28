@@ -348,7 +348,7 @@ export function CatalogCard({ item, installed, updateChecks = {}, onPick, onUpda
         ) : null}
       </div>
       )}
-      {update ? <UpdateNote name={name} {...update} /> : null}
+      {update ? <UpdateNote name={name} {...update} inRow={update.state.kind === 'blocked'} /> : null}
       {error ? (
         <div className="st-card-inline-error" role="alert">
           <div className="st-card-inline-error-text">{error}</div>

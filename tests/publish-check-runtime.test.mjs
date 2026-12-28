@@ -256,8 +256,10 @@ test('the outcome of a publish waits for an owner who left, and moves no other p
 })
 
 test('a submitted app whose status cannot be read still says that it was submitted', async () => {
-  let shown
-  const publication = { name: 'Pocket List', status: 'in_review', revision_moved: true }
+  const publication = { local_app_id: app.id, name: 'Pocket List', status: 'in_review', revision_moved: true }
+  const garden = { id: 43, name: 'Garden Log', slug: 'garden-log', source_dir: '/data/apps/garden-log' }
+  const inReview = (name, commit) => ({ id: `pub-${name}`, status: 'in_review',
+    review: { status: 'in_review', version: '1.0.0', name, commit_sha: commit, note: '' } })
   const panel = await openReleasePanel({ props: { onPublishLocal: async () => true, onLoadReviews: async () => [] } })
   try {
     await panel.consent()
@@ -265,11 +267,15 @@ test('a submitted app whose status cannot be read still says that it was submitt
     await panel.click('Publish')
     await panel.update({ publication, publicationStatesError: 'offline' })
     assert.match(panel.text(), /Pocket List is submitted/)
-    shown = { [app.id]: { id: 'pub-1', status: 'in_review', review: { status: 'in_review', version: '1.0.0', name: 'Pocket List', commit_sha: COMMIT, note: '' } } }
-    await panel.update({ publication: { ...publication, followed: true }, publicationStates: shown })
+    const followed = { publication: { ...publication, followed: true }, installed: [app, garden],
+      publicationStates: { [app.id]: inReview('Pocket List', COMMIT), [garden.id]: inReview('Garden Log', 'b'.repeat(40)) } }
+    await panel.update(followed)
     assert.doesNotMatch(panel.text(), /Pocket List is submitted/)
     assert.match(panel.text(), /1\.0\.0 submitted for review/)
     assert.match(panel.text(), /a newer version than the one you reviewed was submitted/)
+    await panel.update({ ...followed, openRequest: { appId: garden.id } })
+    assert.match(panel.text(), /Garden Log 1\.0\.0 submitted for review/)
+    assert.match(panel.text(), /Pocket List is submitted/, 'on another app\'s page, the outcome names its own app')
   } finally {
     await panel.close()
   }
