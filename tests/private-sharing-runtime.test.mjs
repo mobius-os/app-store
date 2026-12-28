@@ -739,7 +739,7 @@ test('without private access on either side Shared says so once, and clears as s
   }
 })
 
-test('an app shared with nobody yet stays on Shared, where it can be managed', async () => {
+test('an app shared with nobody yet stays on Shared to be managed, and someone added on GitHub is counted', async () => {
   const env = useDom()
   let store
   try {
@@ -750,14 +750,24 @@ test('an app shared with nobody yet stays on Shared, where it can be managed', a
         if (path === '/api/private-invites/received') return json({ apps: [] })
         if (path === '/api/private-shares') return json({ github: { connected: true, private_access: true }, shares: [
           { app_id: 16, app_name: 'Pocket List', sent_at: ago(1), people: [], people_available: true, sent_invites: [] },
+          // The platform lists a person added on github.com only in people, and
+          // may spell a login differently in the two lists.
+          { app_id: 17, app_name: 'Old Notes', sent_at: ago(3), people_available: true,
+            people: [{ login: 'added-on-github', status: 'joined', invited_at: null }, { login: 'Maya-Dev', status: 'joined', invited_at: ago(3) }],
+            sent_invites: [{ login: 'maya-dev', status: 'joined', invited_at: ago(3) }] },
         ] })
       },
     })
     await click(env.doc.querySelector('[data-library-tab="invites"]'))
     await settle()
     assert.doesNotMatch(env.doc.body.textContent, /Nothing shared yet/)
-    assert.equal(env.doc.querySelector('.st-pv-sentapp .st-pv-copy').textContent, 'Pocket ListNobody yet')
-    await click(env.doc.querySelector('.st-pv-sentapp'))
+    const rows = [...env.doc.querySelectorAll('.st-pv-sentapp')]
+    assert.deepEqual(rows.map(row => row.querySelector('.st-pv-copy').textContent),
+      ['Pocket ListNobody yet', 'Old Notes2 of 2 accepted'])
+    await click(rows[1])
+    assert.deepEqual([...env.doc.querySelectorAll('.st-pv-sentperson strong')].map(name => name.textContent),
+      ['@maya-dev', '@added-on-github'])
+    await click(rows[0])
     await click(button(env.doc, 'Manage'))
     assert.match(env.doc.querySelector('.st-pv-sheet').textContent, /Share privately/)
   } finally {

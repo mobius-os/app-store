@@ -127,14 +127,20 @@ const SENT_STATUS = {
   unknown: 'Status unavailable',
 }
 
-// One entry per app you share, holding everyone it was sent to. The app and
-// the person invited last come first; an app shared with nobody yet stays, so
-// it can still be managed.
+// Everyone an app was sent to, and anyone else who has it: a person added on
+// github.com has access without an invite Möbius sent.
+function sharePeople({ sentInvites, people }) {
+  const invited = new Set(sentInvites.map(person => person.login.toLowerCase()))
+  return [...sentInvites, ...people.filter(person => !invited.has(person.login.toLowerCase()))]
+}
+
+// One entry per app you share. The app and the person invited last come
+// first; an app shared with nobody yet stays, so it can still be managed.
 function sentByApp(shares) {
   return shares
     .map(share => ({
       share,
-      people: [...(share.sentInvites || [])].sort((a, b) => b.invitedAt.localeCompare(a.invitedAt)),
+      people: sharePeople(share).sort((a, b) => b.invitedAt.localeCompare(a.invitedAt)),
     }))
     .sort((a, b) => lastSent(b).localeCompare(lastSent(a)))
 }
