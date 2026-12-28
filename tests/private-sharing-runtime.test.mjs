@@ -69,7 +69,7 @@ const invite = (id, extra = {}) => ({
   appName: `App ${id}`, summary: 'Split costs on group trips.', invitedAt: ago(2), expired: false, ...extra,
 })
 
-test('Invites lists pending and expired invites, with one filled Accept and quiet links for the rest', async () => {
+test('Shared lists pending and expired invites, with one primary Accept and the same answers on every invite', async () => {
   const { PrivateInvitesPanel } = await bundle('ui/PrivateInvites.jsx', 'invites')
   const { doc, restore } = useDom()
   const root = await createRoot(doc.getElementById('root'))
@@ -84,10 +84,10 @@ test('Invites lists pending and expired invites, with one filled Accept and quie
     const rows = [...doc.querySelectorAll('[data-private-invite]')]
     assert.equal(rows.length, 3)
     assert.match(rows[0].textContent, /From @maya-dev · 2 days ago/)
-    assert.equal(doc.querySelectorAll('.st-btn-primary').length, 1, 'at most one filled button on the screen')
-    assert.ok(rows[0].querySelector('.st-btn-primary'), 'the first invite gets the filled Accept')
+    assert.equal(doc.querySelectorAll('.st-btn-primary').length, 1, 'at most one primary button on the screen')
+    assert.ok(rows[0].querySelector('.st-btn-primary'), 'the first invite gets the primary Accept')
     assert.equal(rows[1].querySelector('.st-btn-primary'), null)
-    assert.ok(button(rows[1], 'Accept'), 'later invites accept through a quiet link')
+    assert.ok(button(rows[1], 'Accept'), 'later invites offer the same answer')
     assert.match(rows[2].textContent, /From @jonas-k · expired/)
     assert.match(rows[2].textContent, /Ask @jonas-k to invite you again/)
     assert.equal(button(rows[2], 'Accept'), undefined, 'an expired invite cannot be accepted')
@@ -116,7 +116,7 @@ test('Invites explains private GitHub access when it is missing, and an accepted
     assert.match(doc.body.textContent, /Turn on private GitHub access to see invites/)
     const accepted = doc.querySelector('[data-private-accepted]')
     assert.match(accepted.textContent, /From @maya-dev · accepted/)
-    assert.ok(accepted.querySelector('.st-btn-primary'), 'the accepted app takes the one filled button')
+    assert.ok(accepted.querySelector('.st-btn-primary'), 'the accepted app takes the one primary button')
     assert.equal(doc.querySelectorAll('.st-btn-primary').length, 1)
     await click(accepted.querySelector('.st-btn-primary'))
     await click(button(accepted, 'Leave'))
@@ -181,7 +181,7 @@ test('the first invite creates the private copy, then invites; later invites onl
     assert.equal(invite.disabled, false)
     await sheet.submit()
     assert.deepEqual(calls, [['share', 5], ['invite', 5, 'lena-codes']])
-    assert.deepEqual(sheet.toasts, ['Invited @lena-codes · they’ll see it in Library › Invites'])
+    assert.deepEqual(sheet.toasts, ['Invited @lena-codes · they’ll see it in Library › Shared'])
     assert.ok(sheet.changed > 0, 'the Store re-reads the share')
     assert.equal(sheet.doc.querySelector('input').value, '', 'the field clears for the next person')
 
@@ -337,7 +337,7 @@ async function returnLater(env) {
   }
 }
 
-test('Shared shows both directions on one page; sent invites are read only once it opens, and can refresh', async () => {
+test('Shared shows both directions on one page; sent invites are read only once it opens, stay on one line per app until opened, and can refresh', async () => {
   const env = useDom()
   let store
   let replyStatus = 200
@@ -349,11 +349,15 @@ test('Shared shows both directions on one page; sent invites are read only once 
   ]
   try {
     store = await mountStore(env, {
+      installed: [{ id: 16, slug: 'pocket-list', name: 'Pocket List', version: '0.1.0' }],
       routes(method, path) {
         if (path === '/api/private-invites') return json({ invites: [] })
         if (path === '/api/private-invites/received') return json({ apps: [] })
         if (path === '/api/private-shares') return replyStatus === 200
-          ? json({ github: { connected: true, private_access: true }, shares: [{ app_id: 16, app_name: 'Pocket List', sent_invites: invites }] })
+          ? json({ github: { connected: true, private_access: true }, shares: [
+              { app_id: 17, app_name: 'Old Notes', sent_invites: [{ login: 'pending', status: 'joined', invited_at: ago(30) }] },
+              { app_id: 16, app_name: 'Pocket List', sent_invites: invites },
+            ] })
           : json({ detail: 'GitHub unavailable' }, replyStatus)
       },
     })
@@ -362,26 +366,34 @@ test('Shared shows both directions on one page; sent invites are read only once 
     await click(env.doc.querySelector('[data-library-tab="invites"]'))
     await settle()
     assert.equal(sentReads(), 1)
-    assert.match(env.doc.querySelector('#st-pv-received').closest('section').textContent, /Shared with you[\s\S]*Nothing yet/)
+    assert.equal(env.doc.querySelector('#st-pv-received'), null, 'with no invites received, that section is left out')
     assert.match(env.doc.querySelector('#st-pv-sent').textContent, /Shared by you/)
     const list = env.doc.querySelector('[aria-label="Sent invitations"]')
-    const rows = [...list.querySelectorAll('[role="listitem"]')]
-    assert.deepEqual(rows.map(row => row.querySelector('.st-pv-pill').textContent),
-      ['Pending', 'Accepted', 'No longer pending', 'Expired'])
-    assert.match(rows[0].textContent, /Pocket List.*To @pending/)
+    const groups = [...list.querySelectorAll('[role="listitem"]')]
+    assert.deepEqual(groups.map(group => group.querySelector('.st-pv-sentapp .st-pv-copy').textContent),
+      ['Pocket List1 of 4 accepted', 'Old Notes1 of 1 accepted'], 'each app is named once, the last one shared first')
+    assert.equal(list.querySelector('.st-pv-sentperson'), null, 'people stay folded away until an app is opened')
+    assert.doesNotMatch(env.doc.body.textContent, /doesn’t mean it was declined/)
+    for (const group of groups) await click(group.querySelector('.st-pv-sentapp'))
+    assert.equal(groups[0].querySelector('.st-pv-sentapp').getAttribute('aria-expanded'), 'true')
+    const statuses = () => [...groups[0].querySelectorAll('.st-pv-status')].map(status => status.textContent)
+    assert.deepEqual(statuses(), ['Pending · sent today', 'Accepted', 'No longer pending', 'Expired'])
+    assert.match(groups[0].querySelector('.st-pv-sentperson').textContent, /@pending/)
     assert.match(env.doc.body.textContent, /doesn’t mean it was declined/)
-    assert.equal(list.querySelector('button'), null, 'the sent rows do not answer an invite')
+    assert.deepEqual([...list.querySelectorAll('.st-lib-go')].map(node => node.textContent), ['Manage'],
+      'only an app that is still installed can be managed')
     assert.equal(env.doc.querySelector('.st-tab-dot, .st-bottombar-dot'), null, 'sent invites do not raise a needs-you dot')
     replyStatus = 500
-    await click(button(env.doc, 'Refresh'))
+    await click(env.doc.querySelector('[aria-label="Refresh"]'))
     await settle()
     assert.match(env.doc.body.textContent, /Showing last known statuses/)
     replyStatus = 200
     invites[1].status = 'joined'
-    await click(button(env.doc, 'Refresh'))
+    await click(env.doc.querySelector('[aria-label="Refresh"]'))
     await settle()
-    assert.deepEqual([...list.querySelectorAll('.st-pv-pill')].map(pill => pill.textContent),
-      ['Accepted', 'Accepted', 'No longer pending', 'Expired'])
+    assert.deepEqual(statuses(), ['Accepted', 'Accepted', 'No longer pending', 'Expired'])
+    await click(button(list, 'Manage'))
+    assert.match(env.doc.querySelector('.st-pv-sheet').textContent, /Share privately[\s\S]*install Pocket List/)
   } finally {
     if (store) await act(async () => store.root.unmount())
     env.restore()
@@ -518,7 +530,7 @@ test('declining an invite, and dismissing an expired one, answers GitHub and cle
     assert.deepEqual(store.requests.filter(([method]) => method === 'POST').map(([, path]) => path),
       ['/api/private-invites/7/decline', '/api/private-invites/8/decline'])
     assert.equal(env.doc.querySelector('[data-private-invite]'), null)
-    assert.match(env.doc.body.textContent, /Nothing yet\. When someone shares an app with you/)
+    assert.match(env.doc.body.textContent, /Nothing shared yet\./)
   } finally {
     if (store) await act(async () => store.root.unmount())
     env.restore()
@@ -667,8 +679,10 @@ test('Sent without private access rechecks on Refresh and on coming back from Se
     await click(env.doc.querySelector('[data-library-tab="invites"]'))
     await settle()
     assert.match(env.doc.body.textContent, /Connect GitHub with private access/)
+    assert.equal(env.doc.querySelector('.st-pv-sentapp .st-lib-need-reason').textContent, 'Status unavailable',
+      'a folded row never counts nobody as accepted when GitHub could not be asked')
     const before = sharesRead()
-    await click(button(env.doc, 'Refresh'))
+    await click(env.doc.querySelector('[aria-label="Refresh"]'))
     await settle()
     assert.equal(sharesRead(), before + 1, 'the owner can recheck after connecting')
     // Connecting happens in Settings, outside the Store; coming back rechecks.
@@ -676,13 +690,86 @@ test('Sent without private access rechecks on Refresh and on coming back from Se
     await act(async () => { env.dom.window.dispatchEvent(new env.dom.window.Event('focus')) })
     await settle()
     assert.doesNotMatch(env.doc.body.textContent, /Connect GitHub with private access/)
-    const pills = [...env.doc.querySelectorAll('[aria-label="Sent invitations"] .st-pv-pill')]
-    assert.deepEqual(pills.map(pill => pill.textContent), ['Pending'])
+    await click(env.doc.querySelector('.st-pv-sentapp'))
+    const statuses = [...env.doc.querySelectorAll('[aria-label="Sent invitations"] .st-pv-status')]
+    assert.deepEqual(statuses.map(status => status.textContent), ['Pending · sent yesterday'])
     // With access on, returning no longer re-reads without a throttle.
     const settled = sharesRead()
     await act(async () => { env.dom.window.dispatchEvent(new env.dom.window.Event('focus')) })
     await settle()
     assert.equal(sharesRead(), settled)
+  } finally {
+    if (store) await act(async () => store.root.unmount())
+    env.restore()
+  }
+})
+
+test('without private access on either side Shared says so once, and clears as soon as the owner is back', async () => {
+  const env = useDom()
+  let store
+  let access = false
+  try {
+    store = await mountStore(env, {
+      routes(method, path) {
+        if (path === '/api/private-invites') return access
+          ? json({ invites: [{ id: 7, repository: 'jonas-k/mobius-plants', from: { login: 'jonas-k' }, app_name: 'Plant Diary', invited_at: ago(1), expired: false }] })
+          : json({ detail: 'Private access is off.', code: 'github_private_access_required' }, 409)
+        if (path === '/api/private-invites/received') return json({ apps: [] })
+        if (path === '/api/private-shares') return json({
+          github: { connected: true, private_access: access },
+          shares: [{ app_id: 16, app_name: 'Pocket List', people_available: access,
+            sent_invites: [{ login: 'pal', status: access ? 'joined' : 'unknown', invited_at: ago(1) }] }],
+        })
+      },
+    })
+    await click(env.doc.querySelector('[data-library-tab="invites"]'))
+    await settle()
+    assert.match(env.doc.body.textContent, /Turn on private GitHub access to see invites/)
+    assert.equal(buttons(env.doc, 'Open GitHub settings').length, 1, 'missing access is said once')
+    // Back from Settings well within the usual minute between reads.
+    access = true
+    await act(async () => { env.dom.window.dispatchEvent(new env.dom.window.Event('focus')) })
+    await settle()
+    assert.doesNotMatch(env.doc.body.textContent, /private GitHub access/)
+    assert.ok(env.doc.querySelector('[data-private-invite="7"]'))
+    assert.equal(env.doc.querySelector('.st-pv-sentapp .st-lib-need-reason').textContent, '1 of 1 accepted')
+  } finally {
+    if (store) await act(async () => store.root.unmount())
+    env.restore()
+  }
+})
+
+test('an app shared with nobody yet stays on Shared to be managed, and someone added on GitHub is counted', async () => {
+  const env = useDom()
+  let store
+  try {
+    store = await mountStore(env, {
+      installed: [{ id: 16, slug: 'pocket-list', name: 'Pocket List', version: '0.1.0' }],
+      routes(method, path) {
+        if (path === '/api/private-invites') return json({ invites: [] })
+        if (path === '/api/private-invites/received') return json({ apps: [] })
+        if (path === '/api/private-shares') return json({ github: { connected: true, private_access: true }, shares: [
+          { app_id: 16, app_name: 'Pocket List', sent_at: ago(1), people: [], people_available: true, sent_invites: [] },
+          // The platform lists a person added on github.com only in people, and
+          // may spell a login differently in the two lists.
+          { app_id: 17, app_name: 'Old Notes', sent_at: ago(3), people_available: true,
+            people: [{ login: 'added-on-github', status: 'joined', invited_at: null }, { login: 'Maya-Dev', status: 'joined', invited_at: ago(3) }],
+            sent_invites: [{ login: 'maya-dev', status: 'joined', invited_at: ago(3) }] },
+        ] })
+      },
+    })
+    await click(env.doc.querySelector('[data-library-tab="invites"]'))
+    await settle()
+    assert.doesNotMatch(env.doc.body.textContent, /Nothing shared yet/)
+    const rows = [...env.doc.querySelectorAll('.st-pv-sentapp')]
+    assert.deepEqual(rows.map(row => row.querySelector('.st-pv-copy').textContent),
+      ['Pocket ListNobody yet', 'Old Notes2 of 2 accepted'])
+    await click(rows[1])
+    assert.deepEqual([...env.doc.querySelectorAll('.st-pv-sentperson strong')].map(name => name.textContent),
+      ['@maya-dev', '@added-on-github'])
+    await click(rows[0])
+    await click(button(env.doc, 'Manage'))
+    assert.match(env.doc.querySelector('.st-pv-sheet').textContent, /Share privately/)
   } finally {
     if (store) await act(async () => store.root.unmount())
     env.restore()

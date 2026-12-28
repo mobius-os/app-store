@@ -292,7 +292,7 @@ test('only invites you can act on count as waiting; accepted apps leave once ins
   assert.equal(invitesWaiting(invites, waiting), 3)
 })
 
-test('the invite push opens Library › Invites, and that place survives a reload', () => {
+test('the invite push opens Library › Shared, and that place survives a reload', () => {
   assert.deepEqual(storeDestinationFromIntent('invites'), { kind: 'invites' })
   assert.deepEqual(storeDestinationFromIntent(' Invites '), { kind: 'invites' })
   assert.equal(restoredStoreLocation({ tab: 'library', category: 'invites' }).category, 'invites')

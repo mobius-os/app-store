@@ -2966,23 +2966,51 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
 /* ===== Private sharing (Library › Shared, Share privately) ===============
    Built from Library's own parts: plain rows, quiet "Action ›" links, and the
    Store sheet with its one filled button. */
-.st-pv-invites > section + section { margin-top: 30px; }
+.st-pv-invites > section + section { margin-top: 24px; }
 .st-pv-heading { margin: 0 0 4px; font: 700 var(--t-heading)/1.25 var(--font); letter-spacing: -.02em; }
 .st-pv-headrow { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.st-pv-headrow > .st-pv-heading { margin: 0; }
 .st-pv-none { margin: 0; padding: 8px 0; color: var(--muted); font-size: var(--t-body); line-height: 1.45; }
-.st-pv-list { margin-top: 4px; border: 0; border-radius: 0; overflow: visible; background: none; }
-.st-pv-row { display: flex; align-items: center; gap: 14px; padding: 8px 0; min-height: 68px; }
+.st-pv-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.st-pv-row { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
+/* One line per app you share; it opens to show everyone it was sent to. */
+.st-pv-groups { display: flex; flex-direction: column; margin-top: 4px; }
+.st-pv-sentapp { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 8px 0; border: 0; background: none; color: var(--text); font-family: var(--font); text-align: left; cursor: pointer; }
+.st-pv-sentapp:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 10px; }
+.st-pv-sentapp .st-icon-wrap { box-sizing: border-box; flex: none; width: 44px; height: 44px; border-radius: 11px; }
+.st-pv-stack { display: flex; flex: none; }
+.st-pv-stack > .st-pv-avatar { box-sizing: border-box; width: 30px; height: 30px; border: 2px solid var(--bg); font-size: var(--t-micro); }
+.st-pv-stack > .st-pv-avatar + .st-pv-avatar { margin-left: -9px; }
+/* The open row names everyone below, and a narrow phone needs the room for the app's name. */
+.st-pv-sentapp[aria-expanded="true"] > .st-pv-stack { display: none; }
+@media (max-width: 359px) { .st-pv-stack { display: none; } }
+.st-pv-chevron { flex: none; color: var(--muted); }
+.st-pv-sentapp[aria-expanded="true"] > .st-pv-chevron { transform: rotate(180deg); }
+@media (prefers-reduced-motion: no-preference) { .st-pv-chevron { transition: transform .15s ease; } }
+@media (hover: hover) { .st-pv-sentapp:hover > .st-pv-chevron { color: var(--text); } }
+.st-pv-sentopen { padding: 4px 0 12px 56px; }
+.st-pv-sentpeople { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px 20px; margin: 0; padding: 0; list-style: none; }
+.st-pv-sentopen > .st-lib-go { margin: 8px 0 0 -2px; }
+.st-pv-sentperson { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.st-pv-sentperson .st-pv-who strong { font-size: var(--t-small); }
+.st-pv-refresh { display: grid; place-items: center; flex: none; width: 44px; height: 44px; margin: -10px -10px -10px 0; padding: 0; border: 0; border-radius: 9px; background: none; color: var(--muted); cursor: pointer; }
+.st-pv-refresh:disabled { opacity: .55; cursor: default; }
+.st-pv-refresh:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; }
+@media (hover: hover) { .st-pv-refresh:hover:not(:disabled) { color: var(--text); } }
 .st-pv-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .st-pv-copy .st-lib-need-name { font-size: var(--t-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .st-pv-summary { color: var(--muted); font-size: var(--t-small); line-height: 1.35; }
 .st-pv-warn { color: var(--st-warning-text); }
 .st-pv-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex: none; }
-.st-pv-act { min-height: 40px; padding: 8px 18px; border-radius: 999px; }
+/* The answer sits at the card's edge, with the quiet way out before it. */
+.st-pv-row > .st-pv-actions { flex-direction: row-reverse; align-items: center; gap: 4px; }
+.st-pv-row > .st-pv-actions > .st-btn { flex: none; max-width: none; }
+.st-pv-act { min-width: var(--card-action-min-width, 104px); }
 .st-pv-icon { position: relative; flex: none; width: 52px; height: 52px; border-radius: 13px; display: grid; place-items: center; font: 700 20px var(--font); color: var(--text); background: var(--surface-2); border: 1px solid var(--border); }
-.st-pv-icon.is-unknown { color: var(--muted); border-style: dashed; }
 .st-pv-icon-badge, .st-pv-avatar { position: relative; overflow: hidden; display: grid; place-items: center; border-radius: 50%; background: var(--surface-2); color: var(--text); font: 700 11px var(--font); }
 .st-pv-icon-badge { position: absolute; right: -6px; bottom: -6px; width: 24px; height: 24px; border: 2px solid var(--bg); }
 .st-pv-avatar { flex: none; width: 36px; height: 36px; font-size: 14px; border: 1px solid var(--border); }
+.st-pv-avatar.is-sender { box-sizing: border-box; width: 44px; height: 44px; font-size: 18px; }
 .st-pv-icon-badge img, .st-pv-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .st-pv-notice { align-items: center; margin: 0 0 14px; }
 .st-pv-notice-actions { display: flex; flex-wrap: wrap; gap: 0 22px; margin-left: auto; }
@@ -2995,7 +3023,6 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
 .st-pv-sheet-head .st-sheet-title { margin: 0 0 2px; font: 700 var(--t-heading)/1.25 var(--font); letter-spacing: -.02em; }
 .st-pv-muted { color: var(--muted); font-size: var(--t-small); }
 .st-pv-pill { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; padding: 3px 10px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); font: 600 var(--t-micro) var(--font); }
-.st-pv-sent-row .st-pv-pill { flex: none; max-width: 42%; margin-top: 0; padding: 0; border: 0; text-align: right; }
 .st-pv-label { margin: 16px 0 8px; color: var(--muted); font: 600 var(--t-small) var(--font); }
 .st-pv-note { margin: 12px 0 0; color: var(--muted); font-size: var(--t-small); line-height: 1.45; }
 .st-pv-block { width: 100%; margin-top: 14px; border-radius: 999px; }
@@ -3011,6 +3038,7 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
 .st-pv-who strong { font-size: var(--t-body); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .st-pv-status { color: var(--muted); font-size: var(--t-small); }
 .st-pv-status.is-ok { color: var(--text); }
+.st-pv-status > svg { margin-right: 4px; vertical-align: -2px; }
 .st-pv-actrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 60px; padding: 12px 0; border: 0; border-bottom: 1px solid var(--border); background: none; color: var(--text); font-family: var(--font); text-align: left; }
 .st-pv-actrow:last-child { border-bottom: 0; }
 .st-pv-actrow > span:first-child { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
@@ -3025,9 +3053,11 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
 .st-pv-local > .st-mine-list { margin-top: 12px; }
 .st-pv-local > h2 { margin: 0; font: 700 var(--t-heading)/1.25 var(--font); letter-spacing: -.02em; }
 @media (max-width: 520px) {
-  .st-pv-row { align-items: flex-start; }
-  .st-pv-sent-row { align-items: center; gap: 10px; }
-  .st-pv-icon { width: 46px; height: 46px; border-radius: 12px; font-size: 18px; }
+  /* The answers go under the words, lined up with them. */
+  .st-pv-row { flex-wrap: wrap; align-items: flex-start; }
+  .st-pv-row > .st-pv-copy { flex-basis: calc(100% - 58px); }
+  .st-pv-row > .st-pv-actions { flex-direction: row; padding-left: 58px; }
+  .st-pv-row > .st-pv-actions > .st-btn-ghost:first-child { margin-left: calc(-1 * var(--card-action-pad, 16px)); }
 }
 
 /* The app page: Cover. The listing's artwork, or its icon on a soft wash of

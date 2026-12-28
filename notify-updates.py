@@ -593,10 +593,10 @@ def invite_payload(fresh):
   who = f"@{first['login']}" if first["login"] else "Someone"
   if len(fresh) == 1:
     title = f"{who} shared {first['name']} with you"
-    body = "Open Library › Invites to accept or decline."
+    body = "Open Library › Shared to accept or decline."
   else:
     title = f"{len(fresh)} apps were shared with you"
-    body = f"{who} shared {first['name']} and {len(fresh) - 1} more. Open Library › Invites to accept or decline."
+    body = f"{who} shared {first['name']} and {len(fresh) - 1} more. Open Library › Shared to accept or decline."
   return {
     "title": title,
     "body": body,
