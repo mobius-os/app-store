@@ -15,7 +15,7 @@ const HEADLINES = {
 }
 
 const DETAILS = {
-  running: 'This usually takes a minute or two. You can keep working.',
+  running: 'You can keep working in the meantime.',
   error: 'No result arrived for this version. Your agent may have stopped or hit a problem.',
   unavailable: 'Update Möbius to ask your agent for a check. You can still publish.',
 }

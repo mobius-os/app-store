@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Check, ChevronDown, ChevronLeft, ChevronRight, SavedFilledXs, SavedXs, Share, X } from '@openai/apps-sdk-ui/components/Icon'
 import { appLifecycleFor, busyLabelForAction, catalogCardDescription, catalogCategory, catalogKind, catalogPublisher, checkedInstallDigest, communityFeedbackOf, formatDownloadSize, storeCategory, hasAccessRows, isTrustedHost, MISSING_ACCESS_ROWS, recoveryNote, scheduleSummary, sourceAvailabilityStatus, shortDate, storeDisplayName } from '../domain.js'
+import { DescriptionText, descriptionBlocks } from './DescriptionText.jsx'
 import { IconBox, installedIconUrl, useEdgeTone } from './IconBox.jsx'
 import { CommunityFeedback, StarIcon } from './CommunityFeedback.jsx'
 import { StoreImage, artFocus, headerInkFor, headerInkOver, readableCopy, storeAssetUrls } from './StoreImage.jsx'
@@ -15,6 +16,8 @@ import { fetchRecentChanges } from '../api.js'
 import { useSheetFocus } from './sheetFocus.js'
 import { SharedAccessRemoved } from './PrivateInvites.jsx'
 import { sharedByText } from '../private-sharing.js'
+import { APP_OUTDATED, INSTALL_MISMATCH_TEXT, MISMATCH_TITLE, NEEDS_NEWER_MOBIUS, UPDATE_MISMATCH_TEXT, mismatchCode, missingAdditions, missingInstalledAdditions } from '../compatibility.js'
+import { MissingAdditions } from './MissingAdditions.jsx'
 
 function setupMetaText(setup, storeInstalled) {
   if (setup.scope === 'system') {
@@ -40,7 +43,7 @@ function checkedAtText(value) {
   })
 }
 
-export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabilityReview, uninstalledApp, installed, updateChecks = {}, onBack, onInstall, installError, canRetryInstall, onUninstall, onOpenInstalled, onSetup, onRetryInstalled, busy, busyActionKind, libraryRoute, onOpenLibraryRoute, onCommunityFeedback, onCommunityWithdraw, onOpenMobiusAccount, canCommunityWithdraw = false, communityBusy = false, communityError = '', mobiusAccount = 'loading', token, installedUnavailable = false, setupCompletions = {}, systemSetupReady = false, actionsLoading = false, focusSection = '', related = null, onOpenRelated = null, onOpenDeveloper = null, onOpenCategory = null, saved = false, onToggleSaved = null, onShare = null, updateStage = null, update = null, onHeaderOver = null, shared = null, sourceRemoved = false }) {
+export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabilityReview, uninstalledApp, installed, updateChecks = {}, onBack, onInstall, installError, canRetryInstall, onUninstall, onOpenInstalled, onSetup, onRetryInstalled, busy, busyActionKind, libraryRoute, onOpenLibraryRoute, onCommunityFeedback, onCommunityWithdraw, onOpenMobiusAccount, canCommunityWithdraw = false, communityBusy = false, communityError = '', mobiusAccount = 'loading', token, installedUnavailable = false, setupCompletions = {}, systemSetupReady = false, actionsLoading = false, focusSection = '', related = null, onOpenRelated = null, onOpenDeveloper = null, onOpenCategory = null, saved = false, onToggleSaved = null, onShare = null, updateStage = null, update = null, onHeaderOver = null, shared = null, sourceRemoved = false, onUpdateMobius }) {
   // `shared`: an app someone shared privately, { fromLogin, access }.
   // `sourceRemoved`: its update check found the private source closed to
   // this owner.
@@ -106,8 +109,14 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
   const checkedDigest = isFreshInstall ? checkedInstallDigest(capabilityReview) : null
   const checkingInstall = isFreshInstall && (!capabilityReview || capabilityReview.status === 'loading')
   const retryAccess = isFreshInstall && !checkingInstall && !checkedDigest
+  // Checking again cannot change what this Möbius has, so a mismatch offers the
+  // step that can: updating Möbius, or nothing while its maker has to act.
+  const mismatch = retryAccess && capabilityReview?.status === 'error' ? mismatchCode(capabilityReview.code) : null
+  const missing = checkedDigest ? missingAdditions(m, capabilityReview.preview.capability_contract)
+    : missingInstalledAdditions(capabilityReview?.preview, storeInstalled)
   const primaryActionDisabled =
     busy ||
+    mismatch === APP_OUTDATED ||
     lifecycle.actionKind === 'none' ||
     (lifecycle.actionKind === 'open' && !storeInstalled) ||
     (lifecycle.actionKind === 'retry' && !canRetryInstalled) ||
@@ -208,6 +217,8 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
   const openLabel = catalogKind(item) === 'games' ? 'Play' : 'Open'
   const primaryLabel = busy ? busyLabelForAction(busyActionKind || lifecycle.actionKind)
     : checkingInstall ? 'Checking access…'
+    : mismatch === NEEDS_NEWER_MOBIUS ? 'Update Möbius'
+    : mismatch ? 'Not available'
     : retryAccess ? 'Retry access check'
     : lifecycle.actionKind === 'retry' ? 'Retry'
     : storeInstalled ? openLabel
@@ -216,6 +227,7 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
   const runPrimary = () => {
     if (primaryActionDisabled) return
     if (lifecycle.actionKind === 'retry') { onRetryInstalled?.(); return }
+    if (mismatch) { onUpdateMobius?.(); return }
     if (retryAccess) { onRetryCapabilityReview?.(); return }
     if (storeInstalled) onOpenInstalled(storeInstalled.id)
     else if (checkedDigest) onInstall(item, { capabilityDigest: checkedDigest })
@@ -296,6 +308,10 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
             ) : null}
           </div>
           {update ? <UpdateNote name={storeDisplayName(m.name)} {...update} /> : null}
+          {mismatch ? (
+            <p className="st-detail-note" role="alert">{INSTALL_MISMATCH_TEXT[mismatch]}</p>
+          ) : null}
+          <MissingAdditions titles={missing} onUpdateMobius={onUpdateMobius} />
           <p className="st-facts">
             {/* The maker comes first: anyone can publish, so who made it belongs beside the button. */}
             {shared ? <span className="st-dh-dev">{sharedByText(shared)}</span> : <span>By {onOpenDeveloper ? (
@@ -319,6 +335,7 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
                 app first opens, so the page does not repeat the list. */}
             {isFreshInstall ? (
               <span className="is-install-access" role="status">{checkingInstall ? 'Checking this app’s access before installing'
+                : mismatch ? MISMATCH_TITLE[mismatch]
                 : retryAccess ? (capabilityReview?.status === 'error' ? 'Couldn’t verify access. Nothing was installed.' : MISSING_ACCESS_ROWS)
                   : accessSummary}</span>
             ) : installedVer ? <span>Installed v{installedVer}</span> : null}
@@ -506,7 +523,7 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
               <div className="st-technical-body">
                 <div className="st-esm-note">
                   <div className="st-technical-summary-meta">{releaseSummary}</div>
-                  {sourceCheck?.available === null ? 'Source verification was unavailable on the last check.'
+                  {sourceCheck?.available === null ? UPDATE_MISMATCH_TEXT[sourceCheck.candidateRejected?.code] || 'Source verification was unavailable on the last check.'
                     : sourceCheck ? (sourceCheck.available ? 'An update was found.' : 'Your installed copy matches the latest release.')
                       : 'Source verification has not completed yet.'}
                   {installedRevision && <div className="st-esm-dep-list">Installed source revision: {installedRevision}</div>}
@@ -604,25 +621,6 @@ export function AppCover({ art, item, iconItem, hue, wash = [20, 20], band = fal
   )
 }
 
-// Makers write listings with blank lines between paragraphs and "- " lists.
-export function descriptionBlocks(text) {
-  const blocks = []
-  for (const part of String(text || '').trim().split(/\n\s*\n/)) {
-    let prose = []
-    let list = null
-    const flush = () => { if (prose.length) blocks.push({ text: prose.join(' ') }); prose = [] }
-    for (const line of part.split('\n').map(value => value.trim()).filter(Boolean)) {
-      const bullet = /^[-*•]\s+(.+)$/.exec(line)
-      if (!bullet) { list = null; prose.push(line); continue }
-      flush()
-      if (!list) { list = []; blocks.push({ list }) }
-      list.push(bullet[1])
-    }
-    flush()
-  }
-  return blocks
-}
-
 const LONG_DESCRIPTION = 280
 
 // Opens as the first paragraph, four lines at most, so the pictures stay close;
@@ -634,13 +632,8 @@ function AppDescription({ text }) {
   const lead = blocks[0]?.text || blocks[0]?.list?.join(' ')
   return (
     <div className="st-detail-desc-wrap">
-      {long && !open ? <p id="st-detail-desc" className="st-detail-desc is-folded">{lead}</p> : (
-        <div id="st-detail-desc" className="st-detail-desc">
-          {blocks.map((block, index) => block.list
-            ? <ul key={index}>{block.list.map((entry, n) => <li key={n}>{entry}</li>)}</ul>
-            : <p key={index} className={blocks[index + 1]?.list && block.text.length <= 60 ? 'is-label' : undefined}>{block.text}</p>)}
-        </div>
-      )}
+      {long && !open ? <p id="st-detail-desc" className="st-detail-desc is-folded">{lead}</p>
+        : <DescriptionText id="st-detail-desc" text={text} />}
       {long ? (
         <button type="button" className="st-see st-detail-more" aria-controls="st-detail-desc"
           aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? 'Less' : 'More'}</button>

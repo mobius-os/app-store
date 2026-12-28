@@ -928,6 +928,10 @@ test('Library opens on the last opened app, lists the rest, and reaches each app
       { ...routedInstalled[1], last_opened_at: '2026-03-10T11:00:00Z' },
     ])
     if (path.startsWith('/api/apps/12/update-check')) return json({ update_available: false, pending_update_state: 'none' })
+    // Only the checked manifest says what Voice adds to chats.
+    if (path === '/api/apps/preview') return json({ capability_contract: {}, manifest: {
+      id: 'voice', name: 'Voice', version: routedInstalled[0].version, contributes: { actions: [{ id: 'read', title: 'Read aloud', in: ['message'] }] },
+    } })
     return respond(path, options)
   })
   const window = view.dom.window
@@ -952,6 +956,8 @@ test('Library opens on the last opened app, lists the rest, and reaches each app
     await act(async () => doc.querySelector('[aria-label="Voice page in Library"]').click())
     assert.equal(doc.querySelector('.st-lib-app .st-dh-name')?.textContent, 'Voice')
     assert.ok(!hero(), 'the app page has no cover of another app')
+    await until(() => doc.querySelector('.st-lib-app .st-missing'), 'the part this Möbius cannot show')
+    assert.match(doc.querySelector('.st-missing').textContent, /“Read aloud” needs a newer Möbius/)
     await act(async () => doc.querySelector('.st-lib-app .st-backlink').click())
     assert.ok(hero())
   } finally { window.parent = parent; await view.close() }
@@ -1076,6 +1082,31 @@ test('Library › Your apps is where Publish starts, without submitting anything
   } finally { await view.close() }
 })
 
+test('the notice about a review opens that app’s page from anywhere, also a second time', async () => {
+  const nav = fakeNav({ tab: 'browse', category: 'all' })
+  const view = await mountStore(nav, path => {
+    if (path === '/api/apps/') return json([[42, 'Pocket List'], [43, 'Tide Clock']].map(([id, name]) => ({ id, slug: `app-${id}`, name, version: '1.0.0', local: true })))
+    if (path.startsWith('/api/community/publications')) return json({ items: [42, 43].map(id => ({
+      id: `pub_${id}`, local_app_id: `app:${id}:app-${id}`, status: 'rejected', community_app_id: `app_${id}`,
+      review: { status: 'rejected', name: `App ${id}`, version: '1.0.0', commit_sha: `${id}`.repeat(20), note: `Reason ${id}` },
+    })) })
+    return undefined
+  })
+  const doc = view.dom.window.document
+  const reason = () => doc.querySelector('.st-review-reason')?.textContent || ''
+  try {
+    for (const id of [42, 43, 43]) {
+      await view.intent(`yours:${id}`)
+      await until(() => reason().startsWith(`Reason ${id}`))
+      assert.equal(selectedTab(view.dom), 'st-tab-library')
+    }
+    await act(async () => nav.entries.filter(entry => entry.label === 'app-store-publish').at(-1).callbacks.onBack())
+    assert.equal(doc.querySelectorAll('.st-mine-row').length, 2, 'Back shows every published app')
+    await view.intent('yours:99')
+    await until(() => doc.querySelectorAll('.st-mine-row').length === 2)
+  } finally { await view.close() }
+})
+
 test('the notice about a review shows the decision when Your apps is already open', async () => {
   let review = { status: 'in_review', version: '1.0.0', note: '' }
   const view = await mountStore(fakeNav({ tab: 'library', category: 'yours' }), path => {
@@ -1090,7 +1121,7 @@ test('the notice about a review shows the decision when Your apps is already ope
     await until(() => text().includes('Version 1.0.0 is in review'))
     review = { ...review, status: 'rejected', note: 'It does not start.' }
     await view.intent('yours')
-    await until(() => text().includes('Version 1.0.0 wasn’t approved'), 'the decision')
+    await until(() => text().includes('Version 1.0.0 was not approved'), 'the decision')
   } finally { await view.close() }
 })
 

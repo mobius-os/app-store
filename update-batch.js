@@ -1,5 +1,6 @@
 import { accessRowsAskMore, capabilityDiffNeedsReview, hasAccessRows, historyRestartOf } from './domain.js'
 import { sleep } from './sleep.js'
+import { mismatchCode } from './compatibility.js'
 
 // Reviewed "Update all" runs on the server. The Store checks every candidate,
 // the owner confirms one exact set of reviewed commits, and the platform's
@@ -94,6 +95,8 @@ export function updateBatchBusy(review) {
 export function failedEntryActions(entry) {
   if (entry?.status !== 'failed') return { retry: false, askAgent: false, acceptHistory: false }
   if (entry.errorCode === HISTORY_RESTART_CODE) return { retry: false, askAgent: false, acceptHistory: true }
+  // Neither trying again nor an agent changes what this Möbius has.
+  if (mismatchCode(entry.errorCode)) return { retry: false, askAgent: false, acceptHistory: false }
   const reviewAgain = REVIEW_AGAIN_CODES.has(entry.errorCode)
   return {
     retry: entry.retryable !== false || reviewAgain,
