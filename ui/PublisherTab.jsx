@@ -132,6 +132,12 @@ function assetUrl(preview, path) {
   return preview?.asset_root && path ? `${preview.asset_root}${path}` : ''
 }
 
+// "Prepare listing" shows as "Prepare" on phones, where the app's name needs the room.
+function PillLabel({ text }) {
+  const [first, ...rest] = text.split(' ')
+  return <span>{first}{rest.length ? <span className="st-publish-pill-rest"> {rest.join(' ')}</span> : null}</span>
+}
+
 // Fields where the agent's new value met the owner's own unsaved edit.
 function AgentConflicts({ conflicts, onResolve }) {
   const fields = Object.keys(conflicts)
@@ -844,7 +850,7 @@ export function PublisherTab({
         <button type="button" className="st-publish-pill" aria-label={`${row.action} ${app.name}`} data-focus-return={`publish:${app.id}`}
                 disabled={!!publishingId || !signedIn || !githubReady}
                 onClick={() => prepare(app, { editListing: row.editListing })}>
-          {row.action}
+          <PillLabel text={row.action} />
         </button>
       </article>
     )

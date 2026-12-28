@@ -54,7 +54,9 @@ export const CSS = `
   overflow-y: auto; overflow-x: hidden;
   padding: 16px max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
   overscroll-behavior: contain;
-  word-break: break-word; overflow-wrap: anywhere;
+  /* A word breaks only when it can't fit a whole line. "anywhere" would also let
+     narrow columns shrink below their words and split "Category" in two. */
+  overflow-wrap: break-word;
 }
 /* /mobius-ui:Root */
 
@@ -1295,7 +1297,7 @@ export const CSS = `
 }
 .st-edit-add.is-wide { aspect-ratio: 16 / 5; width: 100%; }
 .st-edit-add:disabled { opacity: .55; cursor: default; }
-.st-visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.st-visually-hidden, .st-edit-field input.st-visually-hidden { position: absolute; width: 1px; height: 1px; min-height: 0; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .st-file-picker { position: relative; cursor: pointer; }
 .st-file-picker.is-disabled { opacity: .55; cursor: default; }
 .st-file-picker:focus-within { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 2px; }
@@ -1321,8 +1323,8 @@ export const CSS = `
 .st-license-option.is-active { border-color: var(--st-line-strong); background: color-mix(in srgb, var(--st-tint) 8%, var(--surface)); }
 @media (hover: hover) { .st-license-option:not(.is-active):hover { background: var(--surface-2, var(--surface)); } }
 .st-license-copy { display: grid; gap: 3px; min-width: 0; }
-.st-license-title { display: flex; align-items: center; gap: 8px; font: 600 var(--t-body)/1.3 var(--font); }
-.st-license-badge { padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--st-tint) 14%, transparent); color: var(--st-link); font: 600 var(--t-micro)/1.5 var(--font); }
+.st-license-title { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; font: 600 var(--t-body)/1.3 var(--font); }
+.st-license-badge { white-space: nowrap; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--st-tint) 14%, transparent); color: var(--st-link); font: 600 var(--t-micro)/1.5 var(--font); }
 .st-license-summary { color: var(--muted); font: 400 var(--t-small)/1.45 var(--font); }
 .st-edit-hint.is-needed { color: var(--text); font-weight: 600; }
 .st-license-refusal { display: grid; gap: 4px; margin-top: 8px; }
@@ -1337,6 +1339,11 @@ export const CSS = `
   .st-listing-work { padding: 4px 12px 18px; }
   .st-checklist-actions { width: 100%; }
   .st-edit-actions { margin: 0 -12px -18px; padding: 12px; }
+}
+@media (max-width: 480px) {
+  .st-checklist li { grid-template-columns: 20px minmax(0, 1fr); }
+  .st-checklist li > :nth-child(3) { grid-column: 2; justify-self: start; }
+  .st-checklist li > :nth-child(3):empty { display: none; }
 }
 .st-publish-advanced { margin-top: 24px; }
 
@@ -1634,6 +1641,7 @@ export const CSS = `
 .st-mine-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .st-mine-copy strong { font-size: var(--t-body); font-weight: 600; line-height: 1.3; }
 .st-mine-facts { color: var(--muted); font-size: var(--t-small); line-height: 1.35; }
+.st-mine-facts > span:not(.st-mine-status) { white-space: nowrap; }
 .st-mine-status { color: var(--muted); font-size: var(--t-small); }
 .st-mine-facts .st-mine-status { font-size: var(--t-small); }
 .st-mine-status.is-accent { color: var(--st-link); }
@@ -1644,8 +1652,10 @@ export const CSS = `
 .st-mine-page { display: flex; flex-direction: column; gap: 6px; }
 .st-mine-page > .st-back-btn { align-self: flex-start; }
 .st-mine-head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-top: 8px; }
-.st-mine-title { display: flex; flex-direction: column; gap: 4px; margin-right: auto; }
+.st-mine-title { display: flex; flex-direction: column; gap: 4px; min-width: 0; margin-right: auto; }
 .st-mine-title h2 { margin: 0; font: 700 var(--t-heading)/1.25 var(--font); letter-spacing: -.02em; }
+/* Below this the actions share a row of their own, never one beside the name. */
+@media (max-width: 680px) { .st-mine-title { flex: 1 1 calc(100% - 80px); } }
 .st-review {
   --st-review-tone: var(--accent);
   display: grid; gap: 12px; margin-top: 14px; padding: 16px; border-radius: 16px;
@@ -1811,8 +1821,8 @@ export const CSS = `
 .st-license-option.is-active { border-color: var(--st-line-strong); background: color-mix(in srgb, var(--st-tint) 8%, var(--surface)); }
 @media (hover: hover) { .st-license-option:not(.is-active):hover { background: var(--surface-2, var(--surface)); } }
 .st-license-copy { display: grid; gap: 3px; min-width: 0; }
-.st-license-title { display: flex; align-items: center; gap: 8px; font: 600 var(--t-body)/1.3 var(--font); }
-.st-license-badge { padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--st-tint) 14%, transparent); color: var(--st-link); font: 600 var(--t-micro)/1.5 var(--font); }
+.st-license-title { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; font: 600 var(--t-body)/1.3 var(--font); }
+.st-license-badge { white-space: nowrap; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--st-tint) 14%, transparent); color: var(--st-link); font: 600 var(--t-micro)/1.5 var(--font); }
 .st-license-summary { color: var(--muted); font: 400 var(--t-small)/1.45 var(--font); }
 .st-edit-hint.is-needed { color: var(--text); font-weight: 600; }
 .st-publish-facts { border-block: 1px solid var(--border); }
@@ -1943,6 +1953,7 @@ export const CSS = `
 .st-catalog-sections.is-v2 { display: block; }
 .st-sec { margin-top: 40px; }
 .st-sh { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
+.st-sh > * { min-width: 0; }
 .st-sh-title { margin: 0; font: 700 var(--t-heading)/1.25 var(--font); letter-spacing: -.02em; }
 .st-sh-sub { margin: 2px 0 0; color: var(--muted); font-size: var(--t-small); }
 /* One title line tall, so See all and the arrows centre on the heading with or without a line under it. */
@@ -2110,7 +2121,7 @@ export const CSS = `
 .st-lnav { flex-shrink: 0; display: flex; align-items: center; min-height: 52px; padding: 0 max(16px, env(safe-area-inset-left)); border-bottom: 1px solid var(--border); background: var(--bg); }
 .st-lnav .st-backlink { margin: 0; }
 @media (min-width: 720px) {
-  .st-lnav { padding-inline: max(16px, calc((100% - var(--st-rail)) / 2 + 16px)); }
+  .st-lnav { padding-inline: max(16px, calc((100% - var(--st-rail)) / 2)); }
 }
 
 /* The icon sits level with the title rather than floating beside the middle of the block. */
@@ -2339,8 +2350,8 @@ span.st-dh-dev { cursor: default; }
 @media (hover: hover) { .st-creator-source:hover { border-color: var(--st-line-strong); } }
 .st-creator-feature { position: relative; isolation: isolate; display: flex; align-items: flex-end; min-height: 330px; overflow: hidden; border: 1px solid var(--border); border-radius: 20px; background: #141419; color: #fff; }
 .st-creator-feature-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 70% 40%; z-index: -2; }
-.st-creator-feature::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(90deg, rgba(6,8,18,.94), rgba(6,8,18,.72) 43%, rgba(6,8,18,.1) 90%); }
-.st-creator-feature-copy { padding: 32px; max-width: 530px; }
+.st-creator-feature::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(90deg, rgba(6,8,18,.97), rgba(6,8,18,.92) 40%, rgba(6,8,18,.1) 85%); }
+.st-creator-feature-copy { min-width: 0; padding: 32px; max-width: 530px; }
 .st-creator-feature .st-creator-kicker { color: #d5c6ff; }
 .st-creator-feature h2 { margin: 9px 0 10px; font: 700 var(--t-title)/1.15 var(--font); letter-spacing: -.03em; }
 .st-creator-feature p { margin: 0; max-width: 34ch; color: #e3dfea; font-size: var(--t-body); line-height: 1.55; }
@@ -2349,13 +2360,13 @@ span.st-dh-dev { cursor: default; }
 .st-creator-feature-copy > span:last-child { display: block; margin-top: 15px; font-size: var(--t-small); color: #d4ccdf; }
 .st-creator-work { margin-top: 32px; }
 .st-creator-work-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; margin-bottom: 18px; }
-.st-creator-work h2 { margin: 0; font: 700 var(--t-heading)/1.25 var(--font); letter-spacing: -.02em; }
+.st-creator-work h2 { min-width: 0; margin: 0; font: 700 var(--t-heading)/1.25 var(--font); letter-spacing: -.02em; }
 .st-creator-filters { display: flex; flex-wrap: wrap; gap: 8px; }
 .st-creator-filters button { position: relative; min-height: 36px; padding: 0 14px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); background: none; font: 600 var(--t-small) var(--font); cursor: pointer; }
 @media (hover: hover) { .st-creator-filters button:hover { color: var(--text); } }
 .st-creator-filters button[aria-pressed="true"] { border-color: var(--text); background: var(--text); color: var(--bg); }
 @media (any-pointer: coarse) { :is(.st-creator-source, .st-creator-feature-copy button, .st-creator-filters button)::after { content: ""; position: absolute; inset: -5px 0; } }
-.st-creator-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px 24px; }
+.st-creator-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; gap: 24px 24px; }
 .st-creator-card { display: block; min-width: 0; padding: 0; border: 0; border-radius: 16px; text-align: left; color: var(--text); background: none; font: inherit; cursor: pointer; }
 .st-creator-art { position: relative; aspect-ratio: 16 / 10; overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2, var(--surface)); }
 .st-creator-card-art { display: block; width: 100%; height: 100%; object-fit: cover; transition: transform .2s; }
@@ -2376,12 +2387,11 @@ span.st-dh-dev { cursor: default; }
   .st-creator-identity p { font-size: var(--t-small); }
   .st-creator-feature { min-height: 340px; }
   .st-creator-feature-copy { padding: 24px; }
-  .st-creator-feature::after { background: linear-gradient(0deg, rgba(6,8,18,.98), rgba(6,8,18,.72) 47%, rgba(6,8,18,.04)); }
+  .st-creator-feature::after { background: linear-gradient(0deg, rgba(6,8,18,.98), rgba(6,8,18,.93) 58%, rgba(6,8,18,.1)); }
   .st-creator-feature-art { object-position: 65% center; }
   .st-creator-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 16px; }
   .st-creator-art { aspect-ratio: 1.25; }
   .st-creator-card-info { gap: 8px; }
-  .st-creator-card-info > .st-icon-wrap { width: 36px; height: 36px; border-radius: 12px; }
   .st-creator-card h3 { font-size: var(--t-body); }
   .st-creator-card-info span { font-size: var(--t-small); }
   .st-creator-work-head h2 { width: 100%; font: 700 var(--t-heading)/1.25 var(--font); letter-spacing: -.02em; }
@@ -2433,6 +2443,11 @@ span.st-dh-dev { cursor: default; }
 .st-official button:focus-visible, .st-official a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 @media (hover: hover) { .st-official-row:hover { background: var(--surface); } .st-official-start:hover .st-official-art img { transform: scale(1.025); } }
 @media (prefers-reduced-motion: reduce) { .st-official-art img { transition: none; } }
+@media (max-width: 900px) {
+  .st-official-rows { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .st-official .st-official-starts { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: min(78%, 290px); gap: 14px; margin-inline: -16px; padding-inline: 16px; overflow-x: auto; overscroll-behavior-x: contain; scroll-padding-inline: 16px; scroll-snap-type: x mandatory; scrollbar-width: none; }
+  .st-official-starts > li { scroll-snap-align: start; }
+}
 @media (max-width: 680px) {
   .st-official-cover { height: 290px; }
   .st-official-sky { bottom: 28px; }
@@ -2450,8 +2465,6 @@ span.st-dh-dev { cursor: default; }
   .st-official-head { flex-direction: column; align-items: flex-start; gap: 16px; }
   .st-official-group { margin-top: 32px; }
   .st-official-rows { grid-template-columns: minmax(0, 1fr); gap: 2px; }
-  .st-official .st-official-starts { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 78%; gap: 14px; margin-inline: -16px; padding-inline: 16px; overflow-x: auto; overscroll-behavior-x: contain; scroll-padding-inline: 16px; scroll-snap-type: x mandatory; scrollbar-width: none; }
-  .st-official-starts > li { scroll-snap-align: start; }
 }
 
 /* Row hover: rows only have a divider above them, so hover is a
@@ -2561,6 +2574,12 @@ span.st-dh-dev { cursor: default; }
   .st-root:has(> .st-libtabs-frame) { --st-strip: 54px; }
   .st-libtabs-frame { padding-block: 4px 2px; }
 }
+/* All five tabs stay in view on the narrowest phones. */
+@media (max-width: 400px) {
+  .st-libtabs { gap: 0 clamp(9px, 24vw - 68px, 18px); }
+  .st-libtab { font-size: var(--t-small); letter-spacing: -.02em; }
+  .st-libtab-count { left: calc(100% + 1px); }
+}
 @media (max-width: 480px) {
   /* Keep the summary wide when a full-sized action needs its own row. */
   .st-libpane .st-card.is-list:has(.st-card-status-row > button) {
@@ -2627,7 +2646,7 @@ span.st-dh-dev { cursor: default; }
 
 /* Publish an app picker: one quiet heading, then one card of apps, each with
    a status dot and a single Store pill — the same shape as Our picks. */
-.st-publish-heading.is-choose { align-items: flex-end; margin: 0 0 20px; padding: 22px 0 0; border-bottom: 0; }
+.st-publish-heading.is-choose { align-items: flex-end; margin: 0 0 20px; padding: 0; border-bottom: 0; }
 .st-publish-heading.is-choose h2 { font: 700 var(--t-heading)/1.25 var(--font); letter-spacing: -.02em; }
 .st-publish-heading.is-choose p { margin-top: 2px; }
 .st-publish-list.is-card { column-gap: 40px; padding: 6px 24px; border: 1px solid var(--border); border-radius: 20px; background: var(--surface); }
@@ -2659,14 +2678,19 @@ span.st-dh-dev { cursor: default; }
 .st-publish-advanced > summary span { color: var(--st-link); font-size: var(--t-small); font-weight: 600; }
 .st-publish-advanced[open] > summary { border-bottom: 0; }
 .st-publish-advanced .st-publish-review { margin-top: 8px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); }
-@media (max-width: 760px) {
-  .st-publish-list.is-card { grid-template-columns: 1fr; padding: 2px 16px; border-radius: 18px; }
+@media (max-width: 900px) {
+  .st-publish-list.is-card { grid-template-columns: minmax(0, 1fr); padding: 2px 16px; border-radius: 18px; }
   .st-publish-list.is-card .st-publish-row:nth-child(2) { border-top: 1px solid var(--border); }
 }
 @media (max-width: 680px) {
   .st-publish-heading.is-choose { align-items: stretch; gap: 14px; }
   .st-publish-heading.is-choose .st-publish-heading-actions { width: 100%; }
   .st-publish-list.is-card .st-publish-row { grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; }
+}
+@media (max-width: 430px) {
+  .st-publish-list.is-card { padding-inline: 14px; }
+  .st-publish-list.is-card .st-publish-row-copy h3 { white-space: normal; }
+  .st-publish-pill-rest { display: none; }
 }
 
 /* Desktop rhythm, in line with the other Möbius apps: sections 32px apart,
@@ -2800,6 +2824,7 @@ span.st-dh-dev { cursor: default; }
 .st-creator-feature button.st-creator-feature-route:focus-visible { outline-offset: -3px; }
 .st-creator-card-info > .st-icon-slot { margin: 0; flex: none; }
 .st-creator-card-info > .st-icon-slot > .st-icon-wrap { width: 46px; height: 46px; border-radius: 12px; }
+@media (max-width: 680px) { .st-creator-card-info > .st-icon-slot > .st-icon-wrap { width: 36px; height: 36px; border-radius: 10px; } }
 .st-spotlight-route {
   position: absolute; z-index: 2; inset: 0; border: 0; border-radius: inherit; background: transparent; cursor: pointer;
 }
@@ -2974,6 +2999,7 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
 .st-pv-row { display: flex; align-items: center; gap: 14px; padding: 8px 0; min-height: 68px; }
 .st-pv-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .st-pv-copy .st-lib-need-name { font-size: var(--t-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-pv-copy > :is(.st-lib-need-reason, .st-pv-summary) { text-wrap: pretty; }
 .st-pv-summary { color: var(--muted); font-size: var(--t-small); line-height: 1.35; }
 .st-pv-warn { color: var(--st-warning-text); }
 .st-pv-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex: none; }
@@ -3092,7 +3118,7 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
 .st-detail-v2 .st-detail-status-link .st-library-status { font: 600 var(--t-small)/1.2 var(--font); }
 .st-facts { margin: 22px 0 0; padding-top: 16px; border-top: 1px solid var(--border); color: var(--muted); font-size: var(--t-small); line-height: 1.7; }
 /* Each fact wraps as a whole. */
-.st-facts > * { display: inline-block; }
+.st-facts > * { display: inline-block; max-width: 100%; }
 .st-facts > :not(:last-child)::after { content: "·"; margin: 0 8px; color: var(--muted); }
 .st-facts .st-dh-dev, .st-fact-rating, .st-fact-category { min-height: 0; margin: 0; padding: 6px 0; border: 0; background: none; color: var(--text); font: 600 var(--t-small) var(--font); cursor: pointer; }
 .st-facts .st-dh-dev { display: inline; }
@@ -3129,6 +3155,7 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
 .st-part:not(.st-whats-new) { display: grid; grid-template-columns: var(--part-head) minmax(0, 1fr); gap: 0 32px; align-items: start; }
 .st-cover-shots + .st-part { margin-top: 44px; }
 .st-part > .st-sh { flex-direction: column; gap: 0; margin: 0; }
+.st-part > .st-sh > * { max-width: 100%; }
 .st-part > .st-sh .st-sh-tools:empty { display: none; }
 .st-part > .st-sh .st-sh-tools { height: auto; }
 .st-part > .st-sh .st-see { padding: 0; }
@@ -3202,6 +3229,8 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
 }
 .st-lib-hero .st-cover { margin-top: 0; }
 .st-lib-hero .st-cover.is-art { height: clamp(320px, 31vw, 400px); }
+/* On a wide window the art fills only the side it shows on, so less is cut off. */
+@media (min-width: 900px) { .st-lib-hero .st-cover-art { width: 64%; margin-left: 36%; } }
 /* The app's name stands on the page's own colour and the art comes in beside it:
    art often has its own lettering, or a dark half, on that side. */
 .st-lib-hero .st-cover.is-art::after { content: ""; position: absolute; inset: 0; background: var(--beside-name); }
@@ -3219,6 +3248,8 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
 .st-lib-hero-text > div > span { font: 600 var(--t-small) var(--font); opacity: .8; }
 .st-lib-hero-text h2 { margin: 2px 0 6px; font: 700 var(--t-display)/1.05 var(--font); letter-spacing: -.035em; text-wrap: balance; }
 .st-lib-hero-text p { margin: 0; max-width: 56ch; font-size: var(--t-body); line-height: 1.4; }
+/* A one-word name keeps its line beside Open on the narrowest phones. */
+@media (max-width: 350px) { .st-lib-hero-text { gap: 12px; } .st-lib-hero-text h2 { font: 700 var(--t-title)/1.15 var(--font); letter-spacing: -.03em; } }
 
 /* One main button per screen: Open, Update all, and each step of an update, in
    the round shape Get and Open have. Its partner is only outlined. */
@@ -3328,7 +3359,7 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
 @keyframes st-flow-rise { from { opacity: 0; transform: translateY(10px); } }
 .st-flow-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; margin-top: 22px; }
 .st-flow-more { min-height: 44px; padding: 0 12px; border: 0; border-radius: 8px; background: none; color: color-mix(in srgb, var(--text) 74%, transparent); font: 600 var(--t-small) var(--font); cursor: pointer; }
-.st-flow-access { max-width: 520px; margin: 12px auto 0; text-align: left; }
+.st-flow-access { max-width: 520px; margin: 12px 0 0; text-align: left; }
 .st-flow-access > * { margin: 0; }
 .st-root .st-flow-access :is(.st-capability-change, .st-capability-state, .st-capability-diff-row, .st-capability-full-access, .st-capability-full-access summary) { padding-inline: 0; border: 0; border-radius: 0; background: none; }
 .st-root .st-flow-access :is(.st-capability-change, .st-capability-state) { color: var(--muted); }
