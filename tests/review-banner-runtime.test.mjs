@@ -132,19 +132,33 @@ test('the open app page shows the reason in full and hands the fix to an agent',
     await show({ ...rejected, review: { ...rejected.review, version: '1.3.0', commit_sha: 'c'.repeat(40) } })
     assert.ok(button('Fix with an agent'), 'a later version starts without the earlier work')
 
+    // Two rejected apps, going back and forth while an agent is asked for one.
     let answer, found
+    const reading = () => new Promise(resolve => { found = resolve })
+    const list = { 43: { ...rejected, review: review('rejected', { name: 'Garden Log', note: 'No icon.', commit_sha: 'f'.repeat(40) }) },
+      42: { ...rejected, review: { ...rejected.review, version: '1.3.0', commit_sha: 'c'.repeat(40) } } }
+    const open = appId => show(null, { openRequest: { appId }, publicationStates: list, onReviewFixStatus: reading,
+      installed: [{ id: 42, name: 'Pocket List', source_dir: '/data/apps/pocket-list' }, { id: 43, name: 'Garden Log', source_dir: '/data/apps/garden-log' }] })
     ask = () => new Promise(resolve => { answer = resolve })
     await click('Fix with an agent')
-    const garden = { ...rejected, review: review('rejected', { name: 'Garden Log', note: 'No icon.', commit_sha: 'f'.repeat(40) }) }
-    await show(null, { openRequest: { appId: 43 }, publicationStates: { 43: garden },
-      installed: [{ id: 43, name: 'Garden Log', source_dir: '/data/apps/garden-log' }],
-      onReviewFixStatus: () => new Promise(resolve => { found = resolve }) })
+    await open(43)
     assert.match(doc.body.textContent, /Garden Log 1\.2\.0 was not approved/)
     assert.equal(button('Fix with an agent'), undefined, 'an agent may already be at work')
-    found({ id: 'chat-3', running: true, awaitingOwner: false }); await pass(0)
-    assert.ok(button('View work'))
+    found({ id: 'chat-3', running: false, awaitingOwner: false }); await pass(0)
+    assert.match(doc.querySelector('.st-review-actions').textContent, /The agent has stopped/)
+    await open(42)
+    found(null); await pass(0)
+    assert.ok(button('Starting agent…'), 'the request is still on its way')
+    await open(43)
+    found({ id: 'chat-3', running: true, awaitingOwner: true }); await pass(0)
+    assert.match(doc.querySelector('.st-review-actions').textContent, /An agent is fixing it/, 'a stopped agent can work again')
     answer({ chatId: 'chat-2' }); await pass(0)
-    assert.ok(button('View work'), 'an agent starting on one app leaves what the other app shows')
+    await click('View work')
+    assert.equal(opened.at(-1), 'chat-3', 'an agent starting on one app leaves what the other app shows')
+    await open(42)
+    found(null); await pass(0)
+    await click('View work')
+    assert.equal(opened.at(-1), 'chat-2', 'the first app still has its agent')
   } finally {
     await act(async () => root.unmount()); t.mock.timers.reset(); Object.assign(globalThis, old); dom.window.close()
     await rm(buildDir, { recursive: true, force: true })
