@@ -14,6 +14,9 @@ test('only an app from a mobius-os repository is credited to mobius-os', () => {
   assert.equal(catalogPublisher({...claims, repository:'someone/maps'}), 'someone')
   assert.equal(catalogPublisher({...claims, manifest_url:'https://gitlab.com/someone/maps/-/raw/main/mobius.json'}), 'Community')
   assert.equal(catalogPublisher({manifest:{author:'Someone'}}), 'Someone', 'other names stay as written')
+  for (const author of [['mobius-os'], [['mobius-os']], {name:'mobius-os'}, 7, '', ' mobius-os ']) {
+    assert.equal(catalogPublisher({manifest:{author}}), 'Community', `an author written as ${JSON.stringify(author)}`)
+  }
 })
 test('Library counts each installed app once across Needs you and Updates, even when both tabs contain it', () => {
   const rows = ['fix', 'setup', 'setup-and-update', 'ready', 'alias', 'uninstalled',

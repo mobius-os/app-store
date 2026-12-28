@@ -240,9 +240,9 @@ test('the maker on a Library app page opens their creator page, and Back returns
   } finally { await view.close() }
 })
 
-test('an app that only calls its author mobius-os never links to the official page', async () => {
+for (const author of ['mobius-os', ['mobius-os']]) test(`an app that only calls its author ${JSON.stringify(author)} never links to the official page`, async () => {
   const url = 'https://gitlab.com/someone/clock/-/raw/main/mobius.json'
-  const manifest = { id: 'clock', name: 'Clock', version: '1.0.0', description: 'Tells the time.', author: 'mobius-os' }
+  const manifest = { id: 'clock', name: 'Clock', version: '1.0.0', description: 'Tells the time.', author }
   const row = (id, slug, name, opened, source) => ({ id, slug, name, version: '1.0.0', last_opened_at: opened,
     manifest_url: source, source_manifest: { id: slug, url: source }, manifest: { id: slug, name, version: '1.0.0' } })
   const view = await mountStore({ manifests: { [url]: manifest }, installed: [

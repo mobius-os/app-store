@@ -2073,8 +2073,10 @@ export function newestPublications(items) {
 export function catalogPublisher(item) {
   const owner = catalogRepoIdentity(item).split('/')[0]
   // Community apps are credited to the publisher's Möbius handle when known.
-  const name = String(item?.publisher?.handle || '').trim()
-    || owner || item.manifest?.author || item.community?.author?.handle || 'Community'
+  // An app writes its own author, which can be any JSON: only text is a name.
+  const text = value => (typeof value === 'string' ? value.trim() : '')
+  const name = text(item?.publisher?.handle) || owner
+    || text(item.manifest?.author) || text(item.community?.author?.handle) || 'Community'
   // This name opens the official page, so only a repository of Möbius's earns
   // it: a handle, or the author an app gives itself, does not.
   return name === OFFICIAL_CREATOR && owner !== OFFICIAL_CREATOR ? owner || 'Community' : name
