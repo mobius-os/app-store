@@ -155,7 +155,7 @@ import { IconBox, installedIconUrl } from './ui/IconBox.jsx'
 import { LibraryAppPage, LibraryCollectionPage, LibraryHero, LibraryHome, LibraryUpdates, byLastOpened, suggestedCollections, useLibraryCollections } from './ui/LibraryHome.jsx'
 import { LibraryPanel, LibraryTabs, libraryTabFor, libraryTabsFor } from './ui/LibraryTabs.jsx'
 import { CatalogSkeleton } from './ui/CatalogSkeleton.jsx'
-import { DetailView, headerOverCover, isPastCover } from './ui/DetailView.jsx'
+import { DetailView } from './ui/DetailView.jsx'
 import { PublisherTab, RELEASE_HISTORY_RESTARTED, publishStepHeading, publishedEntries, publishedOverview } from './ui/PublisherTab.jsx'
 import { selfReview, selfUpdateEntry, useSelfUpdate } from './ui/SelfUpdate.jsx'
 import { confirmsWithoutRelease, createLibraryUpdates } from './library-updates.js'
@@ -2499,27 +2499,6 @@ export default function App({ appId, token }) {
   }, [detail, activeCollection])
 
   const detailOpen = Boolean(detail)
-  // On an app page the cover runs up behind the header (the title bar on a
-  // phone), so the page needs to know how tall it is. See "Header over the
-  // cover" in theme.js.
-  const headerRef = useRef(null)
-  const [headerOver, setHeaderOver] = useState(null)
-  const [libraryInk, setLibraryInk] = useState('page')
-  const [libraryScrolled, setLibraryScrolled] = useState(false)
-  // The scrolled header keeps the cover's colour until the cover is gone.
-  const [heroTone, setHeroTone] = useState(null)
-  const [pastHero, setPastHero] = useState(false)
-  useLayoutEffect(() => {
-    const header = headerRef.current
-    if (!header) return undefined
-    const { style } = header.parentElement
-    const measure = () => style.setProperty('--st-head', `${header.offsetHeight}px`)
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(header)
-    return () => { observer.disconnect(); style.removeProperty('--st-head') }
-  }, [detailOpen, phone, barsHidden])
-
   // Back from a Library route returns an app page to where it was scrolled.
   useLayoutEffect(() => {
     if (!detailOpen || detailReturnScrollRef.current == null) return
@@ -3434,7 +3413,6 @@ export default function App({ appId, token }) {
           installError={cardErrors[detail.id]}
           canRetryInstall={!!cardErrorRetries[detail.id]}
           onBack={backDetail}
-          onHeaderOver={setHeaderOver}
           onInstall={handleInstall}
           actionsLoading={Boolean(detailActionLoading)}
           libraryRoute={libraryRouteFor(detail.id)}
@@ -3609,10 +3587,6 @@ export default function App({ appId, token }) {
   const yourAppsOpen = tab === 'library' && libraryTab === 'yours'
   const invitesOpen = showLibraryTabs && libraryTab === 'invites'
   const heroOpen = libraryPlainHome && showLibraryTabs && !!libraryHeroItem && !loadingCatalog
-  const libraryCover = heroOpen ? 'hero' : null
-  const barTone = pastHero ? null : heroTone
-  const overCover = detail ? headerOver || 'page'
-    : libraryCover ? headerOverCover(libraryInk, { scrolled: libraryScrolled, tone: barTone }) : undefined
   // A creator page is opened from an app page and sits above it, so it looks
   // like one: its own Back link, without the Store's tabs above or below.
   const creatorOpen = !detail && discoveryTab && String(activeCollection || '').startsWith('dev:')
@@ -3626,7 +3600,7 @@ export default function App({ appId, token }) {
       {/* The shell owns the menu; Store supplies the title.
           When the shell declines immersive mode it already supplies the bar. */}
       {phone && barsHidden ? (
-        <div className={`st-phonebar${menuVisible ? ' has-shell-menu' : ''}`} ref={headerRef} data-over={overCover}>
+        <div className={`st-phonebar${menuVisible ? ' has-shell-menu' : ''}`}>
           <div className="st-storebar">
             <div className="st-storebar-start">
               {!menuVisible ? (
@@ -3642,8 +3616,7 @@ export default function App({ appId, token }) {
           </div>
         </div>
       ) : null}
-      {phone || creatorOpen ? null : <div className="st-header" data-compact-menu={menuVisible || undefined} ref={headerRef}
-        data-over={overCover}>
+      {phone || creatorOpen ? null : <div className="st-header" data-compact-menu={menuVisible || undefined}>
         <div className="st-title-row">
           <div className="st-store-brand">
             <img
@@ -3696,9 +3669,8 @@ export default function App({ appId, token }) {
           </button>
         </div>
       ) : null}
-      {libraryCover ? <div className="st-overbar" data-over={overCover} style={barTone ? { '--bar-tone': barTone } : undefined} aria-hidden="true" /> : null}
       {showLibraryTabs && !libraryAppOpen && !detail ? (
-        <LibraryTabs active={libraryTab} over={overCover}
+        <LibraryTabs active={libraryTab}
           counts={libraryCountsReady ? libraryCounts : { invites: libraryCounts.invites }} tabs={libraryTabList}
           onChange={(next) => {
             setLibraryHighlight(null)
@@ -3709,17 +3681,11 @@ export default function App({ appId, token }) {
           }} />
       ) : null}
       {detailView || <div className={`st-scroll is-${tab}${returning ? ' is-returning' : ''}`} ref={gridScrollRef}
-           data-cover={libraryCover || undefined} onScroll={(event) => {
-             if (event.target !== event.currentTarget) return
-             setLibraryScrolled(event.currentTarget.scrollTop > 4)
-             setPastHero(isPastCover(event.currentTarget))
-           }}
            onAnimationEnd={(event) => { if (event.target === event.currentTarget) setReturning(false) }}
            id="st-tabpanel" role={storePanel ? 'tabpanel' : undefined}
            aria-labelledby={storePanel ? `st-tab-${tab}` : undefined}
            aria-label={phone && !creatorOpen ? PHONE_TABS.find((entry) => entry.id === tab)?.label : undefined}>
-        {heroOpen ? <LibraryHero item={libraryHeroItem} lifecycleById={lifecycleById} token={token}
-          onInk={setLibraryInk} onTone={setHeroTone} onOpen={handleOpenInstalled} /> : null}
+        {heroOpen ? <LibraryHero item={libraryHeroItem} lifecycleById={lifecycleById} token={token} onOpen={handleOpenInstalled} /> : null}
         {(((discoveryTab || tab === 'library') && !activeCollection && !query.trim()) || (phone && tab === 'search' && !creatorOpen))
           && (phone || (!inCategory && !libraryAppOpen)) ? (
           <div className={phone ? 'st-pagehead' : undefined}>

@@ -186,14 +186,14 @@ function CollectionTiles({ collections, itemsById, lifecycleById, token, onOpenC
 }
 
 // The app you used last, as the page's cover.
-export function LibraryHero({ item, lifecycleById, token, onInk, onTone, onOpen }) {
+export function LibraryHero({ item, lifecycleById, token, onOpen }) {
   const app = appOf(item, lifecycleById)
   const art = listingHero(item) || ''
   const tone = useIconTone(installedIconUrl(app))
   return (
     <section className="st-lib-hero" aria-labelledby="st-lib-hero-name">
       <AppCover key={`${item.id}:${art}`} art={art} item={item}
-        iconItem={{ ...item, installed_icon_url: installedIconUrl(app, null) }} hue={tone} wash={[34, 54]} band token={token} onInk={onInk} onTone={onTone} />
+        iconItem={{ ...item, installed_icon_url: installedIconUrl(app, null) }} hue={tone} wash={[34, 54]} token={token} />
       <div className="st-lib-hero-text">
         <div>
           <span>Last opened</span>
