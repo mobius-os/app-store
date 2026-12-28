@@ -386,8 +386,12 @@ function updatesHeading(updates) {
   const asks = of('ask').length
   if (asks) return { title: `${apps(asks)} ${asks === 1 ? 'needs' : 'need'} your answer` }
   const fixes = of('fixing').map(update => update.fix)
-  // Only rows ticking off are left; the page says when that is over.
-  if (!fixes.length) return { title: 'Finishing up' }
+  if (!fixes.length) {
+    const blocked = of('blocked').length
+    if (blocked) return { title: `${blocked} ${blocked === 1 ? 'update needs' : 'updates need'} a newer Möbius` }
+    // Only rows ticking off are left; the page says when that is over.
+    return { title: 'Finishing up' }
+  }
   const one = fixes.find(fix => fix?.asking) || fixes.find(fix => !fix?.paused) || fixes[0]
   return { title: fixTitle(one), text: one?.asking ? 'Your version keeps working meanwhile.'
     : one?.paused ? 'Open the chat when you want Möbius to go on. Your version keeps working meanwhile.'

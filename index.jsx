@@ -2872,10 +2872,10 @@ export default function App({ appId, token }) {
   }
   const selfQueued = selfSpot?.entries[0].status === 'queued'
   const selfState = selfUpdate.kind === 'conflict' && selfUpdate.msg ? { kind: 'failed', text: selfUpdate.msg, label: 'Try again' }
-      : selfQueued && othersRun ? { kind: 'busy', label: 'Waiting' }
-        : selfQueued && othersOpen && !selfStep.now ? { kind: 'ready', sub: 'Updates after the others' }
-          : !selfSpot && selfUpdate.kind === 'update' && selfUpdate.refusal === NEEDS_NEWER_MOBIUS ? NEEDS_NEWER_STATE
-            : updateState({ review: selfSpot, fixing: selfUpdate.fixing, ready: selfReady })
+    : selfQueued && othersRun ? { kind: 'busy', label: 'Waiting' }
+      : selfQueued && othersOpen && !selfStep.now ? { kind: 'ready', sub: 'Updates after the others' }
+        : !selfSpot && selfUpdate.kind === 'update' && selfUpdate.refusal === NEEDS_NEWER_MOBIUS ? NEEDS_NEWER_STATE
+          : updateState({ review: selfSpot, fixing: selfUpdate.fixing, ready: selfReady })
   const selfUpdateHere = selfWaits || selfSpot || selfUpdate.fixing ? {
     state: selfState,
     fix: shownFixes[appId] || null, onOpenFix: openFix, disabled: updatesDisabled,

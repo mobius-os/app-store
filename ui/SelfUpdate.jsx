@@ -3,7 +3,7 @@ import { STORE_SELF } from '../constants.js'
 import { createConflictResolverChat, fetchReleaseNotes, fetchUpdateCheck, installApp, loadUpdateCandidatePreview } from '../api.js'
 import { accessRowsUnchanged, capabilityDiffNeedsReview, hasAccessRows, historyRestartOf, MISSING_ACCESS_ROWS } from '../domain.js'
 import { HISTORY_RESTART_CODE } from '../update-batch.js'
-import { mismatchCode } from '../compatibility.js'
+import { NEEDS_NEWER_MOBIUS, mismatchCode } from '../compatibility.js'
 
 // The Store's own update. The store is bootstrapped separately from its
 // catalog grid, so it checks for its OWN updates here: preview the published
@@ -19,7 +19,7 @@ export function useSelfUpdate({ appId, token, libraryUpdates = null, readLibrary
   const [review, setReview] = useState(null)
   const [reviewLoading, setReviewLoading] = useState(true)
   // Why this Möbius cannot run the new version, when that is what stopped the preview.
-  const [refusal, setRefusal] = useState(null)
+  const [previewRefusal, setPreviewRefusal] = useState(null)
   const [updateCheck, setUpdateCheck] = useState(null)
   const [initialCheckSettled, setInitialCheckSettled] = useState(false)
   const [phase, setPhase] = useState('idle')   // idle | updating | resolving | done | error
@@ -57,7 +57,7 @@ export function useSelfUpdate({ appId, token, libraryUpdates = null, readLibrary
         }
       })
       // A failed preview never blocks the grid.
-      .catch(error => { if (!cancelled) setRefusal(mismatchCode(error?.code)) })
+      .catch(error => { if (!cancelled) setPreviewRefusal(mismatchCode(error?.code)) })
       .finally(() => { if (!cancelled) setReviewLoading(false) })
     recheck(() => cancelled)
       .finally(() => { if (!cancelled) setInitialCheckSettled(true) })
@@ -117,7 +117,11 @@ export function useSelfUpdate({ appId, token, libraryUpdates = null, readLibrary
         : undefined
   // The publisher started the Store's code over: only an explicit yes installs it.
   const historyRestart = historyRestartOf(review?.candidate?.history_restart)
-  const kind = phase === 'done' ? 'done' : needsResolution ? 'conflict' : hasUpdate ? 'update' : null
+  // A newer Möbius finds the mismatch while checking and offers no update; an
+  // older one offers it, and only the preview is refused.
+  const refusal = mismatchCode(updateCheck?.candidateRejected?.code) || previewRefusal
+  const waitsForMobius = updateCheck?.candidateRejected?.code === NEEDS_NEWER_MOBIUS
+  const kind = phase === 'done' ? 'done' : needsResolution ? 'conflict' : hasUpdate || waitsForMobius ? 'update' : null
 
   // Möbius fits the update around the owner's own changes in the background.
   const resolve = async () => {
@@ -138,9 +142,9 @@ export function useSelfUpdate({ appId, token, libraryUpdates = null, readLibrary
     try {
       const candidate = await loadUpdateCandidatePreview(appId, STORE_SELF.manifest_url, token)
       setReview({ status: 'ready', preview: candidate.capability_preview, candidate, error: '' })
-      setRefusal(null)
+      setPreviewRefusal(null)
     } catch (error) {
-      setRefusal(mismatchCode(error?.code))
+      setPreviewRefusal(mismatchCode(error?.code))
       // The update remains visible, but can’t be confirmed without a preview.
     } finally {
       setReviewLoading(false)

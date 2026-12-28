@@ -1159,6 +1159,28 @@ test('a release this Möbius cannot run names the side that has to act, and offe
   }
 })
 
+test('Updates never says it is finishing up while an app waits for a newer Möbius', async () => {
+  const { dom, restore } = useDom()
+  let root
+  try {
+    root = await mountApp(dom, async path => {
+      if (path === '/api/apps/') return json([voiceRow])
+      if (path === '/api/apps/update-batches') return json({ batches: [] })
+      if (/^\/api\/apps\/11\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'none' })
+      if (/^\/api\/apps\/11\/update-candidate-preview/.test(path)) return json({ detail: 'Unknown capability `chat.draft.read`.' }, 400)
+      return null
+    })
+    const doc = dom.window.document
+    await openLibrary(doc, 'update')
+    await updateOne(doc, 'voice', () => wait(20))
+    assert.equal(updatesTitle(doc), '1 update needs a newer Möbius')
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
 test('a card error the same action may get past offers Try again; others let Möbius fix it', async () => {
   const { dom, restore } = useDom()
   const { CatalogCard } = await bundle(join('ui', 'CatalogCard.jsx'), 'card')
@@ -1887,13 +1909,31 @@ test('an App Store release without a pinned source is never installed', async ()
 
 test('an App Store release this Möbius cannot run says so instead of offering to try again', async () => {
   const refuse = detail => () => json({ detail }, 400)
-  await withStoreFollow({ storePreview: refuse('Unknown capability `chat.draft.read`.') }, async ({ doc, installed, tapRow }) => {
-    const settings = []
-    Object.defineProperty(doc.defaultView, 'parent', { value: { postMessage: message => settings.push(message) }, configurable: true })
-    assert.doesNotMatch(doc.body.textContent, /could not be checked/)
-    await tapRow('store', 'Update Möbius')
-    assert.deepEqual(settings.filter(message => message.type === 'moebius:open-settings').map(message => message.section), ['customization'])
-    assert.deepEqual(installed(), [])
+  const needsNewer = { code: 'needs_newer_mobius', message: 'Unknown capability `chat.draft.read`.' }
+  const outdated = { code: 'app_outdated', message: 'Manifest permission `permissions.job_secret_read` has been removed.' }
+  // An older Möbius offers the release and sends no code; a newer one already refuses it in the check.
+  for (const options of [
+    { storePreview: refuse(needsNewer.message) },
+    { storePreview: refuse(needsNewer), storeCheck: { update_available: null, candidate_rejected: needsNewer } },
+  ]) {
+    await withStoreFollow({ ...options, apps: [] }, async ({ doc, installed, tapRow }) => {
+      const settings = []
+      Object.defineProperty(doc.defaultView, 'parent', { value: { postMessage: message => settings.push(message) }, configurable: true })
+      await openLibrary(doc, 'update')
+      assert.equal(updatesTitle(doc), '1 update needs a newer Möbius')
+      assert.doesNotMatch(doc.body.textContent, /could not be checked/)
+      await tapRow('store', 'Update Möbius')
+      assert.deepEqual(settings.filter(message => message.type === 'moebius:open-settings').map(message => message.section), ['customization'])
+      assert.deepEqual(installed(), [])
+    })
+    await withStoreFollow(options, async ({ doc }) => {
+      await openLibrary(doc, 'update')
+      assert.equal(updatesTitle(doc), '1 update ready', 'another app can still update')
+    })
+  }
+  await withStoreFollow({ apps: [], storePreview: refuse(outdated), storeCheck: { update_available: null, candidate_rejected: outdated } }, async ({ doc }) => {
+    await openLibrary(doc, 'update')
+    assert.equal(spotOf(doc, 'store'), null, 'a release only its maker can repair asks nothing')
   })
   await withStoreFollow({ storePreview: refuse('Manifest permission `permissions.job_secret_read` has been removed; apps never read key values.') }, async ({ doc, installed, tapRow }) => {
     await tapRow('store')
