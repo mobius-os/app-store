@@ -158,7 +158,7 @@ test('the publish step never offers a version the Store already has, and says wh
     accepted_tree_sha: accepted, review: { status, version: '1.1.0', note: 'No.', commit_sha: COMMIT, tree_sha: tree } } })
   const panel = await mountPublisher({ props: { view: 'choose', publicationStates: states(tree), onLoadReviews: async () => [] } })
   const { doc } = panel
-  const panelText = () => doc.querySelector('.st-listing-release-panel').textContent
+  const panelText = () => doc.querySelector('.st-listing-page').textContent
   try {
     assert.match(doc.querySelector('.st-publish-row').textContent, /Live · Up to date/)
     await panel.click('Edit listing')
@@ -166,6 +166,7 @@ test('the publish step never offers a version the Store already has, and says wh
     await panel.click('Back to publishing')
     assert.match(panelText(), /The Store already has this version/)
     assert.ok(!panel.button('Publish app') && !doc.querySelector('.st-publish-consent'))
+    assert.ok(!doc.querySelector('.st-review-row[aria-expanded]'), 'no repository to name')
     await panel.update({ publicationStates: states(tree, 'rejected') })
     assert.match(panelText(), /Version 1\.1\.0 was not approved, and the app hasn’t changed since/)
 
@@ -191,15 +192,16 @@ test('the publish step shows the description as written and no empty artwork', a
     await panel.click('Publish an app')
     await panel.click('Prepare listing')
     await panel.settle()
+    await panel.click('More')
     assert.deepEqual([...doc.querySelectorAll('.st-listing-body li')].map(item => item.textContent), ['First', 'Second'])
-    assert.equal(doc.querySelector('.st-listing-hero').hasAttribute('data-plain'), true)
+    assert.equal(!!doc.querySelector('.st-cover.is-icon'), true)
     await panel.update({ onPreviewLocal: async () => ({ ...readyPreview(), asset_root: '/a/', listing: { ...listing, hero: { path: 'hero.png' } } }) })
     await panel.click('Back')
     await panel.click('Prepare listing')
     await panel.settle()
-    assert.equal(doc.querySelector('.st-listing-hero').hasAttribute('data-plain'), false)
-    await act(async () => doc.querySelector('.st-listing-hero > img').dispatchEvent(new panel.dom.window.Event('error')))
-    assert.equal(doc.querySelector('.st-listing-hero').hasAttribute('data-plain'), true, 'artwork that fails to load leaves no block')
+    assert.equal(!!doc.querySelector('.st-cover.is-art'), true)
+    await act(async () => doc.querySelector('.st-cover-art').dispatchEvent(new panel.dom.window.Event('error')))
+    assert.equal(!!doc.querySelector('.st-cover.is-icon'), true, 'artwork that fails to load leaves the icon, not an empty block')
   } finally {
     await panel.close()
   }
@@ -307,8 +309,8 @@ test('an older Möbius asks for a category without holding publishing back', asy
   })
   try {
     assert.match(view.text(), /Choose a category so people can find your app/)
-    await view.click('Choose category')
-    assert.ok(view.doc.querySelector('.st-edit-category'))
+    await view.click('CategoryChooseChoose a category so people can find your app.')
+    assert.ok(view.doc.querySelector('.st-edit-category').contains(view.doc.activeElement), 'the row opens at its own picker')
     await view.click('Back to publishing')
     await view.consent()
     await view.click('Publish app')

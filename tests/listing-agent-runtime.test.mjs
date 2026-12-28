@@ -201,8 +201,8 @@ test('publish consent names one revision: an agent’s new revision asks for it 
     })))
     await click(button('Publish an app'))
     await click(button('Prepare listing'))
-    await click(button('Revise with an agent'))
-    assert.ok(button('Agent working… View'), 'the agent works on the listing')
+    await click(button('Improve with an agent'))
+    assert.ok(button('Agent working…View'), 'the agent works on the listing')
 
     // The owner reviews revision A and consents to it, up to the last step.
     await click(consent())
@@ -218,7 +218,7 @@ test('publish consent names one revision: an agent’s new revision asks for it 
         data: { type: 'moebius:managed-app-event', event: { type: 'app_updated', appId: '7' } } }))
       for (let i = 0; i < 20; i += 1) await Promise.resolve()
     })
-    assert.match(doc.querySelector('.st-listing-hero-copy').textContent, /Agent tagline/, 'revision B is shown')
+    assert.match(doc.querySelector('.st-listing-page .st-dh').textContent, /Agent tagline/, 'revision B is shown')
     assert.equal(consent().checked, false, 'consent given for A does not carry over to B')
     assert.equal(button('Publish app').disabled, true, 'B cannot be published without fresh consent')
     assert.deepEqual(published, [])
@@ -351,7 +351,7 @@ test('a payouts answer is asked again without losing edits, and never handed to 
     assert.equal(tagline().value, 'My words', 'unsaved edits stay open')
     assert.equal(buttons('Save listing')[0].disabled, false)
     await click('Back to publishing')
-    assert.match(doc.body.textContent, /Publish this version/)
+    assert.match(doc.body.textContent, /Publish app/)
   })
   await rm(buildDir, { recursive: true, force: true })
 })
@@ -443,7 +443,8 @@ test('a version sent before a payouts refusal can be looked for on GitHub, and o
     assert.equal(refreshed, before + 1, 'Your apps shows it as public')
     await ui.click('Check again')
     await ui.answer(ui.reads[3], listingAt('a', false))
-    assert.match(ui.doc.body.textContent, /Publish this version/)
+    assert.match(ui.doc.body.textContent, /Publish app/)
+    await ui.settle(() => ui.doc.querySelector('.st-review-row[aria-expanded]').click())
     assert.equal(ui.doc.querySelector('.st-publisher-repository-name input').value, 'chosen-by-hand',
       'publishing goes on under the name it was found with')
 
@@ -683,6 +684,7 @@ test('a listing whose payouts could not be checked can still be published, and s
     assert.equal(stage(ui), 'Payouts not checked')
     // jsdom calls the page unfocused once a focused button is removed; browsers don't.
     ui.doc.hasFocus = () => true
+    await ui.settle(() => ui.doc.querySelector('.st-review-row[aria-expanded]').click())
     assert.ok(ui.doc.querySelector('.st-publisher-repository-name input'), 'the repository can be named')
     assert.ok(ui.button('Publish app'))
     // A failed check keeps the button, its focus and the way to publish.
