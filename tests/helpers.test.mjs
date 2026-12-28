@@ -1480,7 +1480,6 @@ test('editing and accepting a new listing revision invalidate publish consent', 
   // agent's part merged in) goes through one path that clears it.
   const adoptPreview = source.slice(source.indexOf('function adoptPreview('), source.indexOf('function showPreview('))
   assert.match(adoptPreview, /setConfirmed\(false\)/)
-  assert.match(adoptPreview, /setConfirmingAnyway\(false\)/)
   const writePreview = source.slice(source.indexOf('function writePreview('), source.indexOf('function writeDraft('))
   const outside = source.replace(adoptPreview, '').replace(writePreview, '')
   assert.doesNotMatch(outside, /setPreview\(/, 'every write goes through writePreview')
@@ -1490,7 +1489,7 @@ test('editing and accepting a new listing revision invalidate publish consent', 
   assert.match(saveListing, /setConfirmed\(false\)/)
   assert.match(source, /onClick=\{\(\) => \{ setConfirmed\(false\); setEditing\(true\) \}\}/)
   assert.match(source, /const publishDisabled = !confirmed \|\| !localRepositoryValid/)
-  assert.equal(source.match(/disabled=\{publishDisabled\}/g)?.length, 2, 'Publish and Publish anyway both need consent')
+  assert.equal(source.match(/disabled=\{publishDisabled\}/g)?.length, 1, 'Publish needs consent')
 })
 
 test('a late image preparation cannot change a different listing draft', async () => {
@@ -1925,7 +1924,6 @@ test('only update work opts app chats into archive after Goal completion', async
     assert.equal(requests[2].body.content, '/goal Review this update')
     assert.equal((indexSource.match(/archiveOnGoalComplete: true/g) || []).length, 2)
     assert.match(indexSource, /seedChatMessage\(chat\.id, `\/goal \$\{buildUpdateReviewMessage/)
-    assert.match(indexSource, /seedChatMessage\(chat\.id, buildPublishFixMessage/)
   } finally {
     globalThis.fetch = oldFetch
   }

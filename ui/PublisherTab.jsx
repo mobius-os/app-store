@@ -14,12 +14,6 @@ import {
   observedListingAgentRun,
   startedListingAgentRun,
   storeCategory,
-  parsePublishCheck,
-  PUBLISH_CHECK_POLL_MS,
-  PUBLISH_CHECK_TIMEOUT_MS,
-  publishCheckKey,
-  publishCheckRequestStatus,
-  publishCheckState,
   publishedAppView,
   reviewLookDelay,
   savedListingSurvived,
@@ -29,7 +23,6 @@ import {
 } from '../domain.js'
 import { ListingChecklist, ListingEditor, OWNER_CHOICES } from './ListingEditor.jsx'
 import { DescriptionText } from './DescriptionText.jsx'
-import { PublishCheck } from './PublishCheck.jsx'
 import { LocalAppPage, LocalAppsList, PublishedAppPage, YourAppsList } from './PublishedApps.jsx'
 import { shareStatusLine } from '../private-sharing.js'
 import { SpotlightEditor } from './SpotlightEditor.jsx'
@@ -97,15 +90,6 @@ export function publishedEntries(installed, publicationStates, publicationListin
 
 export function publishedOverview(count) {
   return `${count} ${count === 1 ? 'published app' : 'published apps'}`
-}
-
-// Why publishing without a passing verdict takes one more confirmation.
-const UNCHECKED_REASON = {
-  none: 'Your agent hasn’t checked this version.',
-  running: 'Your agent hasn’t finished checking this version.',
-  error: 'The agent check for this version didn’t finish.',
-  stale: 'The last agent check was for an older version.',
-  unavailable: 'Agent checks aren’t available on this Möbius.',
 }
 
 // One row in the Publish an app picker: a plain status, its dot tone, and
@@ -203,8 +187,6 @@ export function PublisherTab({
   onPublishSpotlight,
   onLoadReviews,
   onViewInStore,
-  onRunCheck,
-  onFixCheck,
   onFixReview,
   onReviewFixStatus,
   // Library owns which step is showing, so its Publish an app button and the
@@ -274,17 +256,6 @@ export function PublisherTab({
     if (!reviewFocus || !document.hasFocus()) return
     focusTransition(publisherRef.current, reviewFocus)
   }, [reviewFocus])
-  // The stored check result; undefined until storage is read for this app.
-  const [checkRaw, setCheckRaw] = useState(undefined)
-  // { appId, commit, prior, startedAt, failed } for the check the owner most
-  // recently asked for; see publishCheckRequestStatus. It belongs to one app,
-  // so reopening that app mid-check resumes waiting.
-  const [checkRequest, setCheckRequest] = useState(null)
-  const [checkBusy, setCheckBusy] = useState(false)
-  const [confirmingAnyway, setConfirmingAnyway] = useState(false)
-  const publishTriggerRef = useRef(null)
-  const confirmHeadingRef = useRef(null)
-  const confirmShownRef = useRef(false)
   const previewGateRef = useRef(null)
   const listingWorkRef = useRef(null)
   // Latest form state for the agent refresh, which runs from a timer.
@@ -354,20 +325,7 @@ export function PublisherTab({
   // unsaved draft. An older host may not support a category picker at all.
   const categoryEditable = typeof preview?.draft?.category === 'string'
   const listingCategory = storeCategory(preview?.draft?.category)
-  // Checks live in this Store's app storage; without it there is nothing to
-  // check with, and publishing stays available.
-  const checkStorage = typeof window !== 'undefined' ? window.mobius?.storage || null : null
-  const check = candidate ? parsePublishCheck(checkRaw, candidate.id) : null
-  const checkState = publishCheckState(
-    check, acceptedCommit,
-    publishCheckRequestStatus(checkRequest?.appId === candidate?.id ? checkRequest : null, checkRaw, check, acceptedCommit),
-    { storage: !!checkStorage },
-  )
-  // The check is the owner's own AI opinion, not a Store gate: without a
-  // passing verdict, publishing asks for one explicit extra confirmation.
-  const checkPassed = checkState === 'ready'
   const publishDisabled = !confirmed || !localRepositoryValid || !!publishingId || !signedIn || !githubReady
-  useEffect(() => { setConfirmingAnyway(false) }, [checkState, candidate?.id])
   // Back to Your apps (the host Back gesture included) also leaves an open
   // listing review, unless it is mid-publish.
   const mountedRef = useRef(false)
@@ -388,68 +346,6 @@ export function PublisherTab({
     if (liveRef.current.candidate) closePreview()
     setOpenAppId(openRequest.appId)
   }, [openRequest])
-  // The confirmation replaces the Publish button: move focus into it, and back
-  // to the button whenever it closes (Keep reviewing, or a verdict arriving)
-  // while focus was inside it and so fell back to the page.
-  const confirmShown = confirmingAnyway && !checkPassed
-  useEffect(() => {
-    if (confirmShown) confirmHeadingRef.current?.focus()
-    else if (confirmShownRef.current) {
-      const active = document.activeElement
-      if (!active || active === document.body) publishTriggerRef.current?.focus()
-    }
-    confirmShownRef.current = confirmShown
-  }, [confirmShown])
-
-  // The agent writes its verdict into the Store's own storage; follow that key
-  // live for the app being published.
-  useEffect(() => {
-    setCheckRaw(undefined)
-    const store = checkStorage
-    if (!candidate?.id || !store) return undefined
-    const key = publishCheckKey(candidate.id)
-    let cancelled = false
-    store.get(key).then((value) => { if (!cancelled) setCheckRaw(value ?? null) })
-      .catch(() => { if (!cancelled) setCheckRaw(null) })
-    const unsubscribe = typeof store.subscribe === 'function'
-      ? store.subscribe(key, (value) => { if (!cancelled) setCheckRaw(value) })
-      : null
-    return () => { cancelled = true; if (typeof unsubscribe === 'function') unsubscribe() }
-  }, [candidate?.id, checkStorage])
-
-  // App storage only notifies on this frame's own writes and on re-reads, so
-  // while the agent works, re-read its result (visible only). A request that
-  // outlives the timeout fails into a retryable error.
-  useEffect(() => {
-    if (checkState !== 'running' || !candidate?.id || !checkStorage) return undefined
-    const key = publishCheckKey(candidate.id)
-    const request = checkRequest
-    let cancelled = false
-    const poll = setInterval(() => {
-      if (window.mobius?.visible === false) return
-      checkStorage.get(key).then((value) => { if (!cancelled) setCheckRaw(value ?? null) }).catch(() => {})
-    }, PUBLISH_CHECK_POLL_MS)
-    const expire = setTimeout(() => stopWaiting(request),
-      Math.max(0, request.startedAt + PUBLISH_CHECK_TIMEOUT_MS - Date.now()))
-    return () => { cancelled = true; clearInterval(poll); clearTimeout(expire) }
-  }, [checkState, candidate?.id, checkRequest, checkStorage])
-
-  function stopWaiting(request) {
-    setCheckRequest((current) => (current && current === request ? { ...current, failed: true } : current))
-  }
-
-  async function runCheck() {
-    // The prior result must be known, or an older verdict could later look new.
-    if (!candidate || !acceptedCommit || checkBusy || checkRaw === undefined) return
-    setCheckBusy(true)
-    try {
-      const prior = JSON.stringify(checkRaw)
-      const ok = await onRunCheck?.(candidate, acceptedCommit)
-      if (ok) setCheckRequest({ appId: candidate.id, commit: acceptedCommit, prior, startedAt: Date.now(), failed: false })
-    } finally {
-      setCheckBusy(false)
-    }
-  }
 
   async function publish() {
     const ok = await onPublishLocal?.(candidate.id, localRepositoryName.trim(), acceptedCommit)
@@ -459,16 +355,6 @@ export function PublisherTab({
     // Its page follows the review.
     setOpenAppId(candidate.id)
     setView('app')
-  }
-
-  async function fixCheck(issues) {
-    if (!candidate || checkBusy) return
-    setCheckBusy(true)
-    try {
-      await onFixCheck?.(candidate, issues)
-    } finally {
-      setCheckBusy(false)
-    }
   }
 
   const visibleApps = apps.filter((app) => {
@@ -493,7 +379,6 @@ export function PublisherTab({
   function adoptPreview(result) {
     writePreview(result || null)
     setConfirmed(false)
-    setConfirmingAnyway(false)
   }
 
   function showPreview(app, result) {
@@ -1108,43 +993,14 @@ export function PublisherTab({
                         </div>
                       ) : null}
                     </div>
-                    <PublishCheck state={checkState} check={check} busy={checkBusy}
-                                  onRun={runCheck} onFix={fixCheck} onStop={() => stopWaiting(checkRequest)} />
                     <label className="st-publish-consent">
                       <input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} />
                       <span>I’ve reviewed this listing and want this exact source revision to become public.</span>
                     </label>
-                    {confirmShown ? (
-                      <div className="st-publish-anyway" role="group" aria-labelledby="st-publish-anyway-title"
-                           aria-describedby="st-publish-anyway-reason">
-                        <strong id="st-publish-anyway-title" ref={confirmHeadingRef} tabIndex={-1}>
-                          {checkState === 'must_fix' ? 'Publish without fixing it?' : 'Publish without a check?'}
-                        </strong>
-                        <span id="st-publish-anyway-reason">
-                          {checkState === 'must_fix'
-                            ? `Your agent flagged ${check?.must_fix_count || 0} ${check?.must_fix_count === 1 ? 'thing' : 'things'} to fix.`
-                            : UNCHECKED_REASON[checkState]}
-                          {' '}The check is optional advice from your agent, so the decision is yours.
-                        </span>
-                        <div className="st-check-actions">
-                          <button type="button" className="st-btn st-btn-ghost" disabled={!!publishingId}
-                                  onClick={() => setConfirmingAnyway(false)}>
-                            Keep reviewing
-                          </button>
-                          <button type="button" className="st-btn st-btn-primary" disabled={publishDisabled} onClick={publish}>
-                            {publishingId === candidate.id ? 'Publishing…' : checkState === 'must_fix' ? 'Publish anyway' : 'Publish'}
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <button type="button" className="st-btn st-btn-primary" disabled={publishDisabled} ref={publishTriggerRef}
-                              aria-describedby={publishNeeds ? 'st-publish-needs' : undefined}
-                              onClick={checkPassed ? publish : () => setConfirmingAnyway(true)}>
-                        {publishingId === candidate.id ? 'Publishing…'
-                          : checkState === 'must_fix' ? 'Publish anyway…'
-                            : checkPassed ? 'Publish app' : 'Publish…'}
-                      </button>
-                    )}
+                    <button type="button" className="st-btn st-btn-primary" disabled={publishDisabled}
+                            aria-describedby={publishNeeds ? 'st-publish-needs' : undefined} onClick={publish}>
+                      {publishingId === candidate.id ? 'Publishing…' : 'Publish app'}
+                    </button>
                     {publishNeeds ? <p id="st-publish-needs" className="st-publish-needs">{publishNeeds}</p> : null}
                   </>
                 )}

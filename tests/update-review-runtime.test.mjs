@@ -181,8 +181,7 @@ test('a publish whose status read fails is followed by its banner from the next 
     await click('Publish an app')
     await click('Prepare listing')
     await act(async () => doc.querySelector('.st-publish-consent input').click())
-    await click('Publish…')
-    await click('Publish')
+    await click('Publish app')
     assert.match(doc.body.textContent, /Pocket List is submitted/)
     offline = false
     await click('Try again')

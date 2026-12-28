@@ -95,7 +95,6 @@
     "compatibility.js",
     "focus-return.js",
     "stored-list.js",
-    "ui/PublishCheck.jsx",
     "ui/PublishedApps.jsx",
     "private-sharing.js",
     "ui/usePrivateSharing.js",
