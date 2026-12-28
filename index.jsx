@@ -61,6 +61,7 @@ import {
   libraryTabCounts,
   catalogCategory,
   catalogPublisher,
+  OFFICIAL_CREATOR,
   mergeCommunityCatalog,
   mergeOfficialCommunityFeedback,
   otherInstalledCatalogItems,
@@ -3363,10 +3364,12 @@ export default function App({ appId, token }) {
     }
   }
   // What is beneath a layer opened from the current app page.
-  const pageBeneath = () => ({ tab, collection: activeCollection, level: navDetailRef.current })
+  const pageBeneath = () => ({ tab, collection: activeCollection, pick: libraryPick, level: navDetailRef.current })
   const restorePage = (under, returnTo) => {
     setTab(under.tab)
     setActiveCollection(under.collection)
+    // Leaving the Library tab clears its open app or collection page.
+    setLibraryPick(under.pick)
     if (under.level) showDetail(under.level.item, under.level.focus, returnTo)
     else returnViewFocus(returnTo)
   }
@@ -3375,6 +3378,7 @@ export default function App({ appId, token }) {
     openLayer('creator', () => {
       if (!DISCOVERY_TABS.has(under.tab)) setTab('browse')
       setActiveCollection(`dev:${name}`)
+      setLibraryScrolled(false)
       if (gridScrollRef.current) gridScrollRef.current.scrollTop = 0
     }, (returnTo) => restorePage(under, returnTo), under.level?.item?.manifest?.name)
   }
@@ -3690,7 +3694,7 @@ export default function App({ appId, token }) {
 
       {/* The same fixed Back bar as an app page, above the creator's page. */}
       {creatorOpen ? (
-        <div className="st-lnav">
+        <div className="st-lnav" data-cover={activeCollection === `dev:${OFFICIAL_CREATOR}` && !libraryScrolled || undefined}>
           <button type="button" className="st-backlink" onClick={closeCollection}>
             <ChevronLeft width={18} height={18} aria-hidden="true" /> Back
           </button>
@@ -3795,7 +3799,7 @@ export default function App({ appId, token }) {
                 shared={sharedFor(libraryPickItem)}
                 sourceRemoved={updateChecks[lifecycleById.get(libraryPickItem.id)?.installedApp?.id]?.sourceAccess === 'removed'}
                 onBack={leaveLibraryPick} onOpenInstalled={handleOpenInstalled} onOpenRoute={openLibraryRoute}
-                onDetails={item => openDetailFromPage(item)} onUninstall={handleUninstall}
+                onDetails={item => openDetailFromPage(item)} onOpenDeveloper={openDeveloper} onUninstall={handleUninstall}
                 onToggleCollection={libraryOwnCollections.toggle} onCreateCollection={libraryOwnCollections.create} />
             ) : libraryPickCollection ? (
               <LibraryCollectionPage key={libraryPickCollection.id} collection={libraryPickCollection} items={libraryInstalledItems} lifecycleById={lifecycleById}

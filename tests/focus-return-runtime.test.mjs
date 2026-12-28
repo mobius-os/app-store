@@ -203,6 +203,27 @@ test('a creator page opened from an app page returns focus to the developer link
   } finally { await view.close() }
 })
 
+test('the maker on a Library app page opens their creator page, and Back returns to that Library page', async () => {
+  // The app opened last is the Library cover; the other one is a row with a menu.
+  const official = (id, slug, name, opened) => ({ id, slug, name, version: '1.0.0', last_opened_at: opened,
+    manifest_url: `https://raw.githubusercontent.com/mobius-os/app-${slug}/main#manifest-id=${slug}`,
+    source_manifest: { id: slug, url: `https://raw.githubusercontent.com/mobius-os/app-${slug}/main/mobius.json` },
+    manifest: { id: slug, name, version: '1.0.0' } })
+  const view = await mountStore({ installed: [
+    official(11, 'voice', 'Voice', '2026-12-01T10:00:00Z'), official(12, 'memory', 'Memory', '2026-12-02T10:00:00Z'),
+  ] })
+  try {
+    await act(async () => tabNamed(view.doc, 'Library').click())
+    await view.activate(await view.find('[aria-label="More for Voice"]', 'the app row menu'))
+    await view.activate(await view.find('[aria-label="Voice page in Library"]', 'the App page item'))
+    await view.activate(await view.find('.st-lib-app button.st-dh-dev', 'the maker link'))
+    await until(() => view.focused()?.matches('.st-official h1'), 'the official page title to take focus')
+    await view.hostBack('app-store-creator')
+    await until(() => view.doc.querySelector('.st-lib-app'), 'the Library app page to return')
+    assert.ok(view.focused()?.matches('.st-lib-app button.st-dh-dev'), 'focus is back on the maker link')
+  } finally { await view.close() }
+})
+
 test('publishing steps open at their heading, and Back returns to the row or launcher that opened them', async () => {
   const notebook = { id: 42, name: 'Sample Notebook', slug: 'sample-notebook', source_dir: '/data/apps/sample-notebook' }
   const view = await mountStore({

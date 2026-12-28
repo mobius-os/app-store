@@ -2111,6 +2111,27 @@ export function creatorStorefront(items, name) {
   }
 }
 
+// Möbius's own apps have a page of their own rather than a creator page. Its
+// badge vouches for every app on it, so it holds only apps the registry
+// verified as coming from Möbius's repositories, whatever name others use.
+export const OFFICIAL_CREATOR = 'mobius-os'
+const OFFICIAL_GROUPS = [
+  { id: 'done', title: 'Get things done', categories: ['productivity', 'money'] },
+  { id: 'make', title: 'Make things', categories: ['create', 'photo', 'audio'] },
+  { id: 'life', title: 'Life and play', categories: null },
+  { id: 'run', title: 'Run your Möbius', categories: ['developer', 'agent', 'utilities'] },
+]
+
+export function officialStorefront(items) {
+  const work = sortCategoryApps((items || []).filter(item => item.manifest && isOfficialItem(item)))
+  const groupOf = item => (OFFICIAL_GROUPS.find(group => group.categories?.includes(catalogCategory(item)))?.id || 'life')
+  return {
+    items: work,
+    groups: OFFICIAL_GROUPS.map(({ id, title }) => ({ id, title, items: work.filter(item => groupOf(item) === id) }))
+      .filter(group => group.items.length),
+  }
+}
+
 // Why an app is in Library's Needs you list, in one short line, so each row
 // says what it needs rather than leaning on one shared explanation.
 export function needsYouReason(lifecycle) {

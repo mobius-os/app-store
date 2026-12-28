@@ -99,5 +99,5 @@ test('a creator page keeps its Back control and the shell menu, not Store sectio
   assert.match(source,/\(phone && tab === 'search' && !creatorOpen\)/)
   assert.match(source,/\{tab === 'search' && !query\.trim\(\) && !creatorOpen \? \(/)
   // Back sits in the app page's fixed bar, above the scrolling page.
-  assert.match(source,/\{creatorOpen \? \(\s*<div className="st-lnav">\s*<button type="button" className="st-backlink" onClick=\{closeCollection\}>/)
+  assert.match(source,/\{creatorOpen \? \(\s*<div className="st-lnav"[^\n]*>\s*<button type="button" className="st-backlink" onClick=\{closeCollection\}>/)
 })
