@@ -2977,7 +2977,7 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
   background: linear-gradient(var(--bg), transparent);
 }
 .st-header:has(~ .st-detail-v2)::after { content: none; }
-.st-root:has(> .is-library > .st-lib-hero) > .st-libtabs-frame::after { height: 36px; }
+.st-root:has(> .is-library > .st-lib-hero > .is-art) > .st-libtabs-frame::after { height: 36px; }
 .st-cover-bar { position: relative; z-index: 2; display: flex; align-items: center; height: 56px; }
 .st-cover-bar .st-backlink { display: grid; margin: 0; }
 .st-cover-tools { display: flex; gap: 8px; margin-left: auto; }
@@ -3004,7 +3004,7 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
   height: 380px;
   /* The colour sits behind the icon and thins out to every side: over the full
      width it would show as a stripe under the plain header. */
-  --wash-behind: radial-gradient(ellipse var(--wash-w, 46%) 50% at 50% 48%, var(--wash), color-mix(in srgb, var(--wash) 74%, var(--bg)) 34%, color-mix(in srgb, var(--wash) 32%, var(--bg)) 66%, color-mix(in srgb, var(--wash) 8%, var(--bg)) 86%, var(--bg));
+  --wash-behind: radial-gradient(ellipse var(--wash-w, 46%) var(--wash-h, 50%) at 50% var(--wash-y, 48%), var(--wash), color-mix(in srgb, var(--wash) 74%, var(--bg)) 34%, color-mix(in srgb, var(--wash) 32%, var(--bg)) 66%, color-mix(in srgb, var(--wash) 8%, var(--bg)) 86%, var(--bg));
   background: var(--wash-behind);
 }
 .st-cover-icon { position: absolute; left: 50%; top: 56px; display: grid; place-items: center; width: 240px; height: 240px; transform: translateX(-50%); border-radius: 54px; overflow: hidden; }
@@ -3141,9 +3141,9 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
 .st-lib-hero .st-cover.is-icon {
   height: clamp(320px, 31vw, 400px);
   background: var(--beside-name),
-    linear-gradient(var(--bg), color-mix(in srgb, var(--wash) 30%, var(--bg)) 16%, color-mix(in srgb, var(--wash) 84%, var(--bg)) 34%, var(--wash) 48%, color-mix(in srgb, var(--wash) 72%, var(--bg)) 64%, color-mix(in srgb, var(--wash) 24%, var(--bg)) 84%, var(--bg) 97%);
+    linear-gradient(var(--bg), color-mix(in srgb, var(--wash) 30%, var(--bg)) 40px, color-mix(in srgb, var(--wash) 84%, var(--bg)) 92px, var(--wash) 135px, color-mix(in srgb, var(--wash) 72%, var(--bg)) 190px, color-mix(in srgb, var(--wash) 24%, var(--bg)) 255px, var(--bg) 310px);
 }
-.st-lib-hero .st-cover-icon { left: auto; right: max(28px, calc((100% - var(--st-rail)) / 2 + 60px)); top: 8px; width: 230px; height: 230px; transform: none; }
+.st-lib-hero .st-cover-icon { left: auto; right: max(28px, calc((100% - var(--st-rail)) / 2 + 60px)); top: 20px; width: 230px; height: 230px; transform: none; }
 .st-lib-hero-text {
   position: absolute; inset: auto 0 20px; display: flex; align-items: flex-end; gap: 20px;
   width: calc(100% - 32px); max-width: var(--st-rail); margin-inline: auto;
@@ -3273,8 +3273,8 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
   .st-lib-hero .st-cover:is(.is-art, .is-icon) { height: 326px; }
   .st-lib-hero .st-cover.is-art::after { background: radial-gradient(ellipse 88% 92% at 0 100%, var(--bg) 58%, color-mix(in srgb, var(--bg) 40%, transparent) 78%, transparent); }
   .st-cover.is-icon { --wash-w: 86%; }
-  .st-lib-hero .st-cover.is-icon { background: var(--wash-behind); }
-  .st-lib-hero .st-cover-icon { left: 50%; right: auto; top: 12px; width: 160px; height: 160px; transform: translateX(-50%); }
+  .st-lib-hero .st-cover.is-icon { --wash-y: 100px; --wash-h: 130px; background: var(--wash-behind); }
+  .st-lib-hero .st-cover-icon { left: 50%; right: auto; top: 20px; width: 160px; height: 160px; transform: translateX(-50%); }
   .st-lib-hero-text { inset: auto 0 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
