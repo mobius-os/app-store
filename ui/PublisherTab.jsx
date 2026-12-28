@@ -320,8 +320,9 @@ export function PublisherTab({
   const published = publishedEntries(installed, publicationStates, publicationListings)
   useEffect(() => { onRefreshPublicationStates() }, [onRefreshPublicationStates])
   const openEntry = published.find((entry) => entry.app.id === openAppId) || null
-  // The open page's banner says how the version just published stands.
-  const bannerFollows = view === 'app' && !!openEntry && !!publication?.followed && publication.status === 'in_review'
+  // The published app's own page says how that version stands, in its banner.
+  const bannerFollows = view === 'app' && !!openEntry && openEntry.app.id === publication?.local_app_id
+    && !!publication.followed && publication.status === 'in_review'
   const { fix: reviewFix, start: startReviewFix } = useReviewFix(openEntry?.app, openEntry?.state?.review, {
     ask: onFixReview, status: onReviewFixStatus,
   })

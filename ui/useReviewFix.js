@@ -8,16 +8,16 @@ import { LISTING_AGENT_POLL_MS, listingAgentRunAfterStatus, observedListingAgent
 export function useReviewFix(app, review, { ask, status }) {
   const rejected = !!app && !!ask && review?.status === 'rejected'
   const key = rejected ? `${app.id}:${review.commit_sha}` : ''
-  const [current, setCurrent] = useState({ key: '', fix: undefined })
-  const fix = current.key === key ? current.fix : undefined
-  const update = (next) => setCurrent((held) => {
-    const before = held.key === key ? held.fix : undefined
-    return { key, fix: typeof next === 'function' ? next(before) : next }
-  })
+  // By version, so an answer that comes after another page opened stays its own.
+  const [fixes, setFixes] = useState({})
+  const fix = fixes[key]
+  const update = (next) => setFixes((held) => ({ ...held, [key]: typeof next === 'function' ? next(held[key]) : next }))
 
   useEffect(() => {
     if (!key) return undefined
     let left = false
+    // Work under way is followed on; anything else is read again.
+    update((held) => (held?.starting || held?.active ? held : undefined))
     status(app, review).catch(() => null).then((chat) => {
       if (left) return
       // A request made meanwhile is newer than this answer.
