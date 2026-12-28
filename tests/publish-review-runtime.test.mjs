@@ -199,6 +199,7 @@ test('the repository name stays open while it is typed, and says what is wrong b
     const input = field()
     await type('')
     assert.match(doc.getElementById(input.getAttribute('aria-describedby')).textContent, /letters, numbers/)
+    assert.match(doc.getElementById('st-publish-needs').className, /st-sr-only/, 'said once on screen, so the field does not jump')
     await act(async () => row().click())
     assert.equal(row().getAttribute('aria-expanded'), 'true', 'a name that cannot be used keeps its field showing')
     await type('a')

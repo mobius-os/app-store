@@ -753,8 +753,8 @@ export function PublisherTab({
   const sentState = published.find((entry) => entry.app.id === candidate?.id)?.state
   const nothingNew = sentState?.freshness === 'current'
   const sentReview = heldBackReview(sentState)
-  // Beside the empty tick its own sentence is enough on screen.
-  const canConfirm = signedIn && githubReady && localRepositoryValid
+  // On screen, the empty tick and the repository field each say what they need.
+  const canConfirm = signedIn && githubReady
   const repositoryOpen = namingRepository || !localRepositoryValid
   const publishNeeds = !signedIn ? 'Sign in to Möbius to publish.'
     : !githubReady ? 'Connect GitHub to publish.'

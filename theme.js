@@ -3165,7 +3165,8 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
    The step has its own Back, so the Library's tabs make room for it. */
 .st-root:has(.st-publisher.is-reviewing) { --st-strip: 0px; }
 .st-root:has(.st-publisher.is-reviewing) > .st-libtabs-frame { display: none; }
-.st-root:has(.st-listing-page) > .st-header::after { content: none; }
+/* The cover is as wide as the window, so the header's fade over it is too. */
+.st-root:has(.st-listing-page) > .st-header::after { left: 50%; right: auto; width: 100vw; margin-left: -50vw; }
 .st-listing-review-top:has(+ .st-listing-page) { position: relative; z-index: 2; height: 56px; }
 .st-listing-review-top:has(+ .st-listing-page) .st-back-btn { position: relative; min-height: 36px; margin: 0; padding: 0 14px 0 10px; border-radius: 999px; background: var(--bg); }
 .st-listing-review-top:has(+ .st-listing-page) .st-back-btn::before { content: ""; position: absolute; inset: -4px 0; }
