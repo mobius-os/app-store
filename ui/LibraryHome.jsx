@@ -394,6 +394,8 @@ function updatesHeading(updates) {
   if (!fixes.length) {
     const blocked = of('blocked').length
     if (blocked) return { title: `${blocked} ${blocked === 1 ? 'update needs' : 'updates need'} a newer Möbius` }
+    const noted = of('warned').length
+    if (noted) return { title: `${apps(noted)} updated with a note` }
     // Only rows ticking off are left; the page says when that is over.
     return { title: 'Finishing up' }
   }

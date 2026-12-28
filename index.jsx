@@ -2874,8 +2874,12 @@ export default function App({ appId, token }) {
   // started the Store does not wait for it.
   const othersRun = runningBatches.length > 0 || approvalPending() || Object.values(shownFixes).some(fix => fix.starting)
     || Object.values(spots).some(spot => spot.phase !== 'review')
-  const othersLeft = Object.keys(spots).filter(id => !spots[id].entries.some(fixStopped)
-    && !['done', 'blocked', 'fixing'].includes(updateState({ review: spots[id], fixing: lifecycleById.get(id)?.key === 'fixing' }).kind))
+  // Why no agent could start is only on this page too.
+  const othersLeft = [...new Set([
+    ...Object.keys(spots).filter(id => !spots[id].entries.some(fixStopped)
+      && !['done', 'blocked', 'fixing'].includes(updateState({ review: spots[id], fixing: lifecycleById.get(id)?.key === 'fixing' }).kind)),
+    ...displayCatalog.filter(item => fixStarts[lifecycleById.get(item.id)?.installedApp?.id]?.error).map(item => item.id),
+  ])]
   const othersOpen = othersLeft.length > 0
   const onlyLeft = othersLeft.length === 1 ? displayCatalog.find(item => item.id === othersLeft[0]) : null
   const waitsFor = onlyLeft ? `Waiting for ${storeDisplayName(onlyLeft.manifest?.name || onlyLeft.id)}` : othersLeft.length > 1 ? `Waiting for ${othersLeft.length} apps` : ''

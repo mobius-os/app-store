@@ -1783,6 +1783,34 @@ test('the App Store waits only until an agent has started on a blocked app, not 
   }
 })
 
+test('the App Store waits when no agent could start on an app that was already blocked', async () => {
+  const { dom, restore } = useDom()
+  const installs = []
+  const base = storeRoutes({ installs, voice: true })
+  let online = false
+  let root
+  try {
+    root = await mountApp(dom, async (path, options) => {
+      if (path === '/api/apps/conflict-resolver-batch') return online ? json({ chat_id: 'resolver-chat' }) : json({ detail: 'No agent is connected' }, 503)
+      if (/^\/api\/apps\/11\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'needs_resolution' })
+      return base(path, options)
+    })
+    const doc = dom.window.document
+    await updateAll(doc, () => wait(90))
+    assert.match(spotText(doc, 'voice'), /No agent is connected/)
+    assert.equal(installs.length, 0, 'the reload would drop why nothing started')
+    assert.match(spotText(doc, 'store'), /Waiting for Voice/)
+    online = true
+    await updateOne(doc, 'voice', () => wait(90))
+    assert.equal(updateButton(doc, 'voice').getAttribute('aria-label'), 'See the chat about Voice')
+    assert.equal(installs.length, 1, 'an agent has it now, so the Store goes ahead')
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
 // Update all with Voice and the App Store (and Memory, when `apps` lists it).
 // `batchPhase`: whether Voice's server batch is still 'applying' or 'complete'.
 // `batches: null` lists what was submitted.
@@ -1955,6 +1983,7 @@ test('an update warning stays readable until it is closed, then the App Store fo
   }, async ({ doc, installed, updateAll, tapRow }) => {
     await updateAll()
     assert.match(spotText(doc, 'voice'), /could not restore its schedule/)
+    assert.equal(updatesTitle(doc), '1 app updated with a note', 'nothing says it is finishing while the note waits for its OK')
     assert.deepEqual(installed(), [11], 'the Store does not reload over the warning')
     await tapRow('voice', 'OK')
     assert.deepEqual(installed(), [11, 999])
