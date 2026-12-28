@@ -1863,6 +1863,13 @@ export default function App({ appId, token }) {
     return () => clearTimeout(t)
   }, [toast])
 
+  // Where the list on screen is scrolled. An app page replaces the list, so
+  // there is nothing to read then and the place already kept stands.
+  const keepListPlace = useCallback(() => {
+    if (gridScrollRef.current) savedGridScrollRef.current = gridScrollRef.current.scrollTop
+    return savedGridScrollRef.current
+  }, [])
+
   // Each nested level owns one reversible host entry. No iframe history or
   // timeout fallback: an unowned view would strand the device's Back gesture.
   const openDetail = useCallback((item, signal, { focus = '', push = false, below = null } = {}) => openDetailEntry(navDetailRef, item, {
@@ -1876,9 +1883,9 @@ export default function App({ appId, token }) {
     cancelPendingDestination,
     prepare: target => {
       reviewCapabilities(target)
-      if (!navDetailRef.current) savedGridScrollRef.current = gridScrollRef.current?.scrollTop || 0
+      keepListPlace()
     },
-  }), [reviewCapabilities, cancelPendingDestination, showDetail])
+  }), [reviewCapabilities, cancelPendingDestination, showDetail, keepListPlace])
 
   const openCollection = useCallback(async (id, signal) => {
     if (collectionNavRef.current) return
@@ -2447,16 +2454,21 @@ export default function App({ appId, token }) {
 
   // Layers above an app page (see overlaysRef). `show` draws the layer,
   // `restore(returnTo)` returns to exactly what was beneath it, and to the
-  // control that opened the layer.
+  // control that opened the layer. A layer opens at its top; leaving it gives
+  // the list beneath its own place back.
   const openLayer = (kind, show, restore, label) => {
-    const layer = { kind, show, restore, label, handle: null, opener: focusReturnOf(document.activeElement) }
-    const enter = () => { showDetail(null); show(); setOverlay({ kind, label }); enterViewFocus() }
+    let place = 0
+    const layer = {
+      kind, show, label, handle: null, opener: focusReturnOf(document.activeElement),
+      restore: (returnTo) => { savedGridScrollRef.current = place; restore(returnTo) },
+    }
+    const enter = () => { place = keepListPlace(); savedGridScrollRef.current = 0; showDetail(null); show(); setOverlay({ kind, label }); enterViewFocus() }
     layer.handle = window.mobius.nav.open(`app-store-${kind}`, {
       onBack: () => {
         cancelPendingDestination()
         overlaysRef.current = overlaysRef.current.filter((entry) => entry !== layer)
         setOverlay(overlaysRef.current.at(-1) || null)
-        restore(layer.opener)
+        layer.restore(layer.opener)
       },
       onForward: () => { cancelPendingDestination(); overlaysRef.current = [...overlaysRef.current, layer]; enter() },
     })

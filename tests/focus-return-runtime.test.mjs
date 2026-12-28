@@ -120,6 +120,10 @@ async function mountStore({ reviews = null, installed = [], publications = [], l
       const entry = entries.findLast(candidate => candidate.label === label && !candidate.closed)
       await act(async () => { entry.closed = true; entry.callbacks.onBack() })
     },
+    async hostForward(label) {
+      const entry = entries.findLast(candidate => candidate.label === label && candidate.closed)
+      await act(async () => { entry.closed = false; entry.callbacks.onForward() })
+    },
     async settle() {
       for (let turn = 0; turn < 10; turn += 1) {
         await act(async () => { await new Promise(resolve => setImmediate(resolve)) })
@@ -216,11 +220,70 @@ test('the maker on a Library app page opens their creator page, and Back returns
     await act(async () => tabNamed(view.doc, 'Library').click())
     await view.activate(await view.find('[aria-label="More for Voice"]', 'the app row menu'))
     await view.activate(await view.find('[aria-label="Voice page in Library"]', 'the App page item'))
+    const list = () => view.doc.querySelector('.st-scroll:not(.is-detail)')
+    list().scrollTop = 120
     await view.activate(await view.find('.st-lib-app button.st-dh-dev', 'the maker link'))
     await until(() => view.focused()?.matches('.st-official h1'), 'the official page title to take focus')
+    assert.equal(list().scrollTop, 0, 'the official page opens at its top')
+    list().scrollTop = 500
+    await view.activate(await view.find('.st-official [aria-label$="open details"]', 'an app on the official page'))
+    await view.hostBack('app-store-detail')
+    await until(() => view.doc.querySelector('.st-official'), 'the official page to return')
+    assert.equal(list().scrollTop, 500, 'Back from an app keeps the place on the official page')
     await view.hostBack('app-store-creator')
     await until(() => view.doc.querySelector('.st-lib-app'), 'the Library app page to return')
     assert.ok(view.focused()?.matches('.st-lib-app button.st-dh-dev'), 'focus is back on the maker link')
+    assert.equal(list().scrollTop, 120, 'the Library app page is where it was left')
+  } finally { await view.close() }
+})
+
+test("a creator page opens at its top, and Back returns every page to where it was scrolled", async () => {
+  const view = await mountStore()
+  const list = () => view.doc.querySelector('.st-scroll:not(.is-detail)')
+  try {
+    await act(async () => tabNamed(view.doc, 'Apps').click())
+    const card = await view.find('[aria-label="Shared Notes — open details"]', 'the shared listing')
+    list().scrollTop = 900
+    await view.activate(card)
+    await view.activate(await view.find('.st-dh-dev[data-focus-return]', 'the developer link'))
+    await until(() => view.doc.querySelector('.st-creator h1'), 'the creator page')
+    assert.equal(list().scrollTop, 0, 'the creator page opens at its top')
+
+    list().scrollTop = 300
+    await view.activate(await view.find('[aria-label="Shared Notes — open details"]', 'the app on the creator page'))
+    await view.hostBack('app-store-detail')
+    await until(() => view.doc.querySelector('.st-creator h1'), 'the creator page to return')
+    assert.equal(list().scrollTop, 300, 'Back from an app keeps the place on the creator page')
+
+    await view.hostBack('app-store-creator')
+    await until(() => view.doc.querySelector('#st-detail-name'), 'the app page to return')
+    await view.hostBack('app-store-detail')
+    await until(list, 'the list to return')
+    assert.equal(list().scrollTop, 900, 'the list is where it was left')
+
+    await view.hostForward('app-store-detail')
+    await view.hostForward('app-store-creator')
+    await until(() => view.doc.querySelector('.st-creator h1'), 'the creator page again')
+    assert.equal(list().scrollTop, 0, 'Forward opens the creator page at its top too')
+  } finally { await view.close() }
+})
+
+test('a category page opened from an app opens at its top, and Back returns the list to its place', async () => {
+  const view = await mountStore()
+  const list = () => view.doc.querySelector('.st-scroll:not(.is-detail)')
+  try {
+    await act(async () => tabNamed(view.doc, 'Apps').click())
+    const card = await view.find('[aria-label="Shared Notes — open details"]', 'the shared listing')
+    list().scrollTop = 900
+    await view.activate(card)
+    await view.activate(await view.find('[aria-label^="Category: "]', 'the category link'))
+    await until(list, 'the category page')
+    assert.equal(list().scrollTop, 0)
+    await view.hostBack('app-store-category')
+    await until(() => view.doc.querySelector('#st-detail-name'), 'the app page to return')
+    await view.hostBack('app-store-detail')
+    await until(list, 'the list to return')
+    assert.equal(list().scrollTop, 900)
   } finally { await view.close() }
 })
 
