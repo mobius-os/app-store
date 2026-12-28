@@ -16,6 +16,8 @@ import { SharedAccessRemoved } from './PrivateInvites.jsx'
 import { FixChatButton, UpdateButton, WorkingLines, workingFor } from './LibraryActions.jsx'
 import { ASKING_TITLE, FIXING_TITLE, PAUSED_TITLE, UpdateNote, fixTitle, fixingReason } from './UpdateReviewModal.jsx'
 import { sharedByText } from '../private-sharing.js'
+import { MISMATCH_TITLE, NEEDS_NEWER_MOBIUS, missingInstalledAdditions } from '../compatibility.js'
+import { MissingAdditions } from './MissingAdditions.jsx'
 import { offersNewHistory } from '../update-batch.js'
 import { useGlide } from './glide.js'
 
@@ -207,7 +209,7 @@ export function LibraryHero({ item, lifecycleById, token, onInk, onTone, onOpen 
 }
 
 // `restart`: the app started its code over, so the update asks first.
-const UPDATE_SUBS = { busy: 'Updating', done: 'Up to date', warned: 'Up to date', fixing: FIXING_TITLE, ask: 'Asks for more access', restart: 'Needs your OK', failed: 'Didn’t update' }
+const UPDATE_SUBS = { busy: 'Updating', done: 'Up to date', warned: 'Up to date', fixing: FIXING_TITLE, ask: 'Asks for more access', restart: 'Needs your OK', failed: 'Didn’t update', blocked: MISMATCH_TITLE[NEEDS_NEWER_MOBIUS] }
 const updateSub = state => UPDATE_SUBS[state?.kind === 'ask' && offersNewHistory(state.entry) ? 'restart' : state?.kind]
 
 function AppRow({ item, lifecycleById, route, update, shared, token, onOpen, onPage, onUninstall }) {
@@ -384,8 +386,12 @@ function updatesHeading(updates) {
   const asks = of('ask').length
   if (asks) return { title: `${apps(asks)} ${asks === 1 ? 'needs' : 'need'} your answer` }
   const fixes = of('fixing').map(update => update.fix)
-  // Only rows ticking off are left; the page says when that is over.
-  if (!fixes.length) return { title: 'Finishing up' }
+  if (!fixes.length) {
+    const blocked = of('blocked').length
+    if (blocked) return { title: `${blocked} ${blocked === 1 ? 'update needs' : 'updates need'} a newer Möbius` }
+    // Only rows ticking off are left; the page says when that is over.
+    return { title: 'Finishing up' }
+  }
   const one = fixes.find(fix => fix?.asking) || fixes.find(fix => !fix?.paused) || fixes[0]
   return { title: fixTitle(one), text: one?.asking ? 'Your version keeps working meanwhile.'
     : one?.paused ? 'Open the chat when you want Möbius to go on. Your version keeps working meanwhile.'
@@ -532,6 +538,7 @@ export function LibraryCollectionPage({ collection, items, lifecycleById, routeF
 
 const PAGE_UPDATE = {
   ready: 'Update ready', busy: 'Getting the new version', done: 'Up to date', warned: 'Up to date', failed: 'Update ready', fixing: FIXING_TITLE,
+  blocked: 'The new version needs a newer Möbius',
 }
 
 // An app's own page updates it in place, with what is new underneath.
@@ -550,7 +557,7 @@ export function AppPageUpdate({ item, name, lifecycle, check, update, token }) {
           <UpdateButton name={name} {...update} />
         </div>
       ) : null}
-      <UpdateNote name={name} {...update} />
+      <UpdateNote name={name} {...update} inRow={kind === 'blocked'} />
     </section>
   )
 }
@@ -560,7 +567,7 @@ export function LibraryAppPage({
   onDetails, onUninstall, onToggleCollection, onCreateCollection, update = null, check = null,
   // An app someone shared privately: { fromLogin, access }. `sourceRemoved`:
   // its update check found the private source closed to this owner.
-  shared = null, sourceRemoved = false,
+  shared = null, sourceRemoved = false, preview = null, onUpdateMobius,
 }) {
   const app = appOf(item, lifecycleById)
   const lifecycle = lifecycleById.get(item.id)
@@ -615,6 +622,7 @@ export function LibraryAppPage({
       {shared?.access === 'removed' || sourceRemoved ? (
         <SharedAccessRemoved shared={shared} onUninstall={app && onUninstall ? () => onUninstall(app) : null} />
       ) : null}
+      <MissingAdditions titles={missingInstalledAdditions(preview, app)} onUpdateMobius={onUpdateMobius} />
       <div className="st-strip st-lib-strip">
         <div><span>Last opened</span><strong>{openedText}</strong></div>
         <div><span>Version</span><strong>{app?.version || item.manifest?.version || '—'}</strong></div>
@@ -680,13 +688,14 @@ function sinceText(value, now = Date.now()) {
 }
 
 // No update is waiting: say so, calmly, with the real time of the last check.
-// `count` is only the apps that check called up to date; `unchecked` are the
-// ones it could not look at, so nothing is claimed about them.
-export function LibraryAllSet({ count, unchecked = 0, checking = false, checkedAt }) {
+// `count` is only the apps that check called up to date; `waiting` have an
+// update that needs a newer Möbius; `unchecked` are the ones it could not look
+// at, so nothing is claimed about them.
+export function LibraryAllSet({ count, unchecked = 0, waiting = 0, checking = false, checkedAt }) {
   const since = sinceText(checkedAt)
   if (checking) return <section className="st-lib-allset" aria-label="Updates"><h2>Checking for updates</h2></section>
   const missed = unchecked === 1 ? '1 app couldn’t be checked' : `${unchecked} apps couldn’t be checked`
-  if (unchecked && !count) return (
+  if (unchecked && !count && !waiting) return (
     <section className="st-lib-allset" aria-label="Updates">
       <h2>Couldn’t check for updates</h2>
       <p>{missed}. The Store tries again by itself.</p>
@@ -695,8 +704,9 @@ export function LibraryAllSet({ count, unchecked = 0, checking = false, checkedA
   return (
     <section className="st-lib-allset" aria-label="Updates">
       <Check className="st-flow-mark" width={44} height={44} aria-hidden="true" />
-      <h2>{unchecked ? 'No updates found' : 'You’re all set'}</h2>
-      {count ? <p>{count === 1 ? '1 app is up to date' : `${unchecked ? '' : 'All '}${count} apps are up to date`}{since ? ` · ${since}` : ''}</p> : null}
+      <h2>{unchecked || waiting ? 'No updates found' : 'You’re all set'}</h2>
+      {count ? <p>{count === 1 ? '1 app is up to date' : `${unchecked || waiting ? '' : 'All '}${count} apps are up to date`}{since ? ` · ${since}` : ''}</p> : null}
+      {waiting ? <p>{waiting === 1 ? 'The update for 1 app needs a newer Möbius' : `The updates for ${waiting} apps need a newer Möbius`}</p> : null}
       {unchecked ? <p>{missed}</p> : null}
     </section>
   )

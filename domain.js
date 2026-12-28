@@ -2,6 +2,7 @@ import {
   FALLBACK_LICENSE_OPTIONS, LICENSE_SUMMARIES, PERM_EXPLAIN, STORE_CATEGORIES, TRUSTED_HOSTS,
 } from './constants.js'
 import { libraryHighlightId } from './store-library-route.js'
+import { APP_OUTDATED, MISMATCH_TITLE, UPDATE_MISMATCH_TEXT } from './compatibility.js'
 import UNLISTED_OFFICIAL_APPS from './unlisted-official-apps.json' with { type: 'json' }
 
 // `app:<id>` names a listing: one of our own apps (`app:voice`) or a community
@@ -884,7 +885,10 @@ export function appLifecycleFor(item, {
   const sourceCheckUnavailable = !!(
     installedApp &&
     updateCheck &&
-    gitUpdate === null
+    gitUpdate === null &&
+    // The check answered: the new release is one only its maker can repair. That
+    // asks nothing of the owner, so the app stays an ordinary installed one.
+    updateCheck.candidateRejected?.code !== APP_OUTDATED
   )
   // The platform fetched a candidate but would not apply it to this app (a
   // moved repository, or a package that is not this app). Say why rather
@@ -956,8 +960,9 @@ export function appLifecycleFor(item, {
   if (installedApp && candidateRejected) {
     return {
       key: 'rejected',
-      statusLabel: candidateRejected.code === 'repository_moved' ? 'Repository moved' : 'Update not offered',
-      statusDetail: candidateRejected.message,
+      statusLabel: MISMATCH_TITLE[candidateRejected.code]
+        || (candidateRejected.code === 'repository_moved' ? 'Repository moved' : 'Update not offered'),
+      statusDetail: UPDATE_MISMATCH_TEXT[candidateRejected.code] || candidateRejected.message,
       candidateRejected,
       actionLabel: 'Open',
       actionKind: 'open',
