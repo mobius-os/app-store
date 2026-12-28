@@ -78,7 +78,7 @@ import {
   setInstalledMatchViewer,
   sourceBackedInstalledApps,
   sortCatalogForDisplay,
-  storeListingLink,
+  storeShareLink,
   updateCandidateUrlsByInstalledId,
   installedCommunityListingLookups,
   resolveInstalledCommunityListings,
@@ -3393,11 +3393,10 @@ export default function App({ appId, token }) {
   }
   const shareApp = async (item) => {
     const name = item.manifest?.name || item.name
-    // The app's Store page on this Möbius, not its source repository.
-    const url = storeListingLink(item, window.location.origin, appId)
+    const url = detailShareLink
     if (typeof navigator.share === 'function') {
       try {
-        await navigator.share({ title: name, text: `${name} on the Möbius App Store`, url: url || undefined })
+        await navigator.share({ title: name, text: `${name} on the Möbius App Store`, url })
         return
       } catch (error) {
         // Closing the share sheet is a choice, not a failure. Anything else
@@ -3407,9 +3406,9 @@ export default function App({ appId, token }) {
     }
     // The app frame is sandboxed: copy through the runtime's clipboard broker,
     // which can hand the write to the shell when the frame itself is denied.
-    const copied = await window.mobius?.clipboard?.writeText(url || name)
+    const copied = await window.mobius?.clipboard?.writeText(url)
     setToast(copied
-      ? { kind: 'success', message: url ? 'Link copied' : 'Name copied' }
+      ? { kind: 'success', message: 'Link copied' }
       : { kind: 'error', message: "Couldn't share or copy this app's link." })
   }
 
@@ -3420,6 +3419,7 @@ export default function App({ appId, token }) {
   ) : null
 
   const detailInstalled = detail && findInstalled(installed, detail)
+  const detailShareLink = storeShareLink(detail, communityListingForInstalled(installedCommunityListings, detailInstalled))
   const detailActionLoading = !installedLoadError && (loadingCatalog
     || (!initialChecksSettled && detailInstalled?.source_manifest && !updateChecks[detailInstalled.id]))
   const detailView = detail ? (
@@ -3479,7 +3479,7 @@ export default function App({ appId, token }) {
           }}
           saved={savedIds.includes(detail.id)}
           onToggleSaved={toggleSaved}
-          onShare={shareApp}
+          onShare={detailShareLink ? shareApp : null}
           updateStage={updateStages[detail.id] || null}
         />
   ) : null

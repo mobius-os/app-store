@@ -40,7 +40,7 @@ test('a same-name or unverified listing cannot join the known migration', () => 
 })
 
 test('installed community apps find their own listing by id or repository, never a fork or a curated app', async () => {
-  const { installedCommunityListingLookups, resolveInstalledCommunityListings, mergeInstalledCommunityListings, communityListingForInstalled } = await import('../domain.js')
+  const { installedCommunityListingLookups, resolveInstalledCommunityListings, mergeInstalledCommunityListings, communityListingForInstalled, storeShareLink } = await import('../domain.js')
   const raw = (repo, sha) => `https://raw.githubusercontent.com/${repo}/${sha}/mobius.json`
   const installed = [
     // Installed from the Host's preserved source: the URL names the listing.
@@ -76,6 +76,10 @@ test('installed community apps find their own listing by id or repository, never
   })
   assert.equal(resolved[1].manifest_url, raw('pub/notes', 'c'.repeat(40)))
   assert.equal(resolved[2].manifest_url, raw('pub/timer', 'b'.repeat(40)))
+
+  // Its page in Library, which keeps the installed id, shares that listing.
+  assert.equal(storeShareLink({ id: 'other-installed-2' }, communityListingForInstalled(resolved, installed[1])),
+    'https://www.mobius.you/store/community:app_timer')
 
   // A failed lookup keeps the last known listing; a listing that is gone is dropped.
   const failed = await resolveInstalledCommunityListings(lookups, installed, {

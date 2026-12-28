@@ -5,19 +5,23 @@ import { libraryHighlightId } from './store-library-route.js'
 import UNLISTED_OFFICIAL_APPS from './unlisted-official-apps.json' with { type: 'json' }
 
 // `app:<id>` names a listing: one of our own apps (`app:voice`) or a community
-// listing (`app:community:app_<hex>`). Shared Store links carry this intent.
+// listing (`app:community:app_<hex>`). Links into the Store carry this intent.
 export function catalogItemIdFromIntent(intent) {
   if (typeof intent !== 'string') return null
   const match = /^app:((?:community:)?[a-z0-9][a-z0-9_-]*)$/i.exec(intent.trim())
   return match ? match[1].toLowerCase() : null
 }
 
-// The link that opens this listing's Store page on a Möbius instance. The
-// Store is named by its app id: its slug is not always "store".
-export function storeListingLink(item, origin, storeAppId) {
-  const id = item?.id
-  if (!storeAppId || typeof id !== 'string' || catalogItemIdFromIntent(`app:${id}`) !== id.toLowerCase()) return ''
-  return `${origin}/shell/?app=${encodeURIComponent(storeAppId)}&intent=${encodeURIComponent(`app:${id}`)}`
+// The link to share for an app's page. mobius.you opens it on the Store of
+// whoever follows it: the sharer's own address would only show other people a
+// sign-in. A Library row keeps its installed id, which no other Store knows, so
+// it shares the public listing found for that app. Empty when there is none.
+export function storeShareLink(item, installedListing = null) {
+  for (const candidate of [item, installedListing]) {
+    const id = typeof candidate?.id === 'string' ? catalogItemIdFromIntent(`app:${candidate.id}`) : null
+    if (id && !id.startsWith(installedCatalogItemId(''))) return `https://www.mobius.you/store/${id}`
+  }
+  return ''
 }
 
 export function catalogItemIdFromMessage(event, expectedOrigin, expectedSource) {

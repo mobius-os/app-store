@@ -649,6 +649,18 @@ test('publisher lifecycle records bind back to their local app', async () => {
   assert.equal(states[41].repository_url, 'https://github.com/example/shared-notes')
 })
 
+test('a shared app link opens on the Möbius of whoever follows it, not the sharer\'s', async () => {
+  const { storeShareLink } = await import('../domain.js')
+  assert.equal(storeShareLink({ id: 'community:app_49ad11' }), 'https://www.mobius.you/store/community:app_49ad11')
+  assert.equal(storeShareLink({ id: 'pages' }), 'https://www.mobius.you/store/pages')
+  assert.equal(storeShareLink({ id: 'other-installed-42' }), '', 'an app only this Möbius has cannot be shared')
+  assert.equal(storeShareLink({ id: 'other-installed-42' }, { id: 'community:app_49ad11' }),
+    'https://www.mobius.you/store/community:app_49ad11', 'a Library row shares its public listing')
+  assert.equal(storeShareLink({ id: 'pages' }, { id: 'community:app_49ad11' }), 'https://www.mobius.you/store/pages')
+  assert.equal(storeShareLink({ id: 'bad id' }), '')
+  assert.equal(storeShareLink(null), '')
+})
+
 test('catalog app intents preserve origin checks and resolve one safe action', async () => {
   const {
     catalogItemIdFromIntent,
@@ -662,10 +674,6 @@ test('catalog app intents preserve origin checks and resolve one safe action', a
   assert.equal(catalogItemIdFromIntent('  app:NEWS  '), 'news')
   assert.equal(catalogItemIdFromIntent('app:community:app_49ad11'), 'community:app_49ad11')
   assert.equal(catalogItemIdFromIntent('app:other:app_1'), null)
-  const { storeListingLink } = await import('../domain.js')
-  assert.equal(storeListingLink({ id: 'community:app_49ad11' }, 'https://me.test', 7),
-    'https://me.test/shell/?app=7&intent=app%3Acommunity%3Aapp_49ad11', 'the Store is named by its id, not a slug')
-  assert.equal(storeListingLink({ id: 'bad id' }, 'https://me.test', 7), '')
   assert.equal(catalogItemIdFromIntent('setup'), null)
   assert.equal(catalogItemIdFromIntent('app:../voice'), null)
   assert.equal(catalogItemIdFromIntent(null), null)
