@@ -945,7 +945,11 @@ export default function App({ appId, token }) {
     const invalidation = ++checkGenerationRef.current
     for (const id of pendingCheckIdsRef.current) checkGenerationsRef.current.set(id, invalidation)
     const read = (async () => {
-      const listClaim = await libraryUpdates.claim()
+      // Only an update round uses the claim, and none runs before the catalog is
+      // ready. The first read then holds the first paint and any linked app
+      // page, so it must not wait for the claim's read and write. The startup
+      // round after it makes its own claim.
+      const listClaim = catalogReadyRef.current ? await libraryUpdates.claim() : null
       let apps
       try {
         apps = await loadInstalledApps(token)

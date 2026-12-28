@@ -83,6 +83,35 @@ async function mountApp(dom, routes) {
   return root
 }
 
+test('the first open never waits for the sidebar count; the startup round after it still claims before its read', async () => {
+  const { dom, restore } = useDom()
+  let reads = 0
+  let root
+  try {
+    let openOfficial, openCount
+    const official = new Promise(resolve => { openOfficial = resolve })
+    const count = new Promise(resolve => { openCount = resolve })
+    root = await mountApp(dom, async (path, options) => {
+      if (path === '/api/apps/') { reads += 1; return json([voiceRow]) }
+      if (path.endsWith('/store/library-updates.json')) {
+        await count
+        return options.method === 'PUT' ? json({}) : json({}, 404)
+      }
+      if (path === '/api/apps/update-batches') return json({ batches: [] })
+      if (isOfficialRead(path)) { await official; return json({ items: OFFICIAL_ROWS }) }
+      return null
+    })
+    assert.equal(reads, 1, 'the installed list loads while the count is stuck')
+    await act(async () => { openOfficial(); await wait(20) })
+    assert.equal(reads, 1, 'the startup round reads its list only under a claim')
+    await act(async () => { openCount(); await wait(40) })
+    assert.equal(reads, 2)
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+  }
+})
+
 test('each Library tab controls the same rendered panel and supplies its current label', async () => {
   const { dom, restore } = useDom()
   const doc = dom.window.document
