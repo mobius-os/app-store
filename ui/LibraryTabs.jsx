@@ -47,8 +47,7 @@ export function libraryTabFor(category, { invites = false } = {}) {
   return 'home'
 }
 
-// `over`: what a cover behind the strip asks of its text (headerOverCover).
-export function LibraryTabs({ active: place, counts, onChange, tabs = LIBRARY_TABS, over }) {
+export function LibraryTabs({ active: place, counts, onChange, tabs = LIBRARY_TABS }) {
   const active = tabOf(place)
   const stripRef = useRef(null)
   const frameRef = useRef(null)
@@ -93,7 +92,7 @@ export function LibraryTabs({ active: place, counts, onChange, tabs = LIBRARY_TA
     event.currentTarget.querySelector(`[data-library-tab="${next}"]`)?.focus({ preventScroll: true })
   }
   return (
-    <div className="st-libtabs-frame" ref={frameRef} data-over={over}>
+    <div className="st-libtabs-frame" ref={frameRef}>
       <div className="st-libtabs" role="tablist" aria-label="Library" ref={stripRef} onKeyDown={onKeyDown}>
         {tabs.map(({ id, label, counted }) => {
           const selected = id === active
