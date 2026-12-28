@@ -610,11 +610,16 @@ class CommunityUpdateSourceTests(unittest.TestCase):
 
 
 class ReviewNotifierTests(unittest.TestCase):
-  """The creator hears once what the Store decided about each version."""
+  """One notification per version follows its review to the Store's decision."""
+
+  def later_news(self, sent):
+    """What was sent after "submitted for review", which every waiting version starts with."""
+    return [push["title"] for push in sent if not push["title"].endswith("submitted for review")]
 
   def run_job(self, reviews, storage, sent, *argv, unreachable=(), unwritable=0, later=()):
-    """`later` is what the Store answers after each wait."""
-    answers = iter([reviews, *later])
+    """`reviews` is what the Store answers before and after the update check,
+    `later` what it answers after each wait."""
+    answers = iter([reviews, reviews, *later])
     self.waits, failures = [], [None] * unwritable
 
     def request(method, path, body=None, socket_timeout=None):
@@ -659,32 +664,64 @@ class ReviewNotifierTests(unittest.TestCase):
   def test_each_decision_is_announced_once_with_its_reason(self):
     storage, sent = {}, []
     waiting, never_reviewed = self.review("in_review"), None
-    self.run_job([waiting, never_reviewed], storage, sent)
+    self.run_job([never_reviewed], storage, sent)
     self.assertEqual((sent, storage), ([], {}))
+    self.run_job([waiting, never_reviewed], storage, sent)
+    self.assertEqual([push["title"] for push in sent], ["Pocket List 1.1.0 submitted for review"])
+    sent.clear()
     rejected = self.review("rejected", note="It sends your contacts to another site.")
     for _ in range(2):
       self.run_job([rejected], storage, sent)
     self.assertEqual([(push["title"], push["body"]) for push in sent], [
-      ("Pocket List 1.1.0 wasn’t approved", "It sends your contacts to another site."),
+      ("Pocket List 1.1.0 was not approved", "It sends your contacts to another site."),
     ])
-    self.assertEqual(sent[0]["target"], "/shell/?app=39&intent=yours")
+    page = "/shell/?app=39&intent=yours:0"
+    self.assertEqual((sent[0]["target"], sent[0]["actions"]), (page, [
+      {"action": "open_reason", "title": "See the reason", "target": page},
+    ]))
     for _ in range(2):
       self.run_job([self.review("approved", "1.2.0")], storage, sent)
-    self.assertEqual([push["title"] for push in sent[1:]], ["Pocket List 1.2.0 is live in the Store"])
+    self.assertEqual([push["title"] for push in sent[1:]], ["Pocket List 1.2.0 is now live"])
 
   def test_a_review_that_is_running_is_announced_once_it_ends(self):
     storage, sent, waiting = {}, [], self.review("in_review")
     other = self.review("approved", "1.0.0")
     self.run_job([waiting, other], storage, sent, later=[[waiting, other], [self.review("approved"), other]])
-    self.assertEqual([push["title"] for push in sent], [
-      "Pocket List 1.0.0 is live in the Store", "Pocket List 1.1.0 is live in the Store",
+    self.assertEqual(self.later_news(sent), [
+      "Pocket List 1.0.0 is now live", "Pocket List 1.1.0 is now live",
     ])
-    self.assertEqual(self.waits, [notifier.REVIEW_LOOK_SECONDS] * 2)
+    self.assertEqual(self.waits, [notifier.QUICK_LOOK_SECONDS] * 2)
+
+  def test_each_step_is_announced_once_and_replaces_the_one_before(self):
+    storage, sent, queued = {}, [], self.review("in_review", note=None)
+    running = {**queued, "started_at": "2026-12-28T09:05:02+00:00"}
+    again = {**queued, "started_at": "2026-12-28T10:05:02+00:00"}  # handed out a second time
+    self.run_job([queued], storage, sent, later=[[running], [running], [again], [{**self.review("rejected", note="word " * 99), "started_at": again["started_at"]}]])
+    self.assertEqual([(push["title"], push.get("progress", {}).get("current")) for push in sent], [
+      ("Pocket List 1.1.0 submitted for review", 1), ("Pocket List 1.1.0 is in review", 2), ("Pocket List 1.1.0 was not approved", None),
+    ])
+    self.assertEqual(len({push["tag"] for push in sent}), 1)
+    self.assertLessEqual(len(sent[2]["body"]), 300)
+    self.assertTrue(sent[2]["body"].endswith("word…"), "a long reason says that it goes on")
+    self.assertNotIn("actions", sent[1], "a tap already opens the page that follows it")
+
+  def test_a_version_replaced_before_its_result_hands_over_its_notification(self):
+    running = {**self.review("in_review"), "started_at": "2026-12-28T09:05:02+00:00"}
+    self.run_job([running], {}, sent := [], later=[[self.review("in_review", "1.2.0")], [self.review("approved", "1.2.0")]])
+    self.assertEqual([push["title"] for push in sent], [
+      "Pocket List 1.1.0 is in review", "Pocket List 1.2.0 submitted for review", "Pocket List 1.2.0 is now live",
+    ])
+    self.assertEqual({push["tag"] for push in sent}, {"review:app-0"})
+
+  def test_the_job_looks_often_at_first_and_for_an_hour_in_all(self):
+    self.run_job([self.review("in_review")], {}, [], later=[[self.review("in_review")]] * 99)
+    self.assertEqual((self.waits[:32], set(self.waits[32:])), ([15] * 32, {90}))
+    self.assertTrue(3600 <= sum(self.waits) <= 3900)
 
   def test_the_wait_ends_an_hour_after_the_last_version(self):
     first, second = self.review("in_review"), self.review("in_review", "2.0.0")
     self.run_job([first], {}, sent := [], later=[[first]] * 9 + [[first, second]] * 99)
-    self.assertEqual((sent, len(self.waits)), ([], 10 + notifier.REVIEW_LOOKS))
+    self.assertEqual((self.later_news(sent), len(self.waits)), ([], 10 + notifier.REVIEW_LOOKS))
     self.run_job([first], {}, sent, "--dry-run", later=[[first]] * 99)
     self.assertEqual(self.waits, [])
 
@@ -693,8 +730,8 @@ class ReviewNotifierTests(unittest.TestCase):
     for down in (urllib.error.URLError("timed out"), self.refused(502), self.refused(429), {"items": [], "registry_unavailable": {"code": "x"}}):
       storage, sent = {}, []
       self.run_job(down, storage, sent, unwritable=2, later=[[waiting], down, [approved, waiting], down, [approved, waiting], [approved]])
-      self.assertEqual([push["title"] for push in sent], ["Pocket List 1.1.0 is live in the Store"])
-      self.assertEqual(len(storage["reviews"]["notified"]), 1, "a save that failed is made up for")
+      self.assertEqual([push["title"] for push in sent], ["Pocket List 2.0.0 submitted for review", "Pocket List 1.1.0 is now live"])
+      self.assertEqual(len(storage["reviews"]["notified"]), 2, "a save that failed is made up for")
 
   def test_the_job_does_not_stay_without_an_answer(self):
     self.run_job(self.refused(503), {}, sent := [], later=[self.refused(503)] * 99)
@@ -702,19 +739,19 @@ class ReviewNotifierTests(unittest.TestCase):
     # An older Möbius has no such list, and the job's sign-in runs out after hours.
     for looks in ([], [[self.review("in_review")]]):
       self.run_job(*(looks or [self.refused(404)]), {}, sent, later=[self.refused(401), [self.review("approved")]])
-      self.assertEqual((sent, len(self.waits)), ([], len(looks)))
+      self.assertEqual((self.later_news(sent), len(self.waits)), ([], len(looks)))
 
   def refused(self, code):
     return urllib.error.HTTPError("/api/community/publications", code, "refused", {}, None)
 
-  def test_updates_are_checked_before_the_wait(self):
-    order = []
-    with mock.patch.object(notifier, "notify_updates", side_effect=lambda dry_run: order.append(len(self.waits))):
-      self.run_job([self.review("in_review")], {}, [], later=[[self.review("approved")]])
-    self.assertEqual((order, len(self.waits)), ([0], 1))
+  def test_updates_are_checked_between_the_first_notice_and_the_wait(self):
+    order, sent = [], []
+    with mock.patch.object(notifier, "notify_updates", side_effect=lambda dry_run: order.append((len(sent), len(self.waits)))):
+      self.run_job([self.review("in_review")], {}, sent, later=[[self.review("approved")]])
+    self.assertEqual((order, len(sent), len(self.waits)), ([(1, 0)], 2, 1))
     with mock.patch.object(notifier, "notify_updates", side_effect=urllib.error.URLError("timed out")):
       self.run_job([self.review("in_review")], {}, sent := [], later=[[self.review("approved")]])
-    self.assertEqual(len(sent), 1)
+    self.assertEqual(self.later_news(sent), ["Pocket List 1.1.0 is now live"])
 
   def test_going_back_to_a_version_or_a_failed_notice_repeats_nothing(self):
     storage, sent = {}, []
@@ -723,10 +760,10 @@ class ReviewNotifierTests(unittest.TestCase):
       self.run_job(reviews, storage, sent)
     self.assertEqual(len(sent), 2)
     incomplete, new = {"status": "approved"}, [self.review("approved", v) for v in ("1.2.0", "1.3.0")]
-    for unreachable in (["Pocket List 1.3.0 is live in the Store"], []):
+    for unreachable in (["Pocket List 1.3.0 is now live"], []):
       self.run_job([incomplete, *new], storage, sent, unreachable=unreachable)
     self.assertEqual([push["title"] for push in sent[2:]], [
-      "Pocket List 1.2.0 is live in the Store", "Pocket List 1.3.0 is live in the Store",
+      "Pocket List 1.2.0 is now live", "Pocket List 1.3.0 is now live",
     ])
 
   def test_a_dry_run_sends_and_remembers_nothing(self):
@@ -734,7 +771,7 @@ class ReviewNotifierTests(unittest.TestCase):
     with mock.patch("builtins.print") as printed:
       self.run_job([self.review("approved")], storage, sent, "--dry-run")
     self.assertEqual((sent, storage), ([], {}))
-    self.assertIn("Pocket List 1.1.0 is live", printed.call_args_list[0].args[0])
+    self.assertIn("Pocket List 1.1.0 is now live", printed.call_args_list[0].args[0])
 
 
 class InviteNotifierTests(unittest.TestCase):

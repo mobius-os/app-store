@@ -246,8 +246,29 @@ test('while the Store holds a version back, its review is the status, not unpubl
     publicationListingFacts({ manifest: { version: '1.0.0' }, latest_revision: { id: 'rev_1', tree_sha: '1'.repeat(40) } }))
   assert.equal(view('in_review').freshness, '')
   assert.equal(publishedStatusLine(view('in_review')).text, 'Version 1.1.0 is in review')
-  assert.equal(publishedStatusLine(view('rejected')).text, 'Version 1.1.0 wasn’t approved')
+  assert.equal(publishedStatusLine(view('rejected')).text, 'Version 1.1.0 was not approved')
   assert.equal(publishedStatusLine(view('approved')).text, 'Live · Changes not published yet')
+})
+
+test('an app that reuses a removed app’s number keeps its own status', () => {
+  const items = [
+    { local_app_id: 'app:14:new-app', status: 'live', updated_at: '2026-12-02T00:00:00Z' },
+    { local_app_id: 'app:14:old-app', status: 'withdrawn', updated_at: '2026-01-02T00:00:00Z' },
+  ]
+  for (const rows of [items, [...items].reverse()]) assert.equal(communityPublicationsByLocalApp({ items: rows })[14].status, 'live')
+})
+
+test('a version already sent leaves nothing new to publish while it waits or after it was turned down', () => {
+  const TREE = '1'.repeat(40)
+  const state = (status, review, extra = {}) => publishedAppView(communityPublicationsByLocalApp({ items: [{
+    local_app_id: 'app:14', status, community_app_id: 'app_pocket', accepted_tree_sha: TREE,
+    review: { version: '1.1.0', note: '', tree_sha: TREE, ...review }, ...extra }] })[14])
+  assert.equal(state('in_review', { status: 'in_review' }).freshness, 'current')
+  assert.equal(state('rejected', { status: 'rejected' }).freshness, 'current')
+  assert.equal(state('rejected', { status: 'rejected' }, { accepted_tree_sha: '2'.repeat(40) }).freshness, 'changed')
+  assert.equal(state('live', { status: 'approved' }).freshness, 'current', 'just approved, before its listing was read again')
+  assert.equal(state('withdrawn', { status: 'approved' }).freshness, '', 'a withdrawn app can be published again as it is')
+  assert.equal(state('failed', { status: 'in_review' }).freshness, '', 'a publish that failed can be tried again')
 })
 
 test('publishing again within a minute reads the new release instead of the remembered one', async () => {
@@ -288,7 +309,7 @@ test('a version people don’t have yet says whether it waits or was not approve
   }] }))
   assert.equal(publishedStatusLine(row).text, 'Version 1.1.0 is in review')
   const rejected = { status: 'live', review: { status: 'rejected', version: '1.1.0', note: 'It does not start.' } }
-  assert.deepEqual(publishedStatusLine(rejected), { text: 'Version 1.1.0 wasn’t approved', tone: 'warning' })
+  assert.deepEqual(publishedStatusLine(rejected), { text: 'Version 1.1.0 was not approved', tone: 'warning' })
   assert.equal(publishedStatusLine({ status: 'live', review: { status: 'approved', version: '1.1.0' } }).text, 'Live')
   assert.equal(publishedStatusLine({ ...rejected, status: 'failed' }).text, 'Publishing didn’t finish', 'a newer publish counts')
 })

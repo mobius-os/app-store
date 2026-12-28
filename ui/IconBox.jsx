@@ -243,7 +243,6 @@ function IconTile({ item, size, token, url, external }) {
 // A colour sampled once from each icon, so an app can tint its own page. Null
 // when an icon has none or cannot be read.
 const _toneCache = new Map()
-const _edgeCache = new Map()
 function sampleTone(img) {
   try {
     const size = 24
@@ -274,23 +273,7 @@ function sampleTone(img) {
   }
 }
 
-// The colour along the top of a cover, so the header can carry on from it.
-function sampleEdge(img) {
-  try {
-    const canvas = document.createElement('canvas')
-    canvas.width = 1; canvas.height = 1
-    const ctx = canvas.getContext('2d')
-    ctx.imageSmoothingQuality = 'high'
-    ctx.drawImage(img, 0, 0, img.naturalWidth, img.naturalHeight * .05, 0, 0, 1, 1)
-    const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data
-    return a < 200 ? null : `rgb(${r}, ${g}, ${b})`
-  } catch {
-    return null
-  }
-}
-
 export const useIconTone = url => useSampled(url, sampleTone, _toneCache)
-export const useEdgeTone = url => useSampled(url, sampleEdge, _edgeCache)
 
 function useSampled(url, sample, cache) {
   const [tone, setTone] = useState(() => (url ? cache.get(url) || null : null))

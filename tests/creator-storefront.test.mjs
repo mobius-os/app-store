@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { communityCatalogItems, creatorPictureUrl, creatorStorefront } from '../domain.js'
+import { communityCatalogItems, creatorPictureUrl, creatorStorefront, officialStorefront } from '../domain.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const buildDir = join(here, '.build-creator-storefront')
@@ -98,6 +98,52 @@ test('creator navigation owns the full portfolio from search, filters, explores 
     await render('missing')
     assert.equal(doc.querySelectorAll('.st-creator-card').length, 0)
     assert.match(doc.body.textContent, /No published apps/)
+  } finally {
+    await act(async () => root.unmount()); Object.assign(globalThis, old); dom.window.close()
+  }
+})
+
+const official = (id, category, store = {}) => ({ id, repository: `mobius-os/app-${id}`, collection: 'official',
+  manifest: { id, name: id, version: '1.0.0', description: `${id} description`, store: { tagline: `${id} tagline`, category, ...store } } })
+
+test('the official page groups every verified Möbius app and leaves out anyone else using the name', () => {
+  const impostor = { ...item('fake'), publisher: { login: 'someone', handle: 'mobius-os' } }
+  const { items, groups } = officialStorefront([official('notes', 'productivity'), official('maps', 'travel'), official('cuberun', 'action'),
+    official('connect', 'developer'), official('latex', 'create'), official('odd', 'not-a-category'), impostor])
+  assert.equal(items.length, 6)
+  assert.ok(!items.some(entry => entry.id === 'fake'), 'the Official badge never covers an unverified app')
+  const byTitle = Object.fromEntries(groups.map(group => [group.title, group.items.map(entry => entry.id).sort()]))
+  assert.deepEqual(byTitle['Get things done'], ['notes'])
+  assert.deepEqual(byTitle['Make things'], ['latex'])
+  assert.deepEqual(byTitle['Run your Möbius'], ['connect'])
+  assert.equal(groups.flatMap(group => group.items).length, items.length, 'every app is in exactly one group')
+})
+
+test('mobius-os opens the official page, and other creators keep theirs', async () => {
+  const { catalog: { CatalogList } } = await modules()
+  const dom = new JSDOM('<div id="root"></div>')
+  const keys = ['window', 'document', 'IS_REACT_ACT_ENVIRONMENT']
+  const old = Object.fromEntries(keys.map(k => [k, globalThis[k]]))
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true })
+  const root = createRoot(dom.window.document.getElementById('root')); const picks = []; const routes = []
+  const list = [official('notes', 'productivity', { hero: 'a.webp' }), official('maps', 'travel', { hero: 'b.webp' }), item('tool')]
+  const render = name => act(async () => root.render(React.createElement(CatalogList, {
+    activeCollection: `dev:${name}`, view: 'browse', items: list, allItems: list, token: 'test', onPick: x => picks.push(x.id),
+    libraryRouteFor: id => id === 'maps' ? { itemId: id, category: 'update' } : null, onOpenLibraryRoute: route => routes.push(route.itemId),
+  })))
+  try {
+    await render('mobius-os')
+    const doc = dom.window.document
+    assert.equal(doc.querySelector('.st-official h1').textContent, 'Möbius')
+    assert.match(doc.querySelector('.st-official-badge').textContent, /Official/)
+    assert.equal(doc.querySelectorAll('.st-official-start').length, 2)
+    assert.equal(doc.querySelectorAll('.st-official-row').length, 2)
+    await act(async () => doc.querySelector('.st-official-row[aria-label="notes — open details"]').click())
+    await act(async () => [...doc.querySelectorAll('.st-official-row')].find(row => /maps/.test(row.textContent)).click())
+    assert.deepEqual([picks, routes], [['notes'], ['maps']], 'an app that needs attention goes to its Library row')
+    await render('maker')
+    assert.equal(doc.querySelector('.st-official'), null)
+    assert.equal(doc.querySelectorAll('.st-creator-card').length, 1)
   } finally {
     await act(async () => root.unmount()); Object.assign(globalThis, old); dom.window.close()
   }

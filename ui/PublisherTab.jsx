@@ -15,15 +15,18 @@ import {
   startedListingAgentRun,
   storeCategory,
   publishedAppView,
+  reviewLookDelay,
   savedListingSurvived,
   licenseName,
   listingLicensing,
   mobiusAccountStatus,
 } from '../domain.js'
 import { ListingChecklist, ListingEditor, OWNER_CHOICES } from './ListingEditor.jsx'
+import { DescriptionText } from './DescriptionText.jsx'
 import { LocalAppPage, LocalAppsList, PublishedAppPage, YourAppsList } from './PublishedApps.jsx'
 import { shareStatusLine } from '../private-sharing.js'
 import { SpotlightEditor } from './SpotlightEditor.jsx'
+import { useReviewFix } from './useReviewFix.js'
 
 // A GitHub release that does not follow on from the listing's previous
 // release: the platform refuses it until the publisher gives a reason.
@@ -94,6 +97,10 @@ export function publishedOverview(count) {
 function publicationRow(state, hosted) {
   const live = state?.status === 'live'
   const review = heldBackReview(state)
+  if (state?.freshness === 'current') {
+    const [label, tone] = review?.rejected ? ['Not approved', 'problem'] : review ? ['In review', 'pending'] : ['Live · Up to date', 'live']
+    return { label, tone, action: 'Edit listing', editListing: true }
+  }
   if (review?.rejected) return { label: 'Not approved', tone: 'problem', action: 'Fix' }
   if (review) return { label: 'In review', tone: 'pending', action: live ? 'Prepare update' : 'View' }
   if (hosted?.has_unpublished_changes) return { label: 'Draft changes', tone: 'pending', action: live ? 'Prepare update' : 'Prepare listing' }
@@ -171,6 +178,8 @@ export function PublisherTab({
   onRefreshPublicationStates,
   onOpenMobiusAccount,
   onNavigate,
+  // The outcome of the last publish has been seen.
+  onDismissPublication,
   catalog = [],
   spotlightFeed = null,
   token,
@@ -178,10 +187,14 @@ export function PublisherTab({
   onPublishSpotlight,
   onLoadReviews,
   onViewInStore,
+  onFixReview,
+  onReviewFixStatus,
   // Library owns which step is showing, so its Publish an app button and the
   // host Back gesture can move between them.
   view = 'home',
   onViewChange,
+  // { appId } opens that app's page; a new object asks again.
+  openRequest = null,
   // Share privately, where this Möbius supports it:
   // { available, sharesByAppId, onOpen(app) }.
   privateSharing = null,
@@ -211,6 +224,10 @@ export function PublisherTab({
   // The platform refused the last save's license change: { appId, commit, message }.
   const [licenseRefusal, setLicenseRefusal] = useState(null)
   const [editing, setEditing] = useState(false)
+  // { id } of the choice the publish step asked to change; a new object asks again.
+  const [partToChange, setPartToChange] = useState(null)
+  // Artwork that didn't load, so its place isn't left as an empty block.
+  const [brokenHero, setBrokenHero] = useState('')
   const [localRepositoryName, setLocalRepositoryName] = useState('')
   const [repository, setRepository] = useState('')
   const [commitSha, setCommitSha] = useState('')
@@ -250,7 +267,7 @@ export function PublisherTab({
   // never under the owner's cursor when an agent's part arrives.
   const [editorEpoch, setEditorEpoch] = useState(0)
   if (!previewGateRef.current) previewGateRef.current = createPublicationPreviewGate()
-  liveRef.current = { candidate, saving, imagePending }
+  liveRef.current = { candidate, saving, imagePending, publishingId }
   const agentActive = !!(agentRun?.active && candidate && agentRun.appId === candidate.id)
   const repositoryValid = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository.trim())
   const commitValid = /^[0-9a-fA-F]{40,64}$/.test(commitSha.trim())
@@ -274,6 +291,29 @@ export function PublisherTab({
   const published = publishedEntries(installed, publicationStates, publicationListings)
   useEffect(() => { onRefreshPublicationStates() }, [onRefreshPublicationStates])
   const openEntry = published.find((entry) => entry.app.id === openAppId) || null
+  // The published app's own page says how that version stands, in its banner.
+  const bannerFollows = view === 'app' && !!openEntry && openEntry.app.id === publication?.local_app_id
+    && !!publication.followed && publication.status === 'in_review'
+  const { fix: reviewFix, start: startReviewFix } = useReviewFix(openEntry?.app, openEntry?.state?.review, {
+    ask: onFixReview, status: onReviewFixStatus,
+  })
+  // While a version waits, Your apps follows it to the Store's decision.
+  const waiting = published.map(({ state }) => (state?.review?.status === 'in_review' ? state.review.commit_sha : ''))
+    .filter(Boolean).join()
+  useEffect(() => {
+    if (!waiting) return undefined
+    const since = Date.now()
+    let timer = null
+    let left = false
+    const look = () => {
+      timer = setTimeout(async () => {
+        if (window.mobius?.visible !== false) await onRefreshPublicationStates()
+        if (!left) look()
+      }, reviewLookDelay(Date.now() - since))
+    }
+    look()
+    return () => { left = true; clearTimeout(timer) }
+  }, [waiting, onRefreshPublicationStates])
   // Your apps that are not in the Store can be shared privately instead.
   const canSharePrivately = privateSharing?.available === true
   const publishedIds = new Set(published.map((entry) => entry.app.id))
@@ -288,14 +328,33 @@ export function PublisherTab({
   const publishDisabled = !confirmed || !localRepositoryValid || !!publishingId || !signedIn || !githubReady
   // Back to Your apps (the host Back gesture included) also leaves an open
   // listing review, unless it is mid-publish.
+  const mountedRef = useRef(false)
   useEffect(() => {
     if (view === 'home' && liveRef.current.candidate) closePreview()
     if (view === 'home') setOpenAppId(null)
+    // An outcome that arrived while this tab was closed is still news.
+    if (view === 'home' && mountedRef.current) leaveOutcome()
+    mountedRef.current = true
   }, [view])
+  useEffect(() => () => { mountedRef.current = false; leaveOutcome() }, [])
+  // A publish still running has not been seen yet.
+  function leaveOutcome() {
+    if (!liveRef.current.publishingId) onDismissPublication?.()
+  }
+  useEffect(() => {
+    if (!openRequest) return
+    if (liveRef.current.candidate) closePreview()
+    setOpenAppId(openRequest.appId)
+  }, [openRequest])
 
   async function publish() {
     const ok = await onPublishLocal?.(candidate.id, localRepositoryName.trim(), acceptedCommit)
-    if (ok) closePreview({ force: true })
+    // Library shows something else by now, and keeps it.
+    if (!ok || !mountedRef.current) return
+    closePreview({ force: true })
+    // Its page follows the review.
+    setOpenAppId(candidate.id)
+    setView('app')
   }
 
   const visibleApps = apps.filter((app) => {
@@ -336,6 +395,7 @@ export function PublisherTab({
     const requestId = previewGateRef.current.begin()
     reviewReturnRef.current = focusReturnOf(document.activeElement)
     onNavigate?.()
+    onDismissPublication?.()
     setCandidate(app)
     setReviewFocus({ destination: listingReview })
     setAgentRun(null)
@@ -441,6 +501,14 @@ export function PublisherTab({
   function viewAgent() {
     if (agentRun?.chatId) onOpenChat?.(agentRun.chatId)
   }
+
+  // Change on the publish step opens the editor at that choice.
+  function changePart(id) {
+    setConfirmed(false)
+    setEditing(true)
+    setPartToChange({ id })
+  }
+  useEffect(() => { if (partToChange) chooseInEditor(partToChange.id) }, [partToChange])
 
   // The Category and License rows lead to the editor's own pickers; the owner
   // chooses, never an agent.
@@ -619,6 +687,17 @@ export function PublisherTab({
   }
 
   const listing = preview?.listing
+  const hero = listing?.hero?.path ? assetUrl(preview, listing.hero.path) : ''
+  const heroShown = !!hero && hero !== brokenHero
+  // Sending the same version again would change nothing, so the publish step
+  // says that instead of offering it.
+  const sentState = published.find((entry) => entry.app.id === candidate?.id)?.state
+  const nothingNew = sentState?.freshness === 'current'
+  const sentReview = heldBackReview(sentState)
+  const publishNeeds = !signedIn ? 'Sign in to Möbius to publish.'
+    : !githubReady ? 'Connect GitHub to publish.'
+      : !localRepositoryValid ? 'Name the repository with letters, numbers, dots, dashes or underscores.'
+        : !confirmed ? 'Tick the box above to publish.' : ''
   // A ready listing carries this item only while Möbius couldn't check whether
   // the owner can be paid. The publish asks again before anything goes public.
   const uncheckedPayments = preview?.ready ? paymentsItem(preview) : null
@@ -633,7 +712,7 @@ export function PublisherTab({
       && licenseRefusal.commit === preview?.accepted_commit ? licenseRefusal.message : '',
   }
   const renderApp = (app) => {
-    const row = publicationRow(publicationStates[app.id], app.hosted_publication)
+    const row = publicationRow(published.find((entry) => entry.app.id === app.id)?.state, app.hosted_publication)
     return (
       <article className="st-publish-row" key={app.id}>
         <div className="st-publish-icon" aria-hidden="true">
@@ -649,7 +728,7 @@ export function PublisherTab({
         </div>
         <button type="button" className="st-publish-pill" aria-label={`${row.action} ${app.name}`} data-focus-return={`publish:${app.id}`}
                 disabled={!!publishingId || !signedIn || !githubReady}
-                onClick={() => prepare(app)}>
+                onClick={() => prepare(app, { editListing: row.editListing })}>
           {row.action}
         </button>
       </article>
@@ -685,10 +764,10 @@ export function PublisherTab({
         </section>
       ) : null}
 
-      {publication ? (
+      {publication && !bannerFollows ? (
         <div className="st-publish-result" role="status">
           <strong>{publication.name || 'Your app'} is {publication.status === 'live' ? 'live' : 'submitted'}</strong>
-          <span>{publication.status === 'live' ? 'The exact release is now available in Browse.' : 'It goes live once it’s approved. You’ll get a notification with the result.'}</span>
+          <span>{publication.status === 'live' ? 'Anyone can install it now.' : 'It becomes available once it’s approved. You’ll be notified when a decision is made.'}</span>
           {publication.revision_moved ? (
             <span className="st-publish-result-warning">The app changed after you reviewed it, so a newer version than the one you reviewed was {publication.status === 'live' ? 'published. Check the public listing.' : 'submitted.'}</span>
           ) : null}
@@ -696,6 +775,9 @@ export function PublisherTab({
             <a href={publication.repository_url || publication.github.url} target="_blank" rel="noopener noreferrer">Open source</a>
           ) : null}
         </div>
+      ) : null}
+      {publication?.revision_moved && bannerFollows ? (
+        <div className="st-notice is-warning" role="status">The app changed after you reviewed it, so a newer version than the one you reviewed was submitted.</div>
       ) : null}
       {publicationError ? <div className="st-notice is-warning" role="alert">{publicationError}</div> : null}
       {publicationStatesError ? (
@@ -739,8 +821,10 @@ export function PublisherTab({
       {candidate ? (
         <section className="st-listing-review" aria-label={`${candidate.name || 'App'} publishing review`}>
           <div className="st-listing-review-top">
-            <button type="button" className="st-back-btn" onClick={closePreview} disabled={!!publishingId}>Back</button>
-            <span>{!preview ? 'Accepted source only' : !preview.ready ? 'Not ready yet' : uncheckedPayments ? 'Payouts not checked' : 'Ready to publish'}</span>
+            <button type="button" className="st-back-btn" onClick={closePreview} disabled={!!publishingId}>
+              <ChevronLeft width="16" height="16" aria-hidden="true" />Back
+            </button>
+            <span>{!preview ? 'Accepted source only' : !preview.ready ? 'Not ready yet' : nothingNew ? 'Up to date' : uncheckedPayments ? 'Payouts not checked' : 'Ready to publish'}</span>
           </div>
           {!preview && !previewError ? (
             <div className="st-listing-loading" role="status">Preparing {candidate.name}…</div>
@@ -835,9 +919,8 @@ export function PublisherTab({
             </div>
           ) : (
             <div className="st-listing-ready-layout">
-              <div className="st-listing-hero">
-                {listing?.hero?.path ? <img src={assetUrl(preview, listing.hero.path)} alt="" /> : null}
-                <div className="st-listing-hero-shade" />
+              <div className="st-listing-hero" data-plain={!heroShown || undefined}>
+                {heroShown ? <><img src={hero} alt="" onError={() => setBrokenHero(hero)} /><div className="st-listing-hero-shade" /></> : null}
                 <div className="st-listing-hero-copy">
                   <img src={preview.icon_url} alt="" width="64" height="64" />
                   <h3 id="st-listing-review-title">{preview.name}</h3>
@@ -845,66 +928,82 @@ export function PublisherTab({
                 </div>
               </div>
               <aside className="st-listing-release-panel" aria-label="Release decision">
-                <div className="st-listing-release-copy">
-                  <h3>Publish this version</h3>
-                  <p>The accepted source and this listing become public together. Later edits stay private until you publish again.</p>
-                  <p>Check that the icon is distinctive and easy to recognize at this size.</p>
-                </div>
-                <label className="st-publish-field">
-                  <span>Public repository</span>
-                  <div className="st-publisher-repository-name">
-                    <span aria-hidden="true">{githubLogin}/</span>
-                    <input value={localRepositoryName} autoCapitalize="none" autoCorrect="off"
-                           onChange={(event) => setLocalRepositoryName(event.target.value)} disabled={!!publishingId} />
+                {nothingNew ? (
+                  <div className="st-listing-release-copy">
+                    <h3>Nothing new to publish</h3>
+                    <p>{sentReview?.rejected ? `${sentReview.title}, and the app hasn’t changed since. Change the app or its listing, then publish again.`
+                      : sentReview ? `${sentReview.title}, and the app hasn’t changed since.`
+                        : 'The Store already has this version. Change the app or its listing to publish again.'}</p>
                   </div>
-                </label>
-                {categoryEditable ? (
-                  <div>
-                    <div className="st-publish-license">
-                      <span>Category</span>
-                      <strong>{listingCategory?.title || 'None chosen'}</strong>
-                      <button type="button" className="st-link-btn" disabled={!!publishingId}
-                              onClick={() => { setConfirmed(false); setEditing(true) }}>
-                        {listingCategory ? 'Change category' : 'Choose category'}
-                      </button>
+                ) : (
+                  <>
+                    <div className="st-listing-release-copy">
+                      <h3>Publish this version</h3>
+                      <p>The accepted source and this listing become public together. Later edits stay private until you publish again.</p>
+                      <p>Check that the icon is distinctive and easy to recognize at this size.</p>
                     </div>
-                    {!listingCategory ? (
-                      <p className="st-edit-hint is-needed">Choose a category so people can find your app.</p>
-                    ) : null}
-                  </div>
-                ) : null}
-                {listing?.license ? (
-                  <div className="st-publish-license">
-                    <span>License</span>
-                    <strong>{licenseName(licensing, listing.license)}</strong>
-                    <button type="button" className="st-link-btn" disabled={!!publishingId}
-                            onClick={() => { setConfirmed(false); setEditing(true) }}>
-                      Change
+                    <label className="st-publish-field">
+                      <span>Public repository</span>
+                      <div className="st-publisher-repository-name">
+                        <span aria-hidden="true">{githubLogin}/</span>
+                        <input value={localRepositoryName} autoCapitalize="none" autoCorrect="off"
+                               onChange={(event) => setLocalRepositoryName(event.target.value)} disabled={!!publishingId} />
+                      </div>
+                    </label>
+                    <div className="st-publish-facts">
+                      {categoryEditable ? (
+                        <div>
+                          <div className="st-publish-license">
+                            <span>Category</span>
+                            <strong>{listingCategory?.title || 'None chosen'}</strong>
+                            <button type="button" className="st-link-btn" disabled={!!publishingId}
+                                    aria-label={listingCategory ? 'Change category' : undefined}
+                                    onClick={() => changePart('category')}>
+                              {listingCategory ? 'Change' : 'Choose category'}
+                            </button>
+                          </div>
+                          {!listingCategory ? (
+                            <p className="st-edit-hint is-needed">Choose a category so people can find your app.</p>
+                          ) : null}
+                        </div>
+                      ) : null}
+                      {listing?.license ? (
+                        <div className="st-publish-license">
+                          <span>License</span>
+                          <strong>{licenseName(licensing, listing.license)}</strong>
+                          <button type="button" className="st-link-btn" disabled={!!publishingId} aria-label="Change license"
+                                  onClick={() => changePart('license')}>
+                            Change
+                          </button>
+                        </div>
+                      ) : null}
+                      {uncheckedPayments ? (
+                        <div>
+                          <div className="st-publish-license">
+                            <span>{uncheckedPayments.label}</span>
+                            <strong>Not checked</strong>
+                            <button type="button" className="st-link-btn" aria-label={`${uncheckedPayments.label}: check again`}
+                                    aria-disabled={!!paymentsCheck?.checking || !!publishingId} aria-busy={!!paymentsCheck?.checking}
+                                    onClick={publishingId ? undefined : checkPaymentsAgain}>
+                              {paymentsCheck?.checking ? 'Checking…' : 'Check again'}
+                            </button>
+                          </div>
+                          <p className="st-edit-hint">We couldn’t check whether you can be paid. Publishing checks again first, and no new source goes public without a yes.</p>
+                          {paymentsCheck?.failed ? <p className="st-edit-hint is-needed" role="alert">This could not be checked just now. Try again in a moment.</p> : null}
+                        </div>
+                      ) : null}
+                    </div>
+                    <label className="st-publish-consent">
+                      <input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} />
+                      <span>I’ve reviewed this listing and want this exact source revision to become public.</span>
+                    </label>
+                    <button type="button" className="st-btn st-btn-primary" disabled={publishDisabled}
+                            aria-describedby={publishNeeds ? 'st-publish-needs' : undefined} onClick={publish}>
+                      {publishingId === candidate.id ? 'Publishing…' : 'Publish app'}
                     </button>
-                  </div>
-                ) : null}
-                {uncheckedPayments ? (
-                  <div>
-                    <div className="st-publish-license">
-                      <span>{uncheckedPayments.label}</span>
-                      <strong>Not checked</strong>
-                      <button type="button" className="st-link-btn" aria-label={`${uncheckedPayments.label}: check again`}
-                              aria-disabled={!!paymentsCheck?.checking || !!publishingId} aria-busy={!!paymentsCheck?.checking}
-                              onClick={publishingId ? undefined : checkPaymentsAgain}>
-                        {paymentsCheck?.checking ? 'Checking…' : 'Check again'}
-                      </button>
-                    </div>
-                    <p className="st-edit-hint">We couldn’t check whether you can be paid. Publishing checks again first, and no new source goes public without a yes.</p>
-                    {paymentsCheck?.failed ? <p className="st-edit-hint is-needed" role="alert">This could not be checked just now. Try again in a moment.</p> : null}
-                  </div>
-                ) : null}
-                <label className="st-publish-consent">
-                  <input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} />
-                  <span>I’ve reviewed this listing and want this exact source revision to become public.</span>
-                </label>
-                <button type="button" className="st-btn st-btn-primary" disabled={publishDisabled} onClick={publish}>
-                  {publishingId === candidate.id ? 'Publishing…' : 'Publish app'}
-                </button>
+                    {publishNeeds ? <p id="st-publish-needs" className="st-publish-needs">{publishNeeds}</p> : null}
+                  </>
+                )}
                 <div className="st-listing-revise">
                   <button type="button" className="st-btn st-btn-secondary"
                           disabled={!!publishingId} onClick={() => { setConfirmed(false); setEditing(true) }}>
@@ -919,15 +1018,17 @@ export function PublisherTab({
                 </div>
               </aside>
               <div className="st-listing-body">
-                <p>{listing?.description}</p>
-                <div className="st-listing-gallery" aria-label="App screenshots">
-                  {(listing?.screenshots || []).map((shot) => (
-                    <figure key={shot.src}>
-                      <img src={assetUrl(preview, shot.src)} alt={shot.alt} />
-                      {shot.label ? <figcaption>{shot.label}</figcaption> : null}
-                    </figure>
-                  ))}
-                </div>
+                <DescriptionText text={listing?.description} />
+                {listing?.screenshots?.length ? (
+                  <div className="st-listing-gallery" role="group" aria-label="App screenshots">
+                    {listing.screenshots.map((shot) => (
+                      <figure key={shot.src}>
+                        <img src={assetUrl(preview, shot.src)} alt={shot.alt} />
+                        {shot.label ? <figcaption>{shot.label}</figcaption> : null}
+                      </figure>
+                    ))}
+                  </div>
+                ) : null}
               </div>
             </div>
           )}
@@ -942,6 +1043,9 @@ export function PublisherTab({
           publishDisabled={!!publishingId || !signedIn || !githubReady}
           onLoadReviews={onLoadReviews}
           onViewInStore={onViewInStore}
+          reviewFix={reviewFix}
+          onFixReview={onFixReview ? startReviewFix : undefined}
+          onOpenChat={onOpenChat}
         />
       ) : view === 'app' && openLocal ? (
         <LocalAppPage

@@ -113,6 +113,41 @@ test('the install button waits for access, supports retry, and binds the checked
   }
 })
 
+test('an app this Möbius is too old for offers updating Möbius; one Möbius has outgrown offers nothing to press', async () => {
+  const { dom, restore } = useDom()
+  const { DetailView } = await bundleDetailView()
+  const doc = dom.window.document
+  const calls = []
+  const root = createRoot(doc.getElementById('root'))
+  const show = (props) => act(async () => root.render(React.createElement(DetailView, {
+    item: { ...item, manifest_url: undefined }, installed: [], onBack() {}, onInstall: () => calls.push('install'),
+    onRetryCapabilityReview: () => calls.push('retry'), onUpdateMobius: () => calls.push('mobius'), token: 't', ...props,
+  })))
+  const cta = () => doc.querySelector('.st-dh-acts .st-dbtn.is-primary')
+  const review = (code, error) => ({ status: 'error', preview: null, code, error })
+  try {
+    await show({ capabilityReview: review('needs_newer_mobius', 'Unknown capability `chat.draft.read`.') })
+    assert.equal(cta().textContent, 'Update Möbius')
+    assert.match(doc.querySelector('.st-dh .st-facts').textContent, /Needs a newer Möbius/)
+    assert.doesNotMatch(doc.body.textContent, /verify access|Unknown capability/)
+    await act(async () => cta().click())
+    await show({ capabilityReview: review('app_outdated', 'Manifest permission has been removed.') })
+    assert.equal(cta().disabled, true)
+    assert.match(doc.querySelector('.st-detail-note').textContent, /Its maker needs to update it/)
+    await act(async () => cta().click())
+    assert.deepEqual(calls, ['mobius'])
+
+    const manifest = { ...item.manifest, contributes: { actions: [{ id: 'save', title: 'Save it', in: ['message'], opens: 'x' }] } }
+    await show({ item: { ...item, manifest_url: undefined, manifest }, capabilityReview: { status: 'ready', preview: {
+      capability_digest: 'a'.repeat(64), capability_contract: {}, access_rows: [], installed_access_rows: [] } } })
+    assert.equal(cta().textContent, 'Add to Möbius', 'a missing extra never blocks the app')
+    assert.match(doc.querySelector('.st-missing').textContent, /“Save it” needs a newer Möbius\. Everything else works\./)
+  } finally {
+    await act(async () => root.unmount()); restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
 test('scheduled and broad access is summarized next to the install button and installs in one tap; first-open consent decides access', async () => {
   const { dom, restore } = useDom()
   const { DetailView } = await bundleDetailView()
@@ -154,7 +189,7 @@ test('the page names the maker beside the button and shows only real ratings and
   const doc = dom.window.document
   const root = createRoot(doc.getElementById('root'))
   const opened = []
-  const base = { ...item, manifest_url: undefined, manifest: { ...item.manifest, store: { category: 'create' } } }
+  const base = { ...item, manifest_url: undefined, repository: 'mobius-os/app-maps', manifest: { ...item.manifest, store: { category: 'create' } } }
   const props = { installed: [], onBack() {}, onInstall() {}, token: 't',
     onOpenDeveloper: developer => opened.push(['developer', developer]),
     onOpenCategory: category => opened.push(['category', category]) }

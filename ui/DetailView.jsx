@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Check, ChevronDown, ChevronLeft, ChevronRight, SavedFilledXs, SavedXs, Share, X } from '@openai/apps-sdk-ui/components/Icon'
 import { appLifecycleFor, busyLabelForAction, catalogCardDescription, catalogCategory, catalogKind, catalogPublisher, checkedInstallDigest, communityFeedbackOf, formatDownloadSize, storeCategory, hasAccessRows, isTrustedHost, MISSING_ACCESS_ROWS, recoveryNote, scheduleSummary, sourceAvailabilityStatus, shortDate, storeDisplayName } from '../domain.js'
-import { IconBox, installedIconUrl, useEdgeTone } from './IconBox.jsx'
+import { DescriptionText, descriptionBlocks } from './DescriptionText.jsx'
+import { IconBox, installedIconUrl } from './IconBox.jsx'
 import { CommunityFeedback, StarIcon } from './CommunityFeedback.jsx'
-import { StoreImage, artFocus, headerInkFor, headerInkOver, readableCopy, storeAssetUrls } from './StoreImage.jsx'
+import { StoreImage, artFocus, storeAssetUrls } from './StoreImage.jsx'
 import { SectionHead } from './StoreSections.jsx'
 import { progressStageFor } from './CatalogCard.jsx'
 import { LibraryStatus, libraryStatusAria } from './LibraryStatus.jsx'
@@ -15,6 +16,8 @@ import { fetchRecentChanges } from '../api.js'
 import { useSheetFocus } from './sheetFocus.js'
 import { SharedAccessRemoved } from './PrivateInvites.jsx'
 import { sharedByText } from '../private-sharing.js'
+import { APP_OUTDATED, INSTALL_MISMATCH_TEXT, MISMATCH_TITLE, NEEDS_NEWER_MOBIUS, UPDATE_MISMATCH_TEXT, mismatchCode, missingAdditions, missingInstalledAdditions } from '../compatibility.js'
+import { MissingAdditions } from './MissingAdditions.jsx'
 
 function setupMetaText(setup, storeInstalled) {
   if (setup.scope === 'system') {
@@ -40,19 +43,11 @@ function checkedAtText(value) {
   })
 }
 
-export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabilityReview, uninstalledApp, installed, updateChecks = {}, onBack, onInstall, installError, canRetryInstall, onUninstall, onOpenInstalled, onSetup, onRetryInstalled, busy, busyActionKind, libraryRoute, onOpenLibraryRoute, onCommunityFeedback, onCommunityWithdraw, onOpenMobiusAccount, canCommunityWithdraw = false, communityBusy = false, communityError = '', mobiusAccount = 'loading', token, installedUnavailable = false, setupCompletions = {}, systemSetupReady = false, actionsLoading = false, focusSection = '', related = null, onOpenRelated = null, onOpenDeveloper = null, onOpenCategory = null, saved = false, onToggleSaved = null, onShare = null, updateStage = null, update = null, onHeaderOver = null, shared = null, sourceRemoved = false }) {
+export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabilityReview, uninstalledApp, installed, updateChecks = {}, onBack, onInstall, installError, canRetryInstall, onUninstall, onOpenInstalled, onSetup, onRetryInstalled, busy, busyActionKind, libraryRoute, onOpenLibraryRoute, onCommunityFeedback, onCommunityWithdraw, onOpenMobiusAccount, canCommunityWithdraw = false, communityBusy = false, communityError = '', mobiusAccount = 'loading', token, installedUnavailable = false, setupCompletions = {}, systemSetupReady = false, actionsLoading = false, focusSection = '', related = null, onOpenRelated = null, onOpenDeveloper = null, onOpenCategory = null, saved = false, onToggleSaved = null, onShare = null, updateStage = null, update = null, shared = null, sourceRemoved = false, onUpdateMobius }) {
   // `shared`: an app someone shared privately, { fromLogin, access }.
   // `sourceRemoved`: its update check found the private source closed to
   // this owner.
   const [confirmWithdraw, setConfirmWithdraw] = useState(false)
-  // The Store header sits over the cover until the page scrolls under it.
-  const [coverInk, setCoverInk] = useState('page')
-  const [scrolled, setScrolled] = useState(false)
-  // The scrolled header keeps the cover's colour until the cover is gone.
-  const [coverTone, setCoverTone] = useState(null)
-  const [pastCover, setPastCover] = useState(false)
-  useEffect(() => { onHeaderOver?.(headerOverCover(coverInk, { scrolled, tone: pastCover ? null : coverTone })) }, [onHeaderOver, scrolled, coverInk, pastCover, coverTone])
-  useEffect(() => () => onHeaderOver?.(null), [onHeaderOver])
   // An app opened from another app's page starts at its own cover. A Back that
   // restores an earlier position does so after this.
   const scrollRef = useRef(null)
@@ -106,8 +101,14 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
   const checkedDigest = isFreshInstall ? checkedInstallDigest(capabilityReview) : null
   const checkingInstall = isFreshInstall && (!capabilityReview || capabilityReview.status === 'loading')
   const retryAccess = isFreshInstall && !checkingInstall && !checkedDigest
+  // Checking again cannot change what this Möbius has, so a mismatch offers the
+  // step that can: updating Möbius, or nothing while its maker has to act.
+  const mismatch = retryAccess && capabilityReview?.status === 'error' ? mismatchCode(capabilityReview.code) : null
+  const missing = checkedDigest ? missingAdditions(m, capabilityReview.preview.capability_contract)
+    : missingInstalledAdditions(capabilityReview?.preview, storeInstalled)
   const primaryActionDisabled =
     busy ||
+    mismatch === APP_OUTDATED ||
     lifecycle.actionKind === 'none' ||
     (lifecycle.actionKind === 'open' && !storeInstalled) ||
     (lifecycle.actionKind === 'retry' && !canRetryInstalled) ||
@@ -208,6 +209,8 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
   const openLabel = catalogKind(item) === 'games' ? 'Play' : 'Open'
   const primaryLabel = busy ? busyLabelForAction(busyActionKind || lifecycle.actionKind)
     : checkingInstall ? 'Checking access…'
+    : mismatch === NEEDS_NEWER_MOBIUS ? 'Update Möbius'
+    : mismatch ? 'Not available'
     : retryAccess ? 'Retry access check'
     : lifecycle.actionKind === 'retry' ? 'Retry'
     : storeInstalled ? openLabel
@@ -216,6 +219,7 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
   const runPrimary = () => {
     if (primaryActionDisabled) return
     if (lifecycle.actionKind === 'retry') { onRetryInstalled?.(); return }
+    if (mismatch) { onUpdateMobius?.(); return }
     if (retryAccess) { onRetryCapabilityReview?.(); return }
     if (storeInstalled) onOpenInstalled(storeInstalled.id)
     else if (checkedDigest) onInstall(item, { capabilityDigest: checkedDigest })
@@ -237,13 +241,9 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
   const moreApps = alsoBy || related?.similar || []
 
   return (
-    <div className="st-detail-v2" id="st-tabpanel" style={coverTone && !pastCover ? { '--bar-tone': coverTone } : undefined}>
-      <div className="st-scroll is-detail" ref={scrollRef} onScroll={(event) => {
-        if (event.target !== event.currentTarget) return
-        setScrolled(event.currentTarget.scrollTop > 4)
-        setPastCover(isPastCover(event.currentTarget))
-      }}>
-        <div className="st-cover-bar" data-ink={coverInk}>
+    <div className="st-detail-v2" id="st-tabpanel">
+      <div className="st-scroll is-detail" ref={scrollRef}>
+        <div className="st-cover-bar">
           <button type="button" className="st-backlink st-icon-btn" onClick={onBack} aria-label="Back">
             <ChevronLeft width={22} height={22} aria-hidden="true" />
           </button>
@@ -262,7 +262,7 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
           </span>
         </div>
         <AppCover key={`${item.id}:${listingHero}`} art={listingHero} item={reviewedItem}
-          iconItem={coverItem} hue={detailCategory?.color} token={token} onInk={setCoverInk} onTone={setCoverTone} />
+          iconItem={coverItem} hue={detailCategory?.color} token={token} />
         <header className="st-dh">
           <div className="st-dh-text">
             <h1 id="st-detail-name" className="st-dh-name" tabIndex={-1}>{storeDisplayName(m.name)}</h1>
@@ -296,6 +296,10 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
             ) : null}
           </div>
           {update ? <UpdateNote name={storeDisplayName(m.name)} {...update} /> : null}
+          {mismatch ? (
+            <p className="st-detail-note" role="alert">{INSTALL_MISMATCH_TEXT[mismatch]}</p>
+          ) : null}
+          <MissingAdditions titles={missing} onUpdateMobius={onUpdateMobius} />
           <p className="st-facts">
             {/* The maker comes first: anyone can publish, so who made it belongs beside the button. */}
             {shared ? <span className="st-dh-dev">{sharedByText(shared)}</span> : <span>By {onOpenDeveloper ? (
@@ -319,6 +323,7 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
                 app first opens, so the page does not repeat the list. */}
             {isFreshInstall ? (
               <span className="is-install-access" role="status">{checkingInstall ? 'Checking this app’s access before installing'
+                : mismatch ? MISMATCH_TITLE[mismatch]
                 : retryAccess ? (capabilityReview?.status === 'error' ? 'Couldn’t verify access. Nothing was installed.' : MISSING_ACCESS_ROWS)
                   : accessSummary}</span>
             ) : installedVer ? <span>Installed v{installedVer}</span> : null}
@@ -506,7 +511,7 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
               <div className="st-technical-body">
                 <div className="st-esm-note">
                   <div className="st-technical-summary-meta">{releaseSummary}</div>
-                  {sourceCheck?.available === null ? 'Source verification was unavailable on the last check.'
+                  {sourceCheck?.available === null ? UPDATE_MISMATCH_TEXT[sourceCheck.candidateRejected?.code] || 'Source verification was unavailable on the last check.'
                     : sourceCheck ? (sourceCheck.available ? 'An update was found.' : 'Your installed copy matches the latest release.')
                       : 'Source verification has not completed yet.'}
                   {installedRevision && <div className="st-esm-dep-list">Installed source revision: {installedRevision}</div>}
@@ -526,101 +531,29 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
   )
 }
 
-// Whether the page scrolled so far that no cover is left behind the header.
-export function isPastCover(scroller) {
-  const cover = scroller.querySelector('.st-cover')
-  return !cover || scroller.scrollTop > cover.offsetHeight * .72
-}
-
-// The text colour for one flat colour behind the header. A wash is close to the
-// page's own colour, so the page's text reads on it.
-const toneInk = (tone) => (tone?.startsWith('rgb(') ? headerInkFor([...tone.match(/\d+/g).map(Number), 255]) : 'page')
-
-// `data-over` on the Store header: the text colour that reads on what is behind
-// it, plus "bar" once the page scrolls under it, or when no text reads on the
-// art. The bar has the cover's own colour (`tone`), or the page's when the cover
-// is gone or has none.
-export function headerOverCover(ink, { scrolled, tone }) {
-  return ink !== 'solid' && !scrolled ? ink : `${toneInk(tone)} bar`
-}
-
 // How strongly an app's colour tints the page, light and dark, in percent.
 export const washTone = (hue, [light, dark]) => (
   `light-dark(color-mix(in srgb, ${hue} ${light}%, var(--bg)), color-mix(in srgb, ${hue} ${dark}%, var(--bg)))`)
 
 // The top of an app page, and of Library: the listing's own artwork fading into
 // the page, or, without any, the app's icon on a soft wash of its colour.
-// `onTone` reports the colour behind the header: the art's top edge, or the wash.
-// With `band` the art starts under the header and tabs, and its own edge colour
-// carries on behind them, so no text ever sits on the picture.
-export function AppCover({ art, item, iconItem, hue, wash = [20, 20], band = false, token, onInk, onTone }) {
+// Both start under the Store's own header, which keeps the page's colour.
+export function AppCover({ art, item, iconItem, hue, wash = [20, 20], token }) {
   const [state, setState] = useState(art ? 'loading' : 'icon')
   const onFailure = useCallback(() => setState('icon'), [])
-  // 'page': nothing but the page's own colours is behind the header.
-  const [src, setSrc] = useState('')
-  // The art stays hidden until its text colour is known, so the header is
-  // never white on a pale cover for a moment.
-  const [inkKnown, setInkKnown] = useState(false)
-  const coverRef = useRef(null)
-  // Only an edge colour that header text reads on can stand behind the header.
-  const edgeTone = useEdgeTone(state === 'ready' ? src : null)
-  const artTone = toneInk(edgeTone) === 'solid' ? null : edgeTone
-  useEffect(() => {
-    if (state !== 'ready') { onInk('page'); return undefined }
-    if (band) { onInk(toneInk(artTone)); return undefined }
-    let live = true
-    let observer
-    readableCopy(src).then((copy) => {
-      const cover = coverRef.current
-      if (!live || !cover) return
-      // --over is the header's height (theme.js). Without a header over it, the
-      // colour is only for the row of round buttons, 56px tall.
-      const choose = () => onInk(headerInkOver(cover.querySelector('.st-cover-art'), copy,
-        parseFloat(getComputedStyle(cover).getPropertyValue('--over')) || 56))
-      choose()
-      setInkKnown(true)
-      // Another size crops the art differently, so other colours sit up there.
-      observer = new ResizeObserver(choose)
-      observer.observe(cover)
-    })
-    return () => { live = false; observer?.disconnect() }
-  }, [state, src, onInk, band, artTone])
-  const washed = washTone(hue || 'var(--muted)', wash)
-  const tone = state === 'icon' ? washed : artTone
-  useEffect(() => { onTone?.(tone) }, [tone, onTone])
   if (state === 'icon') {
     return (
-      <div className="st-cover is-icon" style={{ '--wash': washed }} aria-hidden="true">
+      <div className="st-cover is-icon" style={{ '--wash': washTone(hue || 'var(--muted)', wash) }} aria-hidden="true">
         <IconBox item={iconItem} size="cover" token={token} />
       </div>
     )
   }
   return (
-    <div className="st-cover is-art" ref={coverRef} data-state={state} data-ink-known={inkKnown || (band && state === 'ready') || undefined}
-      style={{ '--focus': artFocus(art), '--band': (band && artTone) || undefined }} aria-hidden="true">
+    <div className="st-cover is-art" data-state={state} style={{ '--focus': artFocus(art) }} aria-hidden="true">
       <StoreImage item={item} token={token} path={art} className="st-cover-art" loading="eager"
-        onLoad={(event) => { setSrc(event.currentTarget.currentSrc || event.currentTarget.src); setState('ready') }} onFailure={onFailure} />
+        onLoad={() => setState('ready')} onFailure={onFailure} />
     </div>
   )
-}
-
-// Makers write listings with blank lines between paragraphs and "- " lists.
-export function descriptionBlocks(text) {
-  const blocks = []
-  for (const part of String(text || '').trim().split(/\n\s*\n/)) {
-    let prose = []
-    let list = null
-    const flush = () => { if (prose.length) blocks.push({ text: prose.join(' ') }); prose = [] }
-    for (const line of part.split('\n').map(value => value.trim()).filter(Boolean)) {
-      const bullet = /^[-*•]\s+(.+)$/.exec(line)
-      if (!bullet) { list = null; prose.push(line); continue }
-      flush()
-      if (!list) { list = []; blocks.push({ list }) }
-      list.push(bullet[1])
-    }
-    flush()
-  }
-  return blocks
 }
 
 const LONG_DESCRIPTION = 280
@@ -634,13 +567,8 @@ function AppDescription({ text }) {
   const lead = blocks[0]?.text || blocks[0]?.list?.join(' ')
   return (
     <div className="st-detail-desc-wrap">
-      {long && !open ? <p id="st-detail-desc" className="st-detail-desc is-folded">{lead}</p> : (
-        <div id="st-detail-desc" className="st-detail-desc">
-          {blocks.map((block, index) => block.list
-            ? <ul key={index}>{block.list.map((entry, n) => <li key={n}>{entry}</li>)}</ul>
-            : <p key={index} className={blocks[index + 1]?.list && block.text.length <= 60 ? 'is-label' : undefined}>{block.text}</p>)}
-        </div>
-      )}
+      {long && !open ? <p id="st-detail-desc" className="st-detail-desc is-folded">{lead}</p>
+        : <DescriptionText id="st-detail-desc" text={text} />}
       {long ? (
         <button type="button" className="st-see st-detail-more" aria-controls="st-detail-desc"
           aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? 'Less' : 'More'}</button>

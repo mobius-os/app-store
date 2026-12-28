@@ -3,6 +3,7 @@ import { STORE_SELF } from '../constants.js'
 import { createConflictResolverChat, fetchReleaseNotes, fetchUpdateCheck, installApp, loadUpdateCandidatePreview } from '../api.js'
 import { accessRowsUnchanged, capabilityDiffNeedsReview, hasAccessRows, historyRestartOf, MISSING_ACCESS_ROWS } from '../domain.js'
 import { HISTORY_RESTART_CODE } from '../update-batch.js'
+import { NEEDS_NEWER_MOBIUS, mismatchCode } from '../compatibility.js'
 
 // The Store's own update. The store is bootstrapped separately from its
 // catalog grid, so it checks for its OWN updates here: preview the published
@@ -17,6 +18,8 @@ import { HISTORY_RESTART_CODE } from '../update-batch.js'
 export function useSelfUpdate({ appId, token, libraryUpdates = null, readLibraryNotes = false, fixing = false, onFixing, onCheck }) {
   const [review, setReview] = useState(null)
   const [reviewLoading, setReviewLoading] = useState(true)
+  // Why this Möbius cannot run the new version, when that is what stopped the preview.
+  const [previewRefusal, setPreviewRefusal] = useState(null)
   const [updateCheck, setUpdateCheck] = useState(null)
   const [initialCheckSettled, setInitialCheckSettled] = useState(false)
   const [phase, setPhase] = useState('idle')   // idle | updating | resolving | done | error
@@ -53,7 +56,8 @@ export function useSelfUpdate({ appId, token, libraryUpdates = null, readLibrary
           })
         }
       })
-      .catch(() => {})   // a failed preview never blocks the grid
+      // A failed preview never blocks the grid.
+      .catch(error => { if (!cancelled) setPreviewRefusal(mismatchCode(error?.code)) })
       .finally(() => { if (!cancelled) setReviewLoading(false) })
     recheck(() => cancelled)
       .finally(() => { if (!cancelled) setInitialCheckSettled(true) })
@@ -113,7 +117,11 @@ export function useSelfUpdate({ appId, token, libraryUpdates = null, readLibrary
         : undefined
   // The publisher started the Store's code over: only an explicit yes installs it.
   const historyRestart = historyRestartOf(review?.candidate?.history_restart)
-  const kind = phase === 'done' ? 'done' : needsResolution ? 'conflict' : hasUpdate ? 'update' : null
+  // A newer Möbius finds the mismatch while checking and offers no update; an
+  // older one offers it, and only the preview is refused.
+  const refusal = mismatchCode(updateCheck?.candidateRejected?.code) || previewRefusal
+  const waitsForMobius = updateCheck?.candidateRejected?.code === NEEDS_NEWER_MOBIUS
+  const kind = phase === 'done' ? 'done' : needsResolution ? 'conflict' : hasUpdate || waitsForMobius ? 'update' : null
 
   // Möbius fits the update around the owner's own changes in the background.
   const resolve = async () => {
@@ -134,7 +142,9 @@ export function useSelfUpdate({ appId, token, libraryUpdates = null, readLibrary
     try {
       const candidate = await loadUpdateCandidatePreview(appId, STORE_SELF.manifest_url, token)
       setReview({ status: 'ready', preview: candidate.capability_preview, candidate, error: '' })
-    } catch {
+      setPreviewRefusal(null)
+    } catch (error) {
+      setPreviewRefusal(mismatchCode(error?.code))
       // The update remains visible, but can’t be confirmed without a preview.
     } finally {
       setReviewLoading(false)
@@ -199,7 +209,7 @@ export function useSelfUpdate({ appId, token, libraryUpdates = null, readLibrary
     // than the newest published release.
     releaseName: needsResolution ? updateCheck.upstreamVersion : releaseName,
     initialCheckSettled, accessChange, historyRestart,
-    accessRowsMissing, reviewLoading, reviewUnavailable, retryReview,
+    accessRowsMissing, reviewLoading, reviewUnavailable, refusal, retryReview,
     // Counted with the other Library updates while it still needs a tap.
     pending: kind === 'update' || kind === 'conflict', current: phase === 'done' || updateCheck?.available === false,
     notes: notesKey && notes.key === notesKey ? notes : {
@@ -233,7 +243,7 @@ export function selfUpdateEntry(self, appId, step) {
   if (self.phase === 'error') return { ...entry, status: 'failed', error: self.msg, retryable: true }
   if (self.reviewLoading) return { ...entry, status: 'checking' }
   if (self.reviewUnavailable || self.accessRowsMissing) {
-    return { ...entry, status: 'failed', error: self.accessRowsMissing ? MISSING_ACCESS_ROWS : 'The update could not be checked.', retryable: true }
+    return { ...entry, status: 'failed', error: self.accessRowsMissing ? MISSING_ACCESS_ROWS : 'The update could not be checked.', errorCode: self.refusal, retryable: true }
   }
   if (self.historyRestart && !step.newHistory) return { ...entry, status: 'history_restart', historyRestart: self.historyRestart }
   return { ...entry, status: step.confirmed ? 'queued' : 'ready' }

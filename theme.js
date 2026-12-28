@@ -111,8 +111,8 @@ export const CSS = `
   background: var(--bg);
 }
 /* No line under the header: the page fades out beneath it as it scrolls. */
-.st-header:not([data-over]) { position: relative; z-index: 5; }
-.st-header:not([data-over])::after {
+.st-header { position: relative; z-index: 5; }
+.st-header::after {
   content: ""; position: absolute; inset: 100% 0 auto; height: 14px; pointer-events: none;
   background: linear-gradient(var(--bg), transparent);
 }
@@ -1160,28 +1160,35 @@ export const CSS = `
 .st-listing-agent { justify-self: start; margin-top: 8px; }
 .st-listing-review > .st-listing-agent { margin: 0 22px 18px; }
 .st-listing-incomplete span { font-size: var(--t-small); line-height: 1.45; }
-.st-listing-hero { grid-area: hero; position: relative; min-height: clamp(280px, 46vw, 420px); overflow: hidden; background: var(--bg); border-right: 1px solid var(--border); }
+.st-listing-hero { grid-area: hero; position: relative; min-height: clamp(280px, 46vw, 420px); overflow: hidden; background: var(--bg); }
+/* Without artwork the name is a plain heading, not a caption over a picture. */
+.st-listing-hero[data-plain] { min-height: 0; padding: 22px 22px 0; background: none; }
 .st-listing-hero > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .st-listing-hero-shade { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(4, 6, 8, .88) 0%, rgba(4, 6, 8, .45) 48%, rgba(4, 6, 8, .05) 82%); }
 .st-listing-hero-copy { position: absolute; z-index: 1; left: clamp(18px, 5vw, 48px); bottom: clamp(22px, 5vw, 48px); max-width: min(420px, 72%); color: white; }
 .st-listing-hero-copy > img { width: 58px; height: 58px; margin-bottom: 14px; border-radius: 16px; object-fit: cover; box-shadow: 0 12px 30px #0007; }
 .st-listing-hero-copy h3 { margin: 5px 0 7px; font: 700 var(--t-display)/1.05 var(--font); letter-spacing: -.035em; }
 .st-listing-hero-copy p { margin: 0; max-width: 32ch; font-size: var(--t-body); line-height: 1.35; color: rgba(255,255,255,.82); }
-.st-listing-body { grid-area: body; min-width: 0; padding: 22px; border-right: 1px solid var(--border); }
-.st-listing-body > p { max-width: 64ch; margin: 0 0 18px; color: var(--muted); font-size: var(--t-small); line-height: 1.6; }
-.st-listing-gallery { display: grid; grid-auto-flow: column; grid-auto-columns: min(82%, 640px); gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; }
-.st-listing-gallery::-webkit-scrollbar { display: none; }
-.st-listing-gallery figure { margin: 0; scroll-snap-align: start; overflow: hidden; border: 1px solid var(--border); border-radius: 16px; background: var(--bg); }
-.st-listing-gallery img { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; }
-.st-listing-gallery figcaption { padding: 9px 11px; color: var(--muted); font-size: var(--t-small); }
+.st-listing-hero[data-plain] > .st-listing-hero-copy { position: static; max-width: none; color: var(--text); }
+.st-listing-hero[data-plain] > .st-listing-hero-copy > img { box-shadow: none; }
+.st-listing-hero[data-plain] > .st-listing-hero-copy p { color: var(--muted); }
+.st-listing-body { grid-area: body; min-width: 0; padding: 22px; }
+/* Every screenshot whole and in its own shape, so the owner sees what goes public. */
+.st-listing-gallery { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px; }
+.st-listing-gallery figure { margin: 0; max-width: 100%; }
+.st-listing-gallery img { display: block; box-sizing: border-box; width: auto; max-width: 100%; height: auto; max-height: 320px; border: 1px solid var(--border); border-radius: 12px; }
+.st-listing-gallery figcaption { contain: inline-size; padding: 8px 2px 0; color: var(--muted); font-size: var(--t-small); }
 .st-listing-ready-layout {
   display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(280px, .75fr);
-  grid-template-areas: "hero release" "body release"; align-items: start;
+  border-top: 1px solid var(--border); grid-template-rows: auto 1fr; grid-template-areas: "hero release" "body release";
 }
-.st-listing-release-panel { grid-area: release; position: sticky; top: 0; display: grid; gap: 20px; padding: 24px; }
+.st-listing-release-panel { grid-area: release; display: grid; align-content: start; gap: 20px; padding: 24px; border-left: 1px solid var(--border); }
+.st-listing-release-panel > * { min-width: 0; }
 .st-listing-release-copy h3 { margin: 0 0 7px; font: 700 var(--t-heading)/1.25 var(--font); letter-spacing: -.02em; }
 .st-listing-release-copy p { margin: 0; color: var(--muted); font-size: var(--t-small); line-height: 1.55; }
-.st-listing-revise { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 4px; border-top: 1px solid var(--border); }
+.st-listing-release-copy p + p { margin-top: 8px; }
+.st-listing-revise { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 20px; border-top: 1px solid var(--border); }
+.st-publish-needs { margin: -10px 0 0; color: var(--muted); font-size: var(--t-small); line-height: 1.45; }
 .st-listing-work { display: grid; gap: 20px; padding: 4px 18px 22px; }
 .st-listing-work > .st-listing-agent { margin: 0; }
 
@@ -1320,9 +1327,6 @@ export const CSS = `
 .st-edit-hint.is-needed { color: var(--text); font-weight: 600; }
 .st-license-refusal { display: grid; gap: 4px; margin-top: 8px; }
 .st-edit-license .st-edit-hint { overflow-wrap: anywhere; }
-.st-publish-license { display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: var(--t-small); }
-.st-publish-license > span { color: var(--muted); font-size: var(--t-small); font-weight: 600; }
-.st-publish-license > strong { flex: 1 1 auto; color: var(--text); font-weight: 600; }
 @media (prefers-reduced-motion: reduce) { .st-license-option { transition: none; } }
 
 @media (hover: hover) {
@@ -1346,10 +1350,13 @@ export const CSS = `
   .st-publish-list { grid-template-columns: 1fr; }
   .st-publish-row { grid-template-columns: auto minmax(0, 1fr); }
   .st-publish-row > .st-btn { grid-column: 1 / -1; }
-  .st-listing-ready-layout { grid-template-columns: 1fr; grid-template-areas: "hero" "release" "body"; }
-  .st-listing-hero { min-height: 280px; border-right: 0; border-bottom: 1px solid var(--border); }
-  .st-listing-body { padding: 18px 16px; border-top: 1px solid var(--border); border-right: 0; }
-  .st-listing-release-panel { position: static; gap: 16px; padding: 20px 16px; }
+  .st-listing-ready-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-template-areas: "hero" "release" "body"; }
+  .st-listing-hero { min-height: 280px; }
+  .st-listing-hero[data-plain] { padding: 20px 16px; }
+  .st-listing-body { padding: 20px 16px; border-top: 1px solid var(--border); }
+  .st-listing-release-panel { gap: 16px; padding: 20px 16px; border-left: 0; border-top: 1px solid var(--border); }
+  .st-listing-gallery { gap: 12px; }
+  .st-listing-gallery img { max-height: 240px; }
   .st-listing-hero-copy { max-width: 82%; }
   .st-listing-hero-shade { background: linear-gradient(0deg, rgba(4, 6, 8, .9) 0%, rgba(4, 6, 8, .15) 88%); }
 }
@@ -1612,7 +1619,7 @@ export const CSS = `
   .st-card.is-compact .st-icon-wrap, .st-card.is-list .st-icon-wrap { width: 52px; height: 52px; }
 }
 
-/* Publish tab: your published apps, one app page, and the agent check. */
+/* Publish tab: your published apps and one app page. */
 .st-publish-heading .st-back-btn { margin-bottom: 10px; }
 .st-mine-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
 /* Rows match Library's: no box, no dividers, one action. */
@@ -1639,7 +1646,29 @@ export const CSS = `
 .st-mine-head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-top: 8px; }
 .st-mine-title { display: flex; flex-direction: column; gap: 4px; margin-right: auto; }
 .st-mine-title h2 { margin: 0; font: 700 var(--t-heading)/1.25 var(--font); letter-spacing: -.02em; }
-.st-mine-review-state { margin: 14px 0 0; overflow-wrap: anywhere; white-space: pre-line; }
+.st-review {
+  --st-review-tone: var(--accent);
+  display: grid; gap: 12px; margin-top: 14px; padding: 16px; border-radius: 16px;
+  background: var(--surface); border: 1px solid var(--border);
+}
+.st-review.is-live { --st-review-tone: var(--green); }
+.st-review.is-rejected { --st-review-tone: var(--st-warning); }
+.st-review [role="status"] { display: grid; gap: 4px; }
+.st-review [role="status"] strong { overflow-wrap: anywhere; }
+.st-review span { color: var(--muted); font-size: var(--t-small); line-height: 1.45; }
+.st-review a { width: fit-content; min-height: 44px; display: inline-flex; align-items: center; margin: -8px 0; color: var(--text); font-size: var(--t-small); font-weight: 600; }
+.st-review-reason { display: grid; gap: 6px; }
+.st-review-reason p { margin: 0; max-width: 75ch; font-size: var(--t-small); line-height: 1.5; overflow-wrap: anywhere; white-space: pre-line; }
+.st-review-reason p.is-short { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.st-review-reason .st-link-btn { min-height: 44px; margin: -8px 0; }
+.st-review-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 0; padding: 0; list-style: none; }
+.st-review-steps li { padding-top: 8px; border-top: 4px solid var(--border); color: var(--muted); font-size: var(--t-micro); }
+.st-review-steps li.is-done, .st-review-steps li.is-now { border-top-color: var(--st-review-tone); }
+.st-review-steps li[aria-current] { color: var(--text); font-weight: 600; }
+.st-review-steps li.is-now { animation: st-review-now 1.6s ease-in-out infinite; }
+@keyframes st-review-now { 50% { border-top-color: color-mix(in srgb, var(--st-review-tone) 35%, var(--border)); } }
+@media (prefers-reduced-motion: reduce) { .st-review-steps li.is-now { animation: none; } }
+.st-review-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
 .st-mine-release { display: flex; flex-wrap: wrap; gap: 16px 40px; margin: 18px 0 0; padding: 16px 0; border-bottom: 1px solid var(--border); }
 .st-mine-release > div { display: flex; flex-direction: column; gap: 4px; min-width: 140px; }
 .st-mine-release dt { color: var(--muted); font-size: var(--t-small); }
@@ -1763,9 +1792,13 @@ export const CSS = `
 .st-license-badge { padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--st-tint) 14%, transparent); color: var(--st-link); font: 600 var(--t-micro)/1.5 var(--font); }
 .st-license-summary { color: var(--muted); font: 400 var(--t-small)/1.45 var(--font); }
 .st-edit-hint.is-needed { color: var(--text); font-weight: 600; }
-.st-publish-license { display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: var(--t-small); }
+.st-publish-facts { border-block: 1px solid var(--border); }
+.st-publish-facts:empty { display: none; }
+.st-publish-facts > * + * { border-top: 1px solid var(--border); }
+.st-publish-facts .st-edit-hint { margin: 0 0 12px; }
+.st-publish-license { display: grid; grid-template-columns: 76px minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 48px; font-size: var(--t-small); }
 .st-publish-license > span { color: var(--muted); font-size: var(--t-small); font-weight: 600; }
-.st-publish-license > strong { flex: 1 1 auto; color: var(--text); font-weight: 600; }
+.st-publish-license > strong { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: reduce) { .st-license-option { transition: none; } }
 
 /* Phone Library rows: the actions sit under the text, so names, descriptions
@@ -1829,12 +1862,12 @@ export const CSS = `
 .st-title-row { grid-template-columns: auto minmax(0, 1fr) clamp(176px, 26%, 300px); grid-template-areas: "brand tabs tools"; gap: 0 clamp(8px, 2vw, 22px); }
 .st-header-tools { grid-area: tools; display: flex; align-items: center; gap: 12px; justify-content: flex-end; min-width: 0; }
 /* The search field is a round pill, the same tint as the round buttons on app
-   pages. A cover behind the header sets --st-field and --st-field-ring. */
+   pages. */
 .st-searchbox {
   display: flex; align-items: center; gap: 8px; flex: 0 1 300px; min-width: 0; height: 44px;
   border: 0; border-radius: 999px;
-  background: var(--st-field, color-mix(in srgb, var(--text) 9%, transparent)); color: var(--muted); cursor: text;
-  box-shadow: inset 0 0 0 1px var(--st-field-ring, transparent); transition: box-shadow .15s;
+  background: color-mix(in srgb, var(--text) 9%, transparent); color: var(--muted); cursor: text;
+  box-shadow: inset 0 0 0 1px transparent; transition: box-shadow .15s;
 }
 .st-search-label {
   display: flex; align-items: center; align-self: stretch; gap: 10px; flex: 1; min-width: 0; padding-inline-start: 16px;
@@ -2071,6 +2104,7 @@ export const CSS = `
 .st-dh-category:hover { color: var(--st-link); }
 .st-dh-dev { display: block; margin-top: 4px; padding: 0; min-height: 30px; border: 0; background: none; color: var(--st-link); font: 600 var(--t-body) var(--font); text-align: left; cursor: pointer; }
 button.st-dh-dev:hover { text-decoration: underline; }
+span.st-dh-dev { cursor: default; }
 .st-dh-sub { margin: 2px 0 0; color: var(--muted); font-size: var(--t-body); line-height: 1.5; }
 .st-dh-acts { display: flex; align-items: center; gap: 10px; margin-top: 13px; }
 .st-dbtn {
@@ -2331,6 +2365,72 @@ button.st-dh-dev:hover { text-decoration: underline; }
 }
 @media (prefers-reduced-motion: reduce) { .st-creator-card-art { transition: none; } }
 
+/* Möbius's own page: a violet cover that fades into the page, floating its app
+   icons around the logo, then plain rows in groups. */
+.st-root { --st-official-wash: color-mix(in srgb, var(--accent) 20%, var(--bg)); }
+.st-lnav[data-cover] { border-bottom-color: transparent; background: var(--st-official-wash); }
+.st-scroll:has(> * .st-official-cover) { padding-top: 0; }
+.st-official { padding-bottom: 24px; }
+.st-official-cover { position: relative; left: 50%; width: calc(100vw + 2px); height: 370px; transform: translateX(-50%); overflow: hidden; background: linear-gradient(var(--st-official-wash), var(--bg) 96%); }
+.st-official-sky { position: absolute; inset: 0 0 48px; max-width: 1240px; margin: 0 auto; }
+.st-official-float { position: absolute; left: var(--x); top: var(--y); width: var(--size); height: var(--size); translate: -50% -50%; }
+.st-official-float > .st-icon-wrap { width: 100%; height: 100%; margin: 0; border: 0; background: none; box-shadow: none; animation: none; }
+.st-official-float > .st-icon-wrap .st-icon-img { width: 100%; height: 100%; }
+.st-official-float > .st-icon-wrap--letter { visibility: hidden; }
+.st-official-mark { position: absolute; left: 50%; top: 49%; width: 216px; height: 216px; translate: -50% -50%; object-fit: contain; }
+@media (prefers-reduced-motion: no-preference) {
+  .st-official-float { animation: st-official-drift 7s ease-in-out infinite alternate; }
+  .st-official-float:nth-child(3n) { animation-duration: 9s; animation-delay: -3s; }
+  .st-official-float:nth-child(3n + 1) { animation-duration: 8s; animation-delay: -5s; }
+  @keyframes st-official-drift { from { transform: translateY(-4px); } to { transform: translateY(5px); } }
+}
+.st-official-head { position: relative; display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; }
+.st-official-name { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.st-official-head h1 { margin: 0; font: 700 var(--t-display)/1.05 var(--font); letter-spacing: -.035em; }
+.st-official-head p { margin: 12px 0 0; font-size: var(--t-body); line-height: 1.5; }
+.st-official-badge { display: inline-flex; align-items: center; gap: 5px; min-height: 28px; padding: 0 11px 0 8px; border-radius: 999px; background: var(--text); color: var(--bg); font: 600 var(--t-small)/1 var(--font); }
+.st-official-group { margin-top: 40px; }
+.st-official-group h2 { margin: 0 0 14px; font: 700 var(--t-heading)/1.25 var(--font); letter-spacing: -.02em; }
+.st-official :is(.st-official-rows, .st-official-starts) { display: grid; margin: 0; padding: 0; list-style: none; }
+.st-official-rows { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 28px; }
+.st-official-starts { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; }
+.st-official li { min-width: 0; }
+.st-official-start, .st-official-row { display: block; width: 100%; padding: 0; border: 0; border-radius: 14px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.st-official-row { width: calc(100% + 16px); margin: 0 -8px; padding: 8px; border-radius: 16px; }
+.st-official-art { display: block; overflow: hidden; aspect-ratio: 16 / 10; margin-bottom: 12px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface-2); }
+.st-official-art img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 72% 50%; transition: transform .2s; }
+.st-official-app { display: flex; align-items: center; gap: 14px; min-height: 56px; }
+.st-official-start .st-official-app { align-items: flex-start; gap: 12px; }
+.st-official-app > .st-icon-slot { flex: none; margin: 0; }
+.st-official-app .st-icon-wrap { width: 56px; height: 56px; border-radius: 13px; }
+.st-official-start .st-icon-wrap { width: 40px; height: 40px; border-radius: 10px; }
+.st-official-copy { display: block; min-width: 0; }
+.st-official-copy > strong { display: block; font-size: var(--t-body); font-weight: 600; line-height: 1.35; }
+.st-official-copy > strong + span { display: -webkit-box; margin-top: 2px; overflow: hidden; color: var(--muted); font-size: var(--t-small); line-height: 1.4; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.st-official button:focus-visible, .st-official a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+@media (hover: hover) { .st-official-row:hover { background: var(--surface); } .st-official-start:hover .st-official-art img { transform: scale(1.025); } }
+@media (prefers-reduced-motion: reduce) { .st-official-art img { transition: none; } }
+@media (max-width: 680px) {
+  .st-official-cover { height: 290px; }
+  .st-official-sky { bottom: 28px; }
+  .st-official-mark { width: 148px; height: 148px; }
+  .st-official-float { width: var(--phone-size, 60px); height: var(--phone-size, 60px); left: var(--px); top: var(--py); }
+  .st-official-float:nth-child(1) { --px: 17%; --py: 20%; }
+  .st-official-float:nth-child(2) { --px: 83%; --py: 20%; }
+  .st-official-float:nth-child(3) { --px: 14%; --py: 60%; --phone-size: 54px; }
+  .st-official-float:nth-child(4) { --px: 86%; --py: 60%; --phone-size: 54px; }
+  .st-official-float:nth-child(5) { --px: 37%; --py: 9%; --phone-size: 40px; }
+  .st-official-float:nth-child(6) { --px: 63%; --py: 9%; --phone-size: 40px; }
+  .st-official-float:nth-child(7) { --px: 33%; --py: 91%; --phone-size: 42px; }
+  .st-official-float:nth-child(8) { --px: 67%; --py: 91%; --phone-size: 42px; }
+  .st-official-float:nth-child(n + 9) { display: none; }
+  .st-official-head { flex-direction: column; align-items: flex-start; gap: 16px; }
+  .st-official-group { margin-top: 32px; }
+  .st-official-rows { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .st-official .st-official-starts { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 78%; gap: 14px; margin-inline: -16px; padding-inline: 16px; overflow-x: auto; overscroll-behavior-x: contain; scroll-padding-inline: 16px; scroll-snap-type: x mandatory; scrollbar-width: none; }
+  .st-official-starts > li { scroll-snap-align: start; }
+}
+
 /* Row hover: rows only have a divider above them, so hover is a
    soft rounded highlight behind the whole row rather than a coloured line,
    and the first row of a list highlights like every other. Shelves get a
@@ -2349,7 +2449,7 @@ button.st-dh-dev:hover { text-decoration: underline; }
 /* ===== Library as tabs =====================================================
    A plain text tab strip between the Store header and the page, one focused
    page per tab. It is not part of what scrolls or changes, so it stays put
-   whichever page is open; covers run up behind it (see --over). */
+   whichever page is open. */
 .st-upload-btn {
   display: inline-flex; align-items: center; gap: 8px; flex: none; height: 40px; padding: 0 16px 0 12px;
   border: 0; border-radius: 999px; background: var(--st-primary); color: var(--st-on-primary);
@@ -2365,9 +2465,10 @@ button.st-dh-dev:hover { text-decoration: underline; }
   width: min(100%, calc(var(--st-rail) + 32px)); margin-inline: auto;
   padding-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right)); background: var(--bg);
 }
-/* The page fades out under the strip as it scrolls, like under the header. */
+/* The page fades out under the strip as it scrolls, like under the header. The
+   cover is as wide as the window, so the fade is too. */
 .st-libtabs-frame::after {
-  content: ""; position: absolute; inset: 100% 0 auto; height: 14px; pointer-events: none;
+  content: ""; position: absolute; top: 100%; left: 50%; width: 100vw; margin-left: -50vw; height: 14px; pointer-events: none;
   background: linear-gradient(var(--bg), transparent);
 }
 .st-libtabs-frame ~ .st-scroll { padding-top: 14px; }
@@ -2912,34 +3013,15 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
 .st-scroll.is-detail { --st-gutter: max(16px, env(safe-area-inset-left), env(safe-area-inset-right)); padding: 0 0 max(48px, env(safe-area-inset-bottom)); }
 .st-scroll.is-detail > * { width: calc(100% - 2 * var(--st-gutter)); margin-inline: auto; }
 .st-scroll.is-detail > .st-cover { width: 100%; max-width: none; }
-/* Header over the cover. The page starts behind the Store header, so the art
-   (or the category wash) is the header's background; once the page scrolls,
-   "bar" in data-over gives it a bar in the cover's own colour that fades out
-   below, never a flat band, and in the page colour once the cover is gone. The
-   bar is drawn by the page because the header itself is only as wide as the
-   content rail. */
-@property --bar-tone { syntax: "<color>"; inherits: true; initial-value: transparent; }
-.st-root {
-  --bar-tone: var(--bg);
+/* The header keeps the page's colour and the cover fades in below it: no one
+   colour can match a picture's whole edge. */
+.st-detail-v2 { position: relative; }
+.st-detail-v2::before {
+  content: ""; position: absolute; z-index: 1; inset: 0 0 auto; height: 36px; pointer-events: none;
+  background: linear-gradient(var(--bg), transparent);
 }
-.st-overbar, .st-root > :is(.st-header, .st-phonebar)[data-over] ~ .st-detail-v2::before {
-  position: absolute; z-index: 3; inset: 0 0 auto; pointer-events: none; opacity: 0; transition: opacity .2s ease, --bar-tone .35s ease;
-  background: linear-gradient(var(--bar-tone) calc(100% - 22px), transparent);
-}
-.st-detail-v2 { --over: 0px; }
-.st-root > :is(.st-header, .st-phonebar)[data-over] { position: relative; z-index: 4; background: none; }
-.st-root > :is(.st-header, .st-phonebar)[data-over] ~ .st-detail-v2 { --over: var(--st-head, 0px); margin-top: calc(-1 * var(--over)); }
-.st-root > :is(.st-header, .st-phonebar)[data-over] ~ .st-detail-v2 > .st-scroll.is-detail { padding-top: var(--over); scroll-padding-top: var(--over); }
-.st-root > :is(.st-header, .st-phonebar)[data-over] ~ .st-detail-v2::before { content: ""; height: calc(var(--over) + 18px); }
-.st-root > :is(.st-header, .st-phonebar)[data-over~="bar"] ~ .st-detail-v2::before { opacity: 1; }
-/* Text colour for the art behind it, whatever the theme. headerInkFor checks
-   the header's --muted strengths against the art: change HEADER_INK with them.
-   Library's large tabs can be a little softer. */
-.st-root > :is(.st-header, .st-phonebar)[data-over~="light"] :is(.st-store-brand, .st-tabs, .st-searchbox, .st-storebar) { --text: #fff; --muted: rgb(255 255 255 / .84); --st-field: rgb(0 0 0 / .3); --st-field-ring: rgb(255 255 255 / .2); }
-.st-libtabs-frame[data-over~="light"] { --text: #fff; --muted: rgb(255 255 255 / .72); }
-.st-root > :is(.st-header, .st-phonebar)[data-over~="dark"] :is(.st-store-brand, .st-tabs, .st-searchbox, .st-storebar) { --text: #0d0d0d; --muted: rgb(0 0 0 / .74); --st-field: rgb(255 255 255 / .66); }
-.st-libtabs-frame[data-over~="dark"] { --text: #0d0d0d; --muted: rgb(0 0 0 / .6); }
-.st-phonebar[data-over] :is(.st-storebar-brand, .st-mobius-back) { color: var(--text); }
+.st-header:has(~ .st-detail-v2)::after { content: none; }
+.st-root:has(> .is-library > .st-lib-hero > .is-art) > .st-libtabs-frame::after { height: 36px; }
 .st-cover-bar { position: relative; z-index: 2; display: flex; align-items: center; height: 56px; }
 .st-cover-bar .st-backlink { display: grid; margin: 0; }
 .st-cover-tools { display: flex; gap: 8px; margin-left: auto; }
@@ -2947,27 +3029,29 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
 .st-cover-bar .st-icon-btn { position: relative; width: 36px; height: 36px; margin: 4px; }
 .st-cover-bar .st-icon-btn::before { content: ""; position: absolute; top: 50%; left: 50%; width: 44px; height: 44px; transform: translate(-50%, -50%); }
 /* Back, save and share are one set of round buttons with the search box's faint
-   tint, in the colour that reads on the art behind them; the outline keeps the
-   circle visible on black art. Where no colour reads, they carry the page's. */
+   tint. On art they carry the page's own colour, which reads on any picture. */
 .st-cover-bar .st-icon-btn { color: var(--text); background: color-mix(in srgb, var(--text) 9%, transparent); }
-.st-cover-bar[data-ink="light"] .st-icon-btn { color: #fff; background: rgb(0 0 0 / .3); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .2); }
-.st-cover-bar[data-ink="dark"] .st-icon-btn { color: #0d0d0d; background: rgb(255 255 255 / .5); }
-.st-cover-bar[data-ink="solid"] .st-icon-btn { background: color-mix(in srgb, var(--bg) 78%, transparent); }
+.st-cover-bar:has(+ .is-art) .st-icon-btn { background: color-mix(in srgb, var(--bg) 78%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 16%, transparent); }
 @media (hover: hover) {
   .st-cover-bar .st-icon-btn:hover { background: color-mix(in srgb, var(--text) 16%, transparent); }
-  .st-cover-bar[data-ink="light"] .st-icon-btn:hover { background: rgb(0 0 0 / .46); }
-  .st-cover-bar[data-ink="dark"] .st-icon-btn:hover { background: rgb(255 255 255 / .74); }
-  .st-cover-bar[data-ink="solid"] .st-icon-btn:hover { background: var(--bg); }
+  .st-cover-bar:has(+ .is-art) .st-icon-btn:hover { background: var(--bg); }
 }
-.st-cover { position: relative; margin-top: calc(-56px - var(--over)); overflow: hidden; }
-.st-cover.is-art { height: calc(clamp(400px, 44vw, 560px) + var(--over)); }
+.st-cover { position: relative; margin-top: -56px; overflow: hidden; }
+.st-cover.is-art { height: clamp(400px, 44vw, 560px); }
 .st-cover-art {
   display: block; width: 100%; height: 100%; object-fit: cover; object-position: var(--focus, 92% 0); opacity: 0;
-  -webkit-mask-image: linear-gradient(#000 45%, transparent 96%); mask-image: linear-gradient(#000 45%, transparent 96%);
+  --art-fade: linear-gradient(transparent, rgb(0 0 0 / .1) 30px, rgb(0 0 0 / .32) 64px, rgb(0 0 0 / .74) 108px, #000 156px, #000 52%, transparent 96%);
+  -webkit-mask-image: var(--art-fade); mask-image: var(--art-fade);
 }
-.st-cover[data-ink-known] .st-cover-art { opacity: 1; transition: opacity .25s ease-out; }
-.st-cover.is-icon { height: calc(380px + var(--over)); background: linear-gradient(var(--wash), var(--bg)); }
-.st-cover-icon { position: absolute; left: 50%; top: calc(56px + var(--over)); display: grid; place-items: center; width: 240px; height: 240px; transform: translateX(-50%); border-radius: 54px; overflow: hidden; }
+.st-cover[data-state="ready"] .st-cover-art { opacity: 1; transition: opacity .25s ease-out; }
+.st-cover.is-icon {
+  height: 380px;
+  /* The colour sits behind the icon and thins out to every side: over the full
+     width it would show as a stripe under the plain header. */
+  --wash-behind: radial-gradient(ellipse var(--wash-w, 46%) var(--wash-h, 50%) at 50% var(--wash-y, 48%), var(--wash), color-mix(in srgb, var(--wash) 74%, var(--bg)) 34%, color-mix(in srgb, var(--wash) 32%, var(--bg)) 66%, color-mix(in srgb, var(--wash) 8%, var(--bg)) 86%, var(--bg));
+  background: var(--wash-behind);
+}
+.st-cover-icon { position: absolute; left: 50%; top: 56px; display: grid; place-items: center; width: 240px; height: 240px; transform: translateX(-50%); border-radius: 54px; overflow: hidden; }
 .st-cover-icon .st-icon-img { width: 100%; height: 100%; object-fit: contain; }
 .st-cover-icon.is-letter { background: var(--surface-2); }
 .st-cover-icon.is-letter .st-hero-icon-letter { font-size: 104px; }
@@ -2994,6 +3078,9 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
 :is(.st-fact-rating, .st-fact-category):hover { text-decoration: underline; }
 .st-detail-v2 .st-dh > .st-detail-note { margin: 12px 0 0; color: var(--text); font-size: var(--t-small); }
 .st-detail-v2 .st-dh > .st-detail-note.is-recovery { color: var(--muted); }
+.st-missing { margin: 12px 0 0; grid-column: 1 / -1; color: var(--muted); font-size: var(--t-small); line-height: 1.45; }
+.st-missing .st-lnk { font-size: inherit; }
+@media (pointer: coarse) { .st-missing .st-lnk { min-height: 44px; margin: -12px 0; } }
 
 .st-scroll.is-detail > :is(.st-notice, .st-host-warn) { margin-top: 20px; margin-bottom: 0; }
 .st-detail-v2 .st-detail-desc-wrap { margin-top: 28px; }
@@ -3075,8 +3162,8 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
   .st-also-grid { grid-template-columns: minmax(0, 1fr); gap: 18px; }
 }
 @media (max-width: 680px) {
-  .st-cover.is-art { height: calc(400px + var(--over)); }
-  .st-cover.is-icon { height: calc(300px + var(--over)); }
+  .st-cover.is-art { height: 400px; }
+  .st-cover.is-icon { height: 300px; }
   .st-cover-icon { width: 180px; height: 180px; border-radius: 40px; }
   .st-detail-v2 .st-dh, .st-detail-v2 .is-icon + .st-dh { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; margin-top: -44px; }
   .st-detail-v2 .st-dh-sub { margin-top: 8px; font-size: var(--t-body); }
@@ -3084,33 +3171,23 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
   .st-facts { margin-top: 20px; }
 }
 
-/* Library's cover runs up behind the Store header, like an
-   app page, and behind the tabs, also where the shell keeps its own bar and
-   the Store has none. The bar behind the header fades in once the page scrolls. */
-.st-overbar { height: calc(var(--st-head, 0px) + var(--st-strip) + 18px); }
-.st-libtabs-frame[data-over] { background: none; }
-.st-libtabs-frame[data-over]::after { content: none; }
-.st-overbar[data-over~="bar"] { opacity: 1; }
-/* On a soft colour the quiet text is the page's own, a little lighter. */
-.st-root:has(> .st-overbar) > [data-over~="page"] :is(.st-store-brand, .st-tabs, .st-searchbox, .st-storebar) { --muted: color-mix(in srgb, var(--text) 80%, transparent); }
-.st-libtabs-frame[data-over~="page"] { --muted: color-mix(in srgb, var(--text) 74%, transparent); }
-.st-root > .st-scroll[data-cover] { --over: calc(var(--st-head, 0px) + var(--st-strip)); margin-top: calc(-1 * var(--over)); padding-top: var(--over); scroll-padding-top: var(--over); }
-
+/* Library's cover starts under the tabs, like an app page's under the header. */
 .st-scroll.is-library > .st-lib-hero {
-  position: relative; max-width: none; margin-top: calc(-1 * var(--over));
+  --beside-name: linear-gradient(to right, var(--bg) 36%, color-mix(in srgb, var(--bg) 78%, transparent) 44%, color-mix(in srgb, var(--bg) 26%, transparent) 55%, transparent 66%);
+  position: relative; max-width: none; margin-top: -14px;
   margin-inline: calc(-1 * max(16px, env(safe-area-inset-left))) calc(-1 * max(16px, env(safe-area-inset-right)));
 }
 .st-lib-hero .st-cover { margin-top: 0; }
-/* The art starts under the header and tabs; its edge colour fills in behind them. */
-.st-lib-hero .st-cover.is-art { height: calc(clamp(320px, 31vw, 400px) + var(--over)); padding-top: calc(var(--over) - 8px); box-sizing: border-box; background: linear-gradient(var(--band, var(--bg)) calc(var(--over) + 24px), transparent calc(var(--over) + 90px)); }
-/* Art often carries its own lettering: it stays quiet behind the app's name. */
-.st-lib-hero .st-cover.is-art::after { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse 62% 58% at 0 100%, var(--bg) 42%, transparent); }
-.st-lib-hero .st-cover-art { -webkit-mask-image: linear-gradient(transparent, #000 40px, #000 45%, transparent 96%); mask-image: linear-gradient(transparent, #000 40px, #000 45%, transparent 96%); }
+.st-lib-hero .st-cover.is-art { height: clamp(320px, 31vw, 400px); }
+/* The app's name stands on the page's own colour and the art comes in beside it:
+   art often has its own lettering, or a dark half, on that side. */
+.st-lib-hero .st-cover.is-art::after { content: ""; position: absolute; inset: 0; background: var(--beside-name); }
 .st-lib-hero .st-cover.is-icon {
-  height: calc(clamp(320px, 31vw, 400px) + var(--over));
-  background: linear-gradient(var(--wash), color-mix(in srgb, var(--wash) 78%, var(--bg)) 35%, color-mix(in srgb, var(--wash) 30%, var(--bg)) 70%, var(--bg) 97%);
+  height: clamp(320px, 31vw, 400px);
+  background: var(--beside-name),
+    linear-gradient(var(--bg), color-mix(in srgb, var(--wash) 30%, var(--bg)) 40px, color-mix(in srgb, var(--wash) 84%, var(--bg)) 92px, var(--wash) 135px, color-mix(in srgb, var(--wash) 72%, var(--bg)) 190px, color-mix(in srgb, var(--wash) 24%, var(--bg)) 255px, var(--bg) 310px);
 }
-.st-lib-hero .st-cover-icon { left: auto; right: max(28px, calc((100% - var(--st-rail)) / 2 + 60px)); top: calc(8px + var(--over)); width: 230px; height: 230px; transform: none; }
+.st-lib-hero .st-cover-icon { left: auto; right: max(28px, calc((100% - var(--st-rail)) / 2 + 60px)); top: 20px; width: 230px; height: 230px; transform: none; }
 .st-lib-hero-text {
   position: absolute; inset: auto 0 20px; display: flex; align-items: flex-end; gap: 20px;
   width: calc(100% - 32px); max-width: var(--st-rail); margin-inline: auto;
@@ -3237,8 +3314,11 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
 @media (max-width: 680px) {
   .st-lib-rows, .st-up-list { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .st-lib-row-open { min-height: 68px; }
-  .st-lib-hero .st-cover:is(.is-art, .is-icon) { height: calc(326px + var(--over)); }
-  .st-lib-hero .st-cover-icon { left: 50%; right: auto; top: calc(12px + var(--over)); width: 160px; height: 160px; transform: translateX(-50%); }
+  .st-lib-hero .st-cover:is(.is-art, .is-icon) { height: 326px; }
+  .st-lib-hero .st-cover.is-art::after { background: radial-gradient(ellipse 88% 92% at 0 100%, var(--bg) 58%, color-mix(in srgb, var(--bg) 40%, transparent) 78%, transparent); }
+  .st-cover.is-icon { --wash-w: 86%; }
+  .st-lib-hero .st-cover.is-icon { --wash-y: 100px; --wash-h: 130px; background: var(--wash-behind); }
+  .st-lib-hero .st-cover-icon { left: 50%; right: auto; top: 20px; width: 160px; height: 160px; transform: translateX(-50%); }
   .st-lib-hero-text { inset: auto 0 12px; }
 }
 @media (prefers-reduced-motion: reduce) {

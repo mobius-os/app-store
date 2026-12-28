@@ -59,8 +59,9 @@ test('creator release details and public-listing action handle known, missing an
     await act(async () => root.render(React.createElement(PublishedAppPage, { ...props,
       state: { status: 'live', community_app_id: 'app_pocket-list', published_version: '0.1.0', stats: { installs: 7 },
         review: { status: 'rejected', version: '0.2.0', note: 'It sends your contacts to another site.' } } })))
-    assert.equal(dom.window.document.querySelector('.st-mine-title .st-mine-status').textContent, 'Version 0.2.0 wasn’t approved')
-    assert.equal(dom.window.document.querySelector('.st-notice').textContent, 'It sends your contacts to another site.')
+    assert.equal(dom.window.document.querySelector('.st-mine-title .st-mine-status').textContent, 'Live', 'the banner alone says how the newest version stands')
+    assert.match(dom.window.document.querySelector('.st-review [role="status"]').textContent, /0\.2\.0 was not approved/)
+    assert.equal(dom.window.document.querySelector('.st-review-reason p').textContent, 'It sends your contacts to another site.')
     assert.match(dom.window.document.querySelector('.st-mine-release').textContent, /Published version0\.1\.0/)
     await act(async () => root.render(React.createElement(PublishedAppPage, { ...props,
       onLoadReviews: async () => { throw Object.assign(new Error('App was not found.'), { status: 404 }) },

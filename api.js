@@ -1,5 +1,6 @@
 import { setStoreCategories } from './constants.js'
 import { sleep } from './sleep.js'
+import { mismatchCode } from './compatibility.js'
 import { loadCommunityWindow } from './catalog-freshness.js'
 import { isOfficialItem, publicationListingFacts, validateManifestUrl, withUnlistedOfficialApps } from './domain.js'
 
@@ -941,7 +942,8 @@ export function responseError(status, text, fallback) {
   const error = new Error(message || fallback || `HTTP ${status}`)
   error.status = status
   error.detail = detail
-  error.code = typeof detail?.code === 'string' ? detail.code : null
+  const code = typeof detail?.code === 'string' ? detail.code : null
+  error.code = mismatchCode(code, error.message) || code
   error.retryable = detail?.retryable === true || TRANSIENT_STATUSES.has(status)
   return error
 }

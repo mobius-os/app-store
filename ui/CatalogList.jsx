@@ -5,10 +5,10 @@ import { CatalogCard } from './CatalogCard.jsx'
 import { CatalogSkeleton } from './CatalogSkeleton.jsx'
 import {
   catalogCategory, catalogKind, newArrivals, libraryCollections, bundledSpotlights,
-  rankedApps, recentUpdates, sortCategoryApps, storeCategory, highestRated,
+  OFFICIAL_CREATOR, rankedApps, recentUpdates, sortCategoryApps, storeCategory, highestRated,
 } from '../domain.js'
 import { CategoryIcon, CategorySort } from './CategoryBrowse.jsx'
-import { CategoryList, CreatorStorefront, FeatureCard, RowShelf, SectionHead, TabbedShelf, hasFeatureArt } from './StoreSections.jsx'
+import { CategoryList, CreatorStorefront, FeatureCard, OfficialStorefront, RowShelf, SectionHead, TabbedShelf, hasFeatureArt } from './StoreSections.jsx'
 import { Spotlight, listingFor } from './Spotlight.jsx'
 
 // Editorial shelves appear only with enough apps to be a real selection.
@@ -137,6 +137,10 @@ export function CatalogList({
   // full loaded catalog even when reached from a search or the Games tab.
   if (String(activeCollection || '').startsWith('dev:')) {
     const name = activeCollection.slice(4)
+    if (name === OFFICIAL_CREATOR) {
+      return <OfficialStorefront items={allItems} token={token} onPick={onPick} libraryRouteFor={libraryRouteFor}
+        onOpenLibraryRoute={onOpenLibraryRoute} updateStages={updateStages} lifecycleById={lifecycleById} />
+    }
     return <CreatorStorefront key={name} name={name} items={allItems} token={token}
       filter={creatorFilter.name === name ? creatorFilter.value : 'all'} onFilter={value => onCreatorFilter?.(name, value)}
       onPick={onPick} libraryRouteFor={libraryRouteFor} onOpenLibraryRoute={onOpenLibraryRoute}

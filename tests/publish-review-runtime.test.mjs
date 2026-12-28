@@ -152,6 +152,128 @@ test('with nothing new to publish, the page offers a quiet Edit listing until th
   }
 })
 
+test('the publish step never offers a version the Store already has, and says what Publish waits for', async () => {
+  const tree = '1'.repeat(40)
+  const states = (accepted, status = 'approved') => ({ [app.id]: { id: 'pub-1', status: 'live', community_app_id: 'pocket-list',
+    accepted_tree_sha: accepted, review: { status, version: '1.1.0', note: 'No.', commit_sha: COMMIT, tree_sha: tree } } })
+  const panel = await mountPublisher({ props: { view: 'choose', publicationStates: states(tree), onLoadReviews: async () => [] } })
+  const { doc } = panel
+  const panelText = () => doc.querySelector('.st-listing-release-panel').textContent
+  try {
+    assert.match(doc.querySelector('.st-publish-row').textContent, /Live · Up to date/)
+    await panel.click('Edit listing')
+    await panel.settle()
+    await panel.click('Back to publishing')
+    assert.match(panelText(), /The Store already has this version/)
+    assert.ok(!panel.button('Publish app') && !doc.querySelector('.st-publish-consent'))
+    await panel.update({ publicationStates: states(tree, 'rejected') })
+    assert.match(panelText(), /Version 1\.1\.0 was not approved, and the app hasn’t changed since/)
+
+    // Saved or changed since: publishing is offered, and it says what it needs.
+    await panel.update({ publicationStates: states('2'.repeat(40)) })
+    const needs = () => doc.getElementById(panel.button('Publish app').getAttribute('aria-describedby'))?.textContent
+    assert.equal(needs(), 'Tick the box above to publish.')
+    await panel.consent()
+    assert.equal(panel.button('Publish app').disabled, false)
+    assert.equal(doc.querySelector('.st-publish-needs'), null)
+    await panel.update({ publicationStates: states('2'.repeat(40)), viewer: { github: { connected: false } } })
+    assert.equal(needs(), 'Connect GitHub to publish.')
+  } finally {
+    await panel.close()
+  }
+})
+
+test('the publish step shows the description as written and no empty artwork', async () => {
+  const listing = { ...readyPreview().listing, description: 'One line.\n\n- First\n- Second' }
+  const panel = await mountPublisher({ props: { onPreviewLocal: async () => ({ ...readyPreview(), asset_root: '/a/', listing }) } })
+  const { doc } = panel
+  try {
+    await panel.click('Publish an app')
+    await panel.click('Prepare listing')
+    await panel.settle()
+    assert.deepEqual([...doc.querySelectorAll('.st-listing-body li')].map(item => item.textContent), ['First', 'Second'])
+    assert.equal(doc.querySelector('.st-listing-hero').hasAttribute('data-plain'), true)
+    await panel.update({ onPreviewLocal: async () => ({ ...readyPreview(), asset_root: '/a/', listing: { ...listing, hero: { path: 'hero.png' } } }) })
+    await panel.click('Back')
+    await panel.click('Prepare listing')
+    await panel.settle()
+    assert.equal(doc.querySelector('.st-listing-hero').hasAttribute('data-plain'), false)
+    await act(async () => doc.querySelector('.st-listing-hero > img').dispatchEvent(new panel.dom.window.Event('error')))
+    assert.equal(doc.querySelector('.st-listing-hero').hasAttribute('data-plain'), true, 'artwork that fails to load leaves no block')
+  } finally {
+    await panel.close()
+  }
+})
+
+test('the outcome of a publish is dismissed once the owner moves on', async () => {
+  let dismissed = 0
+  const panel = await mountPublisher({ props: { onDismissPublication: () => { dismissed += 1 } } })
+  try {
+    await panel.click('Publish an app')
+    const before = dismissed
+    await panel.update({ publication: { name: 'Pocket List', status: 'live' } })
+    assert.match(panel.text(), /Pocket List is live/)
+    assert.equal(dismissed, before, 'it is shown first')
+    await panel.click('Prepare listing')
+    assert.equal(dismissed, before + 1)
+    await panel.click('Back')
+    await panel.click('Your apps')
+    assert.equal(dismissed, before + 2)
+  } finally {
+    await panel.close()
+  }
+})
+
+test('the outcome of a publish waits for an owner who left, and moves no other page', async () => {
+  let dismissed = 0, finish
+  const views = []
+  const props = { onDismissPublication: () => { dismissed += 1 }, onViewChange: next => views.push(next) }
+  const panel = await openReleasePanel({ props: { ...props, onPublishLocal: () => new Promise((resolve) => { finish = resolve }) } })
+  await panel.consent()
+  await panel.click('Publish app')
+  await panel.update({ publishingId: app.id })
+  const before = [dismissed, views.length]
+  await panel.close()
+  finish(true)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual([dismissed, views.length], before)
+
+  const publication = { name: 'Pocket List', status: 'in_review', followed: true, revision_moved: true }
+  const back = await mountPublisher({ props: { ...props, publication } })
+  try {
+    assert.equal(dismissed, before[0])
+    assert.match(back.text(), /Pocket List is submitted/)
+    assert.match(back.text(), /a newer version than the one you reviewed was submitted/)
+  } finally {
+    await back.close()
+  }
+})
+
+test('a submitted app whose status cannot be read still says that it was submitted', async () => {
+  const publication = { local_app_id: app.id, name: 'Pocket List', status: 'in_review', revision_moved: true }
+  const garden = { id: 43, name: 'Garden Log', slug: 'garden-log', source_dir: '/data/apps/garden-log' }
+  const inReview = (name, commit) => ({ id: `pub-${name}`, status: 'in_review',
+    review: { status: 'in_review', version: '1.0.0', name, commit_sha: commit, note: '' } })
+  const panel = await openReleasePanel({ props: { onPublishLocal: async () => true, onLoadReviews: async () => [] } })
+  try {
+    await panel.consent()
+    await panel.click('Publish app')
+    await panel.update({ publication, publicationStatesError: 'offline' })
+    assert.match(panel.text(), /Pocket List is submitted/)
+    const followed = { publication: { ...publication, followed: true }, installed: [app, garden],
+      publicationStates: { [app.id]: inReview('Pocket List', COMMIT), [garden.id]: inReview('Garden Log', 'b'.repeat(40)) } }
+    await panel.update(followed)
+    assert.doesNotMatch(panel.text(), /Pocket List is submitted/)
+    assert.match(panel.text(), /1\.0\.0 submitted for review/)
+    assert.match(panel.text(), /a newer version than the one you reviewed was submitted/)
+    await panel.update({ ...followed, openRequest: { appId: garden.id } })
+    assert.match(panel.text(), /Garden Log 1\.0\.0 submitted for review/)
+    assert.match(panel.text(), /Pocket List is submitted/, 'on another app\'s page, the outcome names its own app')
+  } finally {
+    await panel.close()
+  }
+})
+
 test('No matching apps is announced from a mounted status while focus stays in the search field', async () => {
   const panel = await mountPublisher({ keyboard: true })
   const { doc } = panel

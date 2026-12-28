@@ -83,6 +83,35 @@ async function mountApp(dom, routes) {
   return root
 }
 
+test('the first open never waits for the sidebar count; the startup round after it still claims before its read', async () => {
+  const { dom, restore } = useDom()
+  let reads = 0
+  let root
+  try {
+    let openOfficial, openCount
+    const official = new Promise(resolve => { openOfficial = resolve })
+    const count = new Promise(resolve => { openCount = resolve })
+    root = await mountApp(dom, async (path, options) => {
+      if (path === '/api/apps/') { reads += 1; return json([voiceRow]) }
+      if (path.endsWith('/store/library-updates.json')) {
+        await count
+        return options.method === 'PUT' ? json({}) : json({}, 404)
+      }
+      if (path === '/api/apps/update-batches') return json({ batches: [] })
+      if (isOfficialRead(path)) { await official; return json({ items: OFFICIAL_ROWS }) }
+      return null
+    })
+    assert.equal(reads, 1, 'the installed list loads while the count is stuck')
+    await act(async () => { openOfficial(); await wait(20) })
+    assert.equal(reads, 1, 'the startup round reads its list only under a claim')
+    await act(async () => { openCount(); await wait(40) })
+    assert.equal(reads, 2)
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+  }
+})
+
 test('each Library tab controls the same rendered panel and supplies its current label', async () => {
   const { dom, restore } = useDom()
   const doc = dom.window.document
@@ -110,6 +139,54 @@ test('each Library tab controls the same rendered panel and supplies its current
     await act(async () => tabs.at(-1).dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })))
     assert.equal(doc.activeElement, tabs[0], 'arrow navigation wraps from Published to Apps')
     assert.equal(panel.getAttribute('aria-labelledby'), tabs[0].id)
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+  }
+})
+
+test('a publish whose status read fails is followed by its banner from the next read that works', async () => {
+  const { dom, restore } = useDom()
+  const doc = dom.window.document
+  const commit = 'a'.repeat(40)
+  const pocket = { id: 42, slug: 'pocket-list', name: 'Pocket List', source_dir: '/data/apps/pocket-list', manifest: { id: 'pocket-list', name: 'Pocket List', version: '1.0.0' } }
+  const listing = { tagline: 'Lists', description: 'A list app', screenshots: [] }
+  const click = async label => {
+    const target = [...doc.querySelectorAll('button')].find(button => button.textContent.trim() === label)
+    assert.ok(target, `${label} in: ${doc.body.textContent}`)
+    await act(async () => { target.click(); await wait(20) })
+  }
+  let sent = false, offline = false, root
+  try {
+    root = await mountApp(dom, async (path, options) => {
+      if (path === '/api/apps/') return json([pocket])
+      if (path === '/api/apps/update-batches') return json({ batches: [] })
+      if (path === '/api/community/identity') return json({ linked: true, issuer: 'iss', subject: 'owner', instance_id: 'inst' })
+      if (path === '/api/community/github-status') return json({ connected: true, login: 'owner' })
+      if (path.startsWith('/api/community/publications/github/preview?')) {
+        return json({ ready: true, accepted_commit: commit, name: 'Pocket List', repository_name: 'pocket-list', listing, draft: listing, checklist: [] })
+      }
+      if (path === '/api/community/publications/github' && options.method === 'POST') {
+        sent = offline = true
+        return json({ status: 'in_review', manifest: { name: 'Pocket List' }, accepted_commit: commit })
+      }
+      if (path.startsWith('/api/community/publications?')) {
+        if (offline) return json({ detail: 'offline' }, 503)
+        return json({ viewer: { handle: 'owner' }, items: sent ? [{ id: 'pub-1', local_app_id: 'app:42', status: 'rejected',
+          review: { status: 'rejected', name: 'Pocket List', version: '1.0.0', note: 'No icon.', commit_sha: commit, started_at: null } }] : [] })
+      }
+      return null
+    })
+    await act(async () => doc.querySelector('[data-library-tab="yours"]').click())
+    await click('Publish an app')
+    await click('Prepare listing')
+    await act(async () => doc.querySelector('.st-publish-consent input').click())
+    await click('Publish app')
+    assert.match(doc.body.textContent, /Pocket List is submitted/)
+    offline = false
+    await click('Try again')
+    assert.match(doc.body.textContent, /Pocket List 1\.0\.0 was not approved/)
+    assert.doesNotMatch(doc.body.textContent, /Pocket List is submitted/)
   } finally {
     if (root) await act(async () => root.unmount())
     restore()
@@ -880,6 +957,7 @@ test('all set counts only what the last check could look at', async () => {
     const { renderToStaticMarkup } = await import('react-dom/server')
     const text = props => renderToStaticMarkup(React.createElement(LibraryAllSet, props)).replace(/<[^>]+>/g, '')
     assert.equal(text({ count: 3 }), 'You’re all setAll 3 apps are up to date')
+    assert.equal(text({ count: 2, waiting: 1 }), 'No updates found2 apps are up to dateThe update for 1 app needs a newer Möbius')
     assert.equal(text({ count: 0, unchecked: 3 }), 'Couldn’t check for updates3 apps couldn’t be checked. The Store tries again by itself.')
     assert.equal(text({ count: 0, checking: true }), 'Checking for updates')
   } finally {
@@ -1109,6 +1187,70 @@ test('a candidate the platform would not apply says why where the owner tapped',
     assert.match(spotText(doc, 'memory'), /Didn’t update[\s\S]*different app than the one installed\. Your version still works/)
     assert.equal(updateButton(doc, 'memory').textContent, 'Let Möbius fix it')
     assert.ok(!doc.querySelector('.st-toast-msg'), 'the row shows the error once, without a toast')
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+test('a release this Möbius cannot run names the side that has to act, and offers no retry or agent', async () => {
+  const { dom, restore } = useDom()
+  const settings = []
+  // The Store posts to its host frame; here that is the page itself.
+  Object.defineProperty(dom.window, 'parent', { value: { postMessage: message => settings.push(message) }, configurable: true })
+  let root
+  try {
+    // A Möbius that sends no code, and whose update check offers the release.
+    root = await mountApp(dom, async path => {
+      if (path === '/api/apps/') return json([voiceRow, memoryRow])
+      if (path === '/api/apps/update-batches') return json({ batches: [] })
+      if (/^\/api\/apps\/(11|12)\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'none' })
+      if (/^\/api\/apps\/11\/update-candidate-preview/.test(path)) return json({ detail: 'Unknown capability `chat.draft.read`.' }, 400)
+      if (/^\/api\/apps\/12\/update-candidate-preview/.test(path)) return json({ detail: 'Manifest permission `permissions.job_secret_read` has been removed; apps never read key values.' }, 400)
+      return null
+    })
+    const doc = dom.window.document
+    await openLibrary(doc, 'update')
+    await updateOne(doc, 'voice', () => wait(20))
+    await updateOne(doc, 'memory', () => wait(20))
+    assert.doesNotMatch(doc.body.textContent, /Unknown capability|job_secret_read|Let Möbius fix it/)
+
+    // Only the maker can repair Memory: its row says so and closes.
+    assert.match(spotText(doc, 'memory'), /its maker needs to update it\. Your version still works/)
+    await pressSpot(doc, 'memory', 'OK', () => {})
+
+    await openLibrary(doc, 'home')
+    assert.equal(appStatus(doc, 'memory'), 'ready', 'nothing about Memory waits for the owner')
+    assert.match(spotText(doc, 'voice'), /Needs a newer Möbius/)
+    await pressSpot(doc, 'voice', 'Update Möbius', () => {})
+    assert.deepEqual(settings.filter(message => message.type === 'moebius:open-settings').map(message => message.section), ['customization'])
+
+    await openLibrary(doc, 'needs')
+    const card = [...doc.querySelectorAll('.st-card')].find(node => node.querySelector('.st-card-open')?.textContent === 'Voice')
+    assert.equal(card.textContent.match(/needs a newer Möbius/gi).length, 1, 'the row says it once')
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
+test('Updates never says it is finishing up while an app waits for a newer Möbius', async () => {
+  const { dom, restore } = useDom()
+  let root
+  try {
+    root = await mountApp(dom, async path => {
+      if (path === '/api/apps/') return json([voiceRow])
+      if (path === '/api/apps/update-batches') return json({ batches: [] })
+      if (/^\/api\/apps\/11\/update-check/.test(path)) return json({ update_available: true, pending_update_state: 'none' })
+      if (/^\/api\/apps\/11\/update-candidate-preview/.test(path)) return json({ detail: 'Unknown capability `chat.draft.read`.' }, 400)
+      return null
+    })
+    const doc = dom.window.document
+    await openLibrary(doc, 'update')
+    await updateOne(doc, 'voice', () => wait(20))
+    assert.equal(updatesTitle(doc), '1 update needs a newer Möbius')
   } finally {
     if (root) await act(async () => root.unmount())
     restore()
@@ -1840,6 +1982,43 @@ test('an App Store release without a pinned source is never installed', async ()
       assert.deepEqual(installed(), [])
       assert.match(spotText(doc, 'store'), /could not be checked/)
     })
+})
+
+test('an App Store release this Möbius cannot run says so instead of offering to try again', async () => {
+  const refuse = detail => () => json({ detail }, 400)
+  const needsNewer = { code: 'needs_newer_mobius', message: 'Unknown capability `chat.draft.read`.' }
+  const outdated = { code: 'app_outdated', message: 'Manifest permission `permissions.job_secret_read` has been removed.' }
+  // An older Möbius offers the release and sends no code; a newer one already refuses it in the check.
+  for (const options of [
+    { storePreview: refuse(needsNewer.message) },
+    { storePreview: refuse(needsNewer), storeCheck: { update_available: null, candidate_rejected: needsNewer } },
+  ]) {
+    await withStoreFollow({ ...options, apps: [] }, async ({ doc, installed, tapRow }) => {
+      const settings = []
+      Object.defineProperty(doc.defaultView, 'parent', { value: { postMessage: message => settings.push(message) }, configurable: true })
+      await openLibrary(doc, 'update')
+      assert.equal(updatesTitle(doc), '1 update needs a newer Möbius')
+      assert.doesNotMatch(doc.body.textContent, /could not be checked/)
+      await tapRow('store', 'Update Möbius')
+      assert.deepEqual(settings.filter(message => message.type === 'moebius:open-settings').map(message => message.section), ['customization'])
+      assert.deepEqual(installed(), [])
+    })
+    await withStoreFollow(options, async ({ doc }) => {
+      await openLibrary(doc, 'update')
+      assert.equal(updatesTitle(doc), '1 update ready', 'another app can still update')
+    })
+  }
+  await withStoreFollow({ apps: [], storePreview: refuse(outdated), storeCheck: { update_available: null, candidate_rejected: outdated } }, async ({ doc }) => {
+    await openLibrary(doc, 'update')
+    assert.equal(spotOf(doc, 'store'), null, 'a release only its maker can repair asks nothing')
+  })
+  await withStoreFollow({ storePreview: refuse('Manifest permission `permissions.job_secret_read` has been removed; apps never read key values.') }, async ({ doc, installed, tapRow }) => {
+    await tapRow('store')
+    assert.match(spotText(doc, 'store'), /its maker needs to update it/)
+    await tapRow('store', 'OK')
+    assert.doesNotMatch(spotText(doc, 'store') || '', /its maker/)
+    assert.deepEqual(installed(), [])
+  })
 })
 
 test('wider access only the update check knows about still asks before the App Store updates', async () => {
