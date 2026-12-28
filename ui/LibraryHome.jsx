@@ -564,7 +564,7 @@ export function AppPageUpdate({ item, name, lifecycle, check, update, token }) {
 
 export function LibraryAppPage({
   item, lifecycleById, routeFor, token, action, ownCollections, suggested, onBack, onOpenInstalled, onOpenRoute,
-  onDetails, onUninstall, onToggleCollection, onCreateCollection, update = null, check = null,
+  onDetails, onOpenDeveloper, onUninstall, onToggleCollection, onCreateCollection, update = null, check = null,
   // An app someone shared privately: { fromLogin, access }. `sourceRemoved`:
   // its update check found the private source closed to this owner.
   shared = null, sourceRemoved = false, preview = null, onUpdateMobius,
@@ -598,7 +598,8 @@ export function LibraryAppPage({
         <div className="st-dh-text">
           <h2 className="st-dh-name">{name}</h2>
           <div className="st-dh-meta">
-            <span className="st-dh-dev">{shared ? sharedByText(shared) : catalogPublisherName(item)}</span>
+            {shared ? <span className="st-dh-dev">{sharedByText(shared)}</span>
+              : <button type="button" className="st-dh-dev" data-focus-return="developer" onClick={() => onOpenDeveloper(catalogPublisherName(item))}>{catalogPublisherName(item)}</button>}
             <span className="st-dh-separator" aria-hidden="true">·</span>
             <span className="st-dh-category">{category}</span>
           </div>

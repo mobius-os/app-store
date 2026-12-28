@@ -64,6 +64,7 @@ import {
   libraryTabCounts,
   catalogCategory,
   catalogPublisher,
+  OFFICIAL_CREATOR,
   mergeCommunityCatalog,
   mergeOfficialCommunityFeedback,
   otherInstalledCatalogItems,
@@ -1886,6 +1887,13 @@ export default function App({ appId, token }) {
     return () => clearTimeout(t)
   }, [toast])
 
+  // Where the list on screen is scrolled. An app page replaces the list, so
+  // there is nothing to read then and the place already kept stands.
+  const keepListPlace = useCallback(() => {
+    if (gridScrollRef.current) savedGridScrollRef.current = gridScrollRef.current.scrollTop
+    return savedGridScrollRef.current
+  }, [])
+
   // Each nested level owns one reversible host entry. No iframe history or
   // timeout fallback: an unowned view would strand the device's Back gesture.
   const openDetail = useCallback((item, signal, { focus = '', push = false, below = null } = {}) => openDetailEntry(navDetailRef, item, {
@@ -1899,9 +1907,9 @@ export default function App({ appId, token }) {
     cancelPendingDestination,
     prepare: target => {
       reviewCapabilities(target)
-      if (!navDetailRef.current) savedGridScrollRef.current = gridScrollRef.current?.scrollTop || 0
+      keepListPlace()
     },
-  }), [reviewCapabilities, cancelPendingDestination, showDetail])
+  }), [reviewCapabilities, cancelPendingDestination, showDetail, keepListPlace])
 
   const openCollection = useCallback(async (id, signal) => {
     if (collectionNavRef.current) return
@@ -2491,16 +2499,21 @@ export default function App({ appId, token }) {
 
   // Layers above an app page (see overlaysRef). `show` draws the layer,
   // `restore(returnTo)` returns to exactly what was beneath it, and to the
-  // control that opened the layer.
+  // control that opened the layer. A layer opens at its top; leaving it gives
+  // the list beneath its own place back.
   const openLayer = (kind, show, restore, label) => {
-    const layer = { kind, show, restore, label, handle: null, opener: focusReturnOf(document.activeElement) }
-    const enter = () => { showDetail(null); show(); setOverlay({ kind, label }); enterViewFocus() }
+    let place = 0
+    const layer = {
+      kind, show, label, handle: null, opener: focusReturnOf(document.activeElement),
+      restore: (returnTo) => { savedGridScrollRef.current = place; restore(returnTo) },
+    }
+    const enter = () => { place = keepListPlace(); savedGridScrollRef.current = 0; showDetail(null); show(); setOverlay({ kind, label }); enterViewFocus() }
     layer.handle = window.mobius.nav.open(`app-store-${kind}`, {
       onBack: () => {
         cancelPendingDestination()
         overlaysRef.current = overlaysRef.current.filter((entry) => entry !== layer)
         setOverlay(overlaysRef.current.at(-1) || null)
-        restore(layer.opener)
+        layer.restore(layer.opener)
       },
       onForward: () => { cancelPendingDestination(); overlaysRef.current = [...overlaysRef.current, layer]; enter() },
     })
@@ -3429,10 +3442,12 @@ export default function App({ appId, token }) {
     }
   }
   // What is beneath a layer opened from the current app page.
-  const pageBeneath = () => ({ tab, collection: activeCollection, level: navDetailRef.current })
+  const pageBeneath = () => ({ tab, collection: activeCollection, pick: libraryPick, level: navDetailRef.current })
   const restorePage = (under, returnTo) => {
     setTab(under.tab)
     setActiveCollection(under.collection)
+    // Leaving the Library tab clears its open app or collection page.
+    setLibraryPick(under.pick)
     if (under.level) showDetail(under.level.item, under.level.focus, returnTo)
     else returnViewFocus(returnTo)
   }
@@ -3441,6 +3456,7 @@ export default function App({ appId, token }) {
     openLayer('creator', () => {
       if (!DISCOVERY_TABS.has(under.tab)) setTab('browse')
       setActiveCollection(`dev:${name}`)
+      setLibraryScrolled(false)
       if (gridScrollRef.current) gridScrollRef.current.scrollTop = 0
     }, (returnTo) => restorePage(under, returnTo), under.level?.item?.manifest?.name)
   }
@@ -3757,7 +3773,7 @@ export default function App({ appId, token }) {
 
       {/* The same fixed Back bar as an app page, above the creator's page. */}
       {creatorOpen ? (
-        <div className="st-lnav">
+        <div className="st-lnav" data-cover={activeCollection === `dev:${OFFICIAL_CREATOR}` && !libraryScrolled || undefined}>
           <button type="button" className="st-backlink" onClick={closeCollection}>
             <ChevronLeft width={18} height={18} aria-hidden="true" /> Back
           </button>
@@ -3863,7 +3879,7 @@ export default function App({ appId, token }) {
                 shared={sharedFor(libraryPickItem)}
                 sourceRemoved={updateChecks[lifecycleById.get(libraryPickItem.id)?.installedApp?.id]?.sourceAccess === 'removed'}
                 onBack={leaveLibraryPick} onOpenInstalled={handleOpenInstalled} onOpenRoute={openLibraryRoute}
-                onDetails={item => openDetailFromPage(item)} onUninstall={handleUninstall} onUpdateMobius={openMobiusUpdates}
+                onDetails={item => openDetailFromPage(item)} onOpenDeveloper={openDeveloper} onUninstall={handleUninstall} onUpdateMobius={openMobiusUpdates}
                 onToggleCollection={libraryOwnCollections.toggle} onCreateCollection={libraryOwnCollections.create} />
             ) : libraryPickCollection ? (
               <LibraryCollectionPage key={libraryPickCollection.id} collection={libraryPickCollection} items={libraryInstalledItems} lifecycleById={lifecycleById}

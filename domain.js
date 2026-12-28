@@ -2080,12 +2080,15 @@ export function newestPublications(items) {
 // Curated entries retain their own source identity when community feedback
 // is folded in; a person submitting a release is not its organization owner.
 export function catalogPublisher(item) {
+  const owner = catalogRepoIdentity(item).split('/')[0]
   // Community apps are credited to the publisher's Möbius handle when known.
-  const handle = String(item?.publisher?.handle || '').trim()
-  if (handle) return handle
-  const repo = catalogRepoIdentity(item)
-  if (repo) return repo.split('/')[0]
-  return item.manifest?.author || item.community?.author?.handle || 'Community'
+  // An app writes its own author, which can be any JSON: only text is a name.
+  const text = value => (typeof value === 'string' ? value.trim() : '')
+  const name = text(item?.publisher?.handle) || owner
+    || text(item.manifest?.author) || text(item.community?.author?.handle) || 'Community'
+  // This name opens the official page, so only a repository of Möbius's earns
+  // it: a handle, or the author an app gives itself, does not.
+  return name === OFFICIAL_CREATOR && owner !== OFFICIAL_CREATOR ? owner || 'Community' : name
 }
 
 // Only the registry's linked Möbius identity may supply a creator picture.
@@ -2117,6 +2120,27 @@ export function creatorStorefront(items, name) {
     githubUrl: logins.length === 1 && /^[a-z0-9_.-]+$/i.test(logins[0]) ? `https://github.com/${logins[0]}` : '',
     categories,
     featured: work.length > 1 ? work.find(hero) || null : null,
+  }
+}
+
+// Möbius's own apps have a page of their own rather than a creator page. Its
+// badge vouches for every app on it, so it holds only apps the registry
+// verified as coming from Möbius's repositories, whatever name others use.
+export const OFFICIAL_CREATOR = 'mobius-os'
+const OFFICIAL_GROUPS = [
+  { id: 'done', title: 'Get things done', categories: ['productivity', 'money'] },
+  { id: 'make', title: 'Make things', categories: ['create', 'photo', 'audio'] },
+  { id: 'life', title: 'Life and play', categories: null },
+  { id: 'run', title: 'Run your Möbius', categories: ['developer', 'agent', 'utilities'] },
+]
+
+export function officialStorefront(items) {
+  const work = sortCategoryApps((items || []).filter(item => item.manifest && isOfficialItem(item)))
+  const groupOf = item => (OFFICIAL_GROUPS.find(group => group.categories?.includes(catalogCategory(item)))?.id || 'life')
+  return {
+    items: work,
+    groups: OFFICIAL_GROUPS.map(({ id, title }) => ({ id, title, items: work.filter(item => groupOf(item) === id) }))
+      .filter(group => group.items.length),
   }
 }
 
