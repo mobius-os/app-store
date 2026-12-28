@@ -649,7 +649,7 @@ def notify_reviews(dry_run: bool, announced: set[str], waiting: set[str]) -> Non
       "submitted": (f"{version} submitted for review", "Step 1 of 3: in the review queue. You’ll be notified when the review starts.", 1),
       "started": (f"{version} is in review", "Step 2 of 3: under review. You’ll be notified when a decision is made.", 2),
       "approved": (f"{version} is now live", "Your app was approved and is available in the App Store.", 0),
-      "rejected": (f"{version} was not approved", textwrap.shorten(review["note"], 300, placeholder="…"), 0),
+      "rejected": (f"{version} was not approved", textwrap.shorten(review["note"] or "", 300, placeholder="…"), 0),
     }[stage]
     # The app's own page, which follows the review and holds the whole reason.
     app = re.match(r"app:(\d+)(?::|$)", str(local_app_id or ""))

@@ -693,7 +693,7 @@ class ReviewNotifierTests(unittest.TestCase):
     self.assertEqual(self.waits, [notifier.QUICK_LOOK_SECONDS] * 2)
 
   def test_each_step_is_announced_once_and_replaces_the_one_before(self):
-    storage, sent, queued = {}, [], self.review("in_review")
+    storage, sent, queued = {}, [], self.review("in_review", note=None)
     running = {**queued, "started_at": "2026-12-28T09:05:02+00:00"}
     again = {**queued, "started_at": "2026-12-28T10:05:02+00:00"}  # handed out a second time
     self.run_job([queued], storage, sent, later=[[running], [running], [again], [{**self.review("rejected", note="word " * 99), "started_at": again["started_at"]}]])
