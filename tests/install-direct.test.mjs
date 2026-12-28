@@ -154,7 +154,7 @@ test('the page names the maker beside the button and shows only real ratings and
   const doc = dom.window.document
   const root = createRoot(doc.getElementById('root'))
   const opened = []
-  const base = { ...item, manifest_url: undefined, manifest: { ...item.manifest, store: { category: 'create' } } }
+  const base = { ...item, manifest_url: undefined, repository: 'mobius-os/app-maps', manifest: { ...item.manifest, store: { category: 'create' } } }
   const props = { installed: [], onBack() {}, onInstall() {}, token: 't',
     onOpenDeveloper: developer => opened.push(['developer', developer]),
     onOpenCategory: category => opened.push(['category', category]) }

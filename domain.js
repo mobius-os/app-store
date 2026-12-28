@@ -2071,12 +2071,13 @@ export function newestPublications(items) {
 // Curated entries retain their own source identity when community feedback
 // is folded in; a person submitting a release is not its organization owner.
 export function catalogPublisher(item) {
+  const owner = catalogRepoIdentity(item).split('/')[0]
   // Community apps are credited to the publisher's Möbius handle when known.
-  const handle = String(item?.publisher?.handle || '').trim()
-  if (handle) return handle
-  const repo = catalogRepoIdentity(item)
-  if (repo) return repo.split('/')[0]
-  return item.manifest?.author || item.community?.author?.handle || 'Community'
+  const name = String(item?.publisher?.handle || '').trim()
+    || owner || item.manifest?.author || item.community?.author?.handle || 'Community'
+  // This name opens the official page, so only a repository of Möbius's earns
+  // it: a handle, or the author an app gives itself, does not.
+  return name === OFFICIAL_CREATOR && owner !== OFFICIAL_CREATOR ? owner || 'Community' : name
 }
 
 // Only the registry's linked Möbius identity may supply a creator picture.

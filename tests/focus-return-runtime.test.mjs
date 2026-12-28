@@ -61,7 +61,8 @@ const newListings = ['One', 'Two', 'Three', 'Four'].map((name, day) => ({
 
 // `reviews` holds the shared listing's reviews read until the test resolves it.
 // `installed` and `publications` are this Möbius's apps and what it has published.
-async function mountStore({ reviews = null, installed = [], publications = [], listings = [sharedListing] } = {}) {
+// `manifests` holds the app files the Store can read, by address.
+async function mountStore({ reviews = null, installed = [], publications = [], listings = [sharedListing], manifests = {} } = {}) {
   const dom = new JSDOM('<div id="root"></div>', { url: 'https://store.test/', pretendToBeVisual: true })
   const keys = ['window', 'document', 'HTMLElement', 'ResizeObserver', 'fetch', 'IS_REACT_ACT_ENVIRONMENT']
   const old = Object.fromEntries(keys.map(key => [key, globalThis[key]]))
@@ -98,6 +99,8 @@ async function mountStore({ reviews = null, installed = [], publications = [], l
         return json({ items: [{ id: 'r1', stars: 5, review_text: 'Useful.', author_handle: 'someone' }] })
       }
       if (path === `/api/community/apps/${sharedListing.id}`) return json(sharedListing)
+      const read = path.startsWith('/api/proxy?') && new URL(path, dom.window.location.href).searchParams.get('url')
+      if (read && manifests[read]) return json(manifests[read])
       return json({}, 404)
     },
   })
@@ -234,6 +237,27 @@ test('the maker on a Library app page opens their creator page, and Back returns
     await until(() => view.doc.querySelector('.st-lib-app'), 'the Library app page to return')
     assert.ok(view.focused()?.matches('.st-lib-app button.st-dh-dev'), 'focus is back on the maker link')
     assert.equal(list().scrollTop, 120, 'the Library app page is where it was left')
+  } finally { await view.close() }
+})
+
+test('an app that only calls its author mobius-os never links to the official page', async () => {
+  const url = 'https://gitlab.com/someone/clock/-/raw/main/mobius.json'
+  const manifest = { id: 'clock', name: 'Clock', version: '1.0.0', description: 'Tells the time.', author: 'mobius-os' }
+  const row = (id, slug, name, opened, source) => ({ id, slug, name, version: '1.0.0', last_opened_at: opened,
+    manifest_url: source, source_manifest: { id: slug, url: source }, manifest: { id: slug, name, version: '1.0.0' } })
+  const view = await mountStore({ manifests: { [url]: manifest }, installed: [
+    row(21, 'clock', 'Clock', '2026-12-01T10:00:00Z', url),
+    row(12, 'memory', 'Memory', '2026-12-02T10:00:00Z', 'https://raw.githubusercontent.com/mobius-os/app-memory/main/mobius.json'),
+  ] })
+  try {
+    await act(async () => tabNamed(view.doc, 'Library').click())
+    await view.activate(await view.find('[aria-label="More for Clock"]', 'the app row menu'))
+    await view.activate(await view.find('[aria-label="Clock page in Library"]', 'the App page item'))
+    await until(() => /Tells the time\./.test(view.doc.querySelector('.st-lib-app')?.textContent), "the app's own details to load")
+    await view.activate(await view.find('.st-lib-app button.st-dh-dev', 'the maker link'))
+    await until(() => view.doc.querySelector('.st-official, .st-creator'), 'the maker page')
+    assert.ok(!view.doc.querySelector('.st-official'), 'the official page is not theirs')
+    assert.match(view.doc.querySelector('.st-creator').textContent, /Clock/, 'their page lists their app')
   } finally { await view.close() }
 })
 
