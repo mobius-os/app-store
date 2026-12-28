@@ -988,6 +988,8 @@ export const CSS = `
 .st-sheet-body { margin: 0 0 16px; font-size: var(--t-small); line-height: 1.5; color: var(--muted); }
 .st-sheet-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 24px; }
 /* /mobius-ui:Sheet */
+/* Dialogs sit outside .st-scroll, so they need its word wrapping too. */
+.st-scrim { overflow-wrap: break-word; }
 
 /* mobius-ui:Button v1 — keep in sync; library candidate. Diverge below the marker only. */
 /* Möbius's question-card Submit: 36px, 9px corners, one neutral fill. */
@@ -2445,10 +2447,11 @@ span.st-dh-dev { cursor: default; }
 @media (prefers-reduced-motion: reduce) { .st-official-art img { transition: none; } }
 @media (max-width: 900px) {
   .st-official-rows { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .st-official .st-official-starts { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: min(78%, 290px); gap: 14px; margin-inline: -16px; padding-inline: 16px; overflow-x: auto; overscroll-behavior-x: contain; scroll-padding-inline: 16px; scroll-snap-type: x mandatory; scrollbar-width: none; }
-  .st-official-starts > li { scroll-snap-align: start; }
+  .st-official-starts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 680px) {
+  .st-official .st-official-starts { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: min(78%, 290px); gap: 14px; margin-inline: -16px; padding-inline: 16px; overflow-x: auto; overscroll-behavior-x: contain; scroll-padding-inline: 16px; scroll-snap-type: x mandatory; scrollbar-width: none; }
+  .st-official-starts > li { scroll-snap-align: start; }
   .st-official-cover { height: 290px; }
   .st-official-sky { bottom: 28px; }
   .st-official-mark { width: 148px; height: 148px; }
@@ -2578,7 +2581,9 @@ span.st-dh-dev { cursor: default; }
 @media (max-width: 400px) {
   .st-libtabs { gap: 0 clamp(9px, 24vw - 68px, 18px); }
   .st-libtab { font-size: var(--t-small); letter-spacing: -.02em; }
-  .st-libtab-count { left: calc(100% + 1px); }
+  .st-libtab-count { left: 100%; }
+  /* Room for a two-digit count, kept with or without one so the tabs never move. */
+  .st-libtab[data-library-tab="update"] { margin-right: clamp(0px, 63px - 17.5vw, 7px); }
 }
 @media (max-width: 480px) {
   /* Keep the summary wide when a full-sized action needs its own row. */
