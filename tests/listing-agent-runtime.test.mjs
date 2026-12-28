@@ -207,8 +207,7 @@ test('publish consent names one revision: an agent’s new revision asks for it 
     // The owner reviews revision A and consents to it, up to the last step.
     await click(consent())
     assert.equal(consent().checked, true)
-    await click(button('Publish…'))
-    assert.ok(button('Publish'), 'the final confirmation is open')
+    assert.equal(button('Publish app').disabled, false, 'A can be published')
 
     // The agent applies a part: revision B is now the accepted one.
     preview = { ...preview, accepted_commit: commitB,
@@ -221,14 +220,12 @@ test('publish consent names one revision: an agent’s new revision asks for it 
     })
     assert.match(doc.querySelector('.st-listing-hero-copy').textContent, /Agent tagline/, 'revision B is shown')
     assert.equal(consent().checked, false, 'consent given for A does not carry over to B')
-    assert.equal(button('Publish'), undefined, 'the confirmation given for A is closed')
-    assert.equal(button('Publish…').disabled, true, 'B cannot be published without fresh consent')
+    assert.equal(button('Publish app').disabled, true, 'B cannot be published without fresh consent')
     assert.deepEqual(published, [])
 
     // Fresh consent publishes exactly the revision now shown.
     await click(consent())
-    await click(button('Publish…'))
-    await click(button('Publish'))
+    await click(button('Publish app'))
     assert.deepEqual(published, [[7, 'scorekeeper', commitB]])
   })
 })
@@ -687,7 +684,7 @@ test('a listing whose payouts could not be checked can still be published, and s
     // jsdom calls the page unfocused once a focused button is removed; browsers don't.
     ui.doc.hasFocus = () => true
     assert.ok(ui.doc.querySelector('.st-publisher-repository-name input'), 'the repository can be named')
-    assert.ok(ui.button('Publish…'))
+    assert.ok(ui.button('Publish app'))
     // A failed check keeps the button, its focus and the way to publish.
     ui.button('Check again').focus()
     await ui.click('Check again')
@@ -701,7 +698,7 @@ test('a listing whose payouts could not be checked can still be published, and s
     await ui.click('Check again')
     await ui.answer(ui.reads[2], listingAt('a', true))
     assert.equal(stage(ui), 'Not ready yet')
-    assert.equal(ui.button('Publish…'), undefined)
+    assert.equal(ui.button('Publish app'), undefined)
     assert.ok(ui.doc.querySelector('.st-listing-review').contains(ui.doc.activeElement), 'focus stays in the review')
     await ui.click('Check again')
     await ui.answer(ui.reads[3], unknown)

@@ -27,8 +27,6 @@ import {
   buildListingAgentMessage,
   listingAgentScope,
   updateFixScope,
-  buildPublishCheckMessage,
-  buildPublishFixMessage,
   listingDraftFromPreview,
   listingPayload,
   utf8Length,
@@ -2374,43 +2372,6 @@ export default function App({ appId, token }) {
     app?.id ? latestScopedAppChat(listingAgentScope(app.id), token) : Promise.resolve(null)
   ), [token])
 
-  // The creator-run agent check: an owner-visible agent reads the exact
-  // accepted revision and writes its verdict into this Store's storage, which
-  // the Publish tab follows live.
-  const handlePublishCheck = useCallback(async (app, acceptedCommit) => {
-    if (!app?.id || !acceptedCommit) return false
-    try {
-      const chat = await createAppChat(`Check ${app.name || app.slug} before publishing`, token, { ownerVisible: true })
-      await seedChatMessage(chat.id, buildPublishCheckMessage({ app, acceptedCommit, storeAppId: appId }), token)
-      setToast({
-        kind: 'success',
-        message: `Your agent is checking ${app.name || app.slug}. The result appears here.`,
-        action: { label: 'View work', onClick: () => openChat(chat.id) },
-      })
-      return true
-    } catch (error) {
-      setToast({ kind: 'error', message: error.message || 'Could not start the agent check.' })
-      return false
-    }
-  }, [appId, token])
-
-  const handlePublishFix = useCallback(async (app, issues) => {
-    if (!app?.id) return false
-    try {
-      const chat = await createAppChat(`Fix ${app.name || app.slug} before publishing`, token, { ownerVisible: true })
-      await seedChatMessage(chat.id, buildPublishFixMessage({ app, issues }), token)
-      setToast({
-        kind: 'success',
-        message: `An agent is fixing ${app.name || app.slug}. Check again when it's done.`,
-        action: { label: 'View work', onClick: () => openChat(chat.id) },
-      })
-      return true
-    } catch (error) {
-      setToast({ kind: 'error', message: error.message || 'Could not open an agent chat.' })
-      return false
-    }
-  }, [token])
-
   const loadPublisherReviews = useCallback((communityAppId) => (
     loadCommunityReviews(token, communityAppId)
   ), [token])
@@ -3914,8 +3875,6 @@ export default function App({ appId, token }) {
             onListingAgent={handleListingAgent}
             onListingAgentStatus={handleListingAgentStatus}
             onOpenChat={openChat}
-            onRunCheck={handlePublishCheck}
-            onFixCheck={handlePublishFix}
             onLoadReviews={loadPublisherReviews}
             onViewInStore={(communityId) => {
               cancelPendingDestination()

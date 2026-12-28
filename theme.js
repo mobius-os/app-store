@@ -1657,30 +1657,7 @@ export const CSS = `
 .st-mine-review-top { display: flex; align-items: center; gap: 8px; }
 .st-mine-stars { display: inline-flex; gap: 2px; color: var(--st-star); }
 .st-mine-stars svg { width: 13px; height: 13px; }
-.st-check { display: flex; flex-direction: column; gap: 12px; padding: 14px; border: 1px solid var(--border); border-radius: 16px; background: var(--bg); }
-.st-check-head { display: flex; gap: 12px; align-items: flex-start; }
-.st-check-head strong { display: block; font-size: var(--t-small); }
-.st-check-head span { display: block; color: var(--muted); font-size: var(--t-small); line-height: 1.45; margin-top: 2px; }
-.st-check-mark { flex: 0 0 auto; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--border); }
-.st-check.is-ready .st-check-mark { border: 0; background: color-mix(in srgb, var(--green) 18%, transparent); color: var(--green-text, var(--green)); }
-.st-check.is-must_fix .st-check-mark { border: 0; background: color-mix(in srgb, var(--danger) 18%, transparent); color: var(--danger-text, var(--danger)); }
-.st-check.is-error .st-check-mark { border: 0; background: color-mix(in srgb, var(--st-warning) 18%, transparent); color: var(--st-warning-text); }
-.st-check.is-running .st-check-mark { border-color: var(--st-line-strong); border-top-color: transparent; animation: st-check-spin .9s linear infinite; }
-@keyframes st-check-spin { to { transform: rotate(360deg); } }
-.st-check-issues { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.st-check-issues li { padding: 8px 10px; border-radius: 12px; background: var(--surface); font-size: var(--t-small); }
-.st-check-issues li.is-must { box-shadow: inset 3px 0 0 var(--danger); }
-.st-check-issues strong { display: block; }
-.st-check-issues summary { cursor: pointer; font-weight: 700; list-style-position: inside; }
-.st-check-issues details[open] summary { margin-bottom: 4px; }
-.st-check-issues span { display: block; color: var(--muted); margin-top: 2px; }
-.st-check-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.st-publish-anyway { display: flex; flex-direction: column; gap: 8px; padding: 14px; border: 1px solid color-mix(in srgb, var(--st-warning) 45%, var(--border)); border-radius: 16px; }
-.st-publish-anyway strong { font-size: var(--t-small); }
-.st-publish-anyway strong:focus { outline: none; }
-.st-publish-anyway strong:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 .st-publish-result .st-publish-result-warning { color: var(--st-warning-text); }
-.st-publish-anyway > span { color: var(--muted); font-size: var(--t-small); line-height: 1.45; }
 @media (max-width: 640px) {
   .st-mine-view { min-width: 64px; padding: 0 13px; }
 }
