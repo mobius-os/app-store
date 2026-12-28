@@ -1811,6 +1811,44 @@ test('the App Store waits when no agent could start on an app that was already b
   }
 })
 
+for (const [name, check, left] of [
+  ['stops waiting for an app no agent could start on once it was updated somewhere else', { update_available: false, pending_update_state: 'none' }],
+  ['stops waiting for an app no agent could start on once an agent was started somewhere else', { update_available: true, pending_update_state: 'needs_resolution', resolver: { chat_id: 'fix-chat', running: true, awaiting_owner: false } }],
+  ['still waits for an app no agent could start on when a newer release only needs installing', { update_available: true, pending_update_state: 'none' }, 'No agent is connected'],
+]) {
+  test(`the App Store ${name}`, async () => {
+    const { dom, restore } = useDom()
+    Object.defineProperty(dom.window.document, 'visibilityState', { value: 'visible', configurable: true })
+    const installs = []
+    const base = storeRoutes({ installs, voice: true })
+    let now = { update_available: true, pending_update_state: 'needs_resolution' }
+    let root
+    try {
+      root = await mountApp(dom, async (path, options) => {
+        if (path === '/api/apps/conflict-resolver-batch') return json({ detail: 'No agent is connected' }, 503)
+        if (/^\/api\/apps\/11\/update-check/.test(path)) return json(now)
+        return base(path, options)
+      })
+      const doc = dom.window.document
+      await updateAll(doc, () => wait(90))
+      assert.match(spotText(doc, 'store'), /Waiting for Voice/)
+      now = check
+      await act(async () => {
+        dom.window.dispatchEvent(new dom.window.MessageEvent('message', { source: dom.window.parent, data: { type: 'moebius:managed-app-event', event: { type: 'app_updated', appId: '11' } } }))
+        await wait(120)
+      })
+      assert.equal(installs.length, left ? 0 : 1, 'the App Store goes ahead only when nothing is left to wait for')
+      assert.equal(spotText(doc, 'voice').includes('No agent is connected'), !!left)
+      if (left) assert.match(spotText(doc, 'store'), /Waiting for Voice/)
+      if (check.resolver) assert.equal(updateButton(doc, 'voice').getAttribute('aria-label'), 'See the chat about Voice')
+    } finally {
+      if (root) await act(async () => root.unmount())
+      restore()
+      await rm(buildDir, { recursive: true, force: true })
+    }
+  })
+}
+
 // Update all with Voice and the App Store (and Memory, when `apps` lists it).
 // `batchPhase`: whether Voice's server batch is still 'applying' or 'complete'.
 // `batches: null` lists what was submitted.

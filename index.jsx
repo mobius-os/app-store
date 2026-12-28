@@ -2874,11 +2874,13 @@ export default function App({ appId, token }) {
   // started the Store does not wait for it.
   const othersRun = runningBatches.length > 0 || approvalPending() || Object.values(shownFixes).some(fix => fix.starting)
     || Object.values(spots).some(spot => spot.phase !== 'review')
-  // Why no agent could start is only on this page too.
+  // Why no agent could start is only on this page too. It counts while the app
+  // still needs its update, not once that landed or an agent started elsewhere.
+  const startError = lifecycle => ['conflict', 'update'].includes(lifecycle?.key) ? fixStarts[lifecycle.installedApp?.id]?.error : null
   const othersLeft = [...new Set([
     ...Object.keys(spots).filter(id => !spots[id].entries.some(fixStopped)
       && !['done', 'blocked', 'fixing'].includes(updateState({ review: spots[id], fixing: lifecycleById.get(id)?.key === 'fixing' }).kind)),
-    ...displayCatalog.filter(item => fixStarts[lifecycleById.get(item.id)?.installedApp?.id]?.error).map(item => item.id),
+    ...displayCatalog.filter(item => startError(lifecycleById.get(item.id))).map(item => item.id),
   ])]
   const othersOpen = othersLeft.length > 0
   const onlyLeft = othersLeft.length === 1 ? displayCatalog.find(item => item.id === othersLeft[0]) : null
@@ -2891,9 +2893,9 @@ export default function App({ appId, token }) {
     if (!app) return null
     const spot = spots[item.id]
     const review = spot && !(spot.phase === 'review' && spot.entries.some(fixStopped)) ? spot : null
-    const start = fixStarts[app.id]
+    const noStart = !review && startError(lifecycle)
     const blocked = lifecycle.key === 'conflict'
-    const state = landed[app.id] ? { kind: 'done', label: 'Done' } : !review && lifecycle.candidateRejected?.code === NEEDS_NEWER_MOBIUS ? NEEDS_NEWER_STATE : start?.error && !review ? { kind: 'failed', text: start.error, label: 'Try again' } : updateState({
+    const state = landed[app.id] ? { kind: 'done', label: 'Done' } : !review && lifecycle.candidateRejected?.code === NEEDS_NEWER_MOBIUS ? NEEDS_NEWER_STATE : noStart ? { kind: 'failed', text: noStart, label: 'Try again' } : updateState({
       review, stage: updateStages[item.id], fixing: lifecycle.key === 'fixing', ready: blocked || lifecycle.key === 'update',
     })
     return state && {
