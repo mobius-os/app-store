@@ -23,7 +23,7 @@ import {
 } from '../domain.js'
 import { ListingChecklist, ListingEditor, OWNER_CHOICES } from './ListingEditor.jsx'
 import { AppCover, AppDescription, ScreenshotThumb, ScreenshotViewer } from './DetailView.jsx'
-import { useIconTone } from './IconBox.jsx'
+import { IconBox, useIconTone } from './IconBox.jsx'
 import { LocalAppPage, LocalAppsList, PublishedAppPage, YourAppsList } from './PublishedApps.jsx'
 import { shareStatusLine } from '../private-sharing.js'
 import { SpotlightEditor } from './SpotlightEditor.jsx'
@@ -755,6 +755,7 @@ export function PublisherTab({
   const sentReview = heldBackReview(sentState)
   // Beside the empty tick its own sentence is enough on screen.
   const canConfirm = signedIn && githubReady && localRepositoryValid
+  const repositoryOpen = namingRepository || !localRepositoryValid
   const publishNeeds = !signedIn ? 'Sign in to Möbius to publish.'
     : !githubReady ? 'Connect GitHub to publish.'
       : !localRepositoryValid ? 'Name the repository with letters, numbers, dots, dashes or underscores.'
@@ -1012,7 +1013,8 @@ export function PublisherTab({
                   {paymentsCheck?.failed ? <p className="is-needed" role="alert">This could not be checked just now. Try again in a moment.</p> : null}
                 </div>
               ) : null}
-              <ReviewRow label="Edit listing" disabled={!!publishingId} onClick={() => changePart()} />
+              <ReviewRow label="Edit listing" aria-label="Edit listing" disabled={!!publishingId} onClick={() => changePart()}
+                         value={listing?.hero?.path ? <IconBox item={{ name: preview.name, installed_icon_url: preview.icon_url }} /> : ''} />
               {categoryEditable ? (
                 <ReviewRow label="Category" value={listingCategory?.title || 'Choose'} disabled={!!publishingId}
                            hint={listingCategory ? '' : 'Choose a category so people can find your app.'}
@@ -1025,15 +1027,19 @@ export function PublisherTab({
               {nothingNew ? null : (
                 <>
                   <ReviewRow label="Repository" value={`${githubLogin}/${localRepositoryName.trim()}`} disabled={!!publishingId}
-                             aria-expanded={namingRepository} onClick={() => setNamingRepository((open) => !open)} />
-                  {namingRepository || !localRepositoryValid ? (
+                             aria-expanded={repositoryOpen} onClick={() => setNamingRepository((open) => !open)} />
+                  {repositoryOpen ? (
                     <div className="st-review-repository">
                       <label className="st-publisher-repository-name">
                         <span aria-hidden="true">{githubLogin}/</span>
                         <input value={localRepositoryName} aria-label="Public repository name" autoCapitalize="none" autoCorrect="off"
                                aria-invalid={!localRepositoryValid} disabled={!!publishingId}
-                               onChange={(event) => setLocalRepositoryName(event.target.value)} />
+                               aria-describedby={localRepositoryValid ? undefined : 'st-repository-needs'}
+                               onChange={(event) => { setNamingRepository(true); setLocalRepositoryName(event.target.value) }} />
                       </label>
+                      {localRepositoryValid ? null : (
+                        <p id="st-repository-needs" className="st-edit-hint is-needed">Use only letters, numbers, dots, dashes or underscores.</p>
+                      )}
                     </div>
                   ) : null}
                 </>

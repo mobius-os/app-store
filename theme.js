@@ -3165,6 +3165,7 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
    The step has its own Back, so the Library's tabs make room for it. */
 .st-root:has(.st-publisher.is-reviewing) { --st-strip: 0px; }
 .st-root:has(.st-publisher.is-reviewing) > .st-libtabs-frame { display: none; }
+.st-root:has(.st-listing-page) > .st-header::after { content: none; }
 .st-listing-review-top:has(+ .st-listing-page) { position: relative; z-index: 2; height: 56px; }
 .st-listing-review-top:has(+ .st-listing-page) .st-back-btn { position: relative; min-height: 36px; margin: 0; padding: 0 14px 0 10px; border-radius: 999px; background: var(--bg); }
 .st-listing-review-top:has(+ .st-listing-page) .st-back-btn::before { content: ""; position: absolute; inset: -4px 0; }
@@ -3204,7 +3205,10 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
 .st-review-check > .st-link-btn { min-height: 44px; }
 .st-review-check > p { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: var(--t-small); line-height: 1.45; }
 .st-review-check > .is-needed { margin-top: 6px; color: var(--text); font-weight: 600; }
+.st-review-row .st-icon-wrap { width: 32px; height: 32px; margin-left: auto; border-radius: 8px; }
+.st-review-row .st-icon-letter { font-size: var(--t-body); }
 .st-review-repository { padding: 4px 0 12px; }
+.st-review-repository > .st-edit-hint { margin: 8px 0 0; }
 .st-review-repository input { flex: 1; min-height: 44px; padding: 0 12px 0 0; color: var(--text); font: 400 var(--t-body) var(--font); }
 @media (hover: hover) {
   .st-review-row:hover:not(:disabled) { background: var(--surface); }
