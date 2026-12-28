@@ -1469,7 +1469,7 @@ test('the publish review lets the owner fill in the listing by hand', async () =
   assert.match(editor, /Save listing/)
   assert.match(editor, /Ask an agent/)
   assert.match(editor, /Do it all with an agent/)
-  assert.match(editor, /not your own/)
+  assert.match(editor, /become public\. Don’t show your own data/)
 })
 
 test('editing and accepting a new listing revision invalidate publish consent', async () => {

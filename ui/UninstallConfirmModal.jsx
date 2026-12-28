@@ -18,10 +18,8 @@ export function UninstallConfirmModal({ app, busy, failure, onConfirm, onCheckSt
       <div className="st-sheet" ref={sheetRef} onClick={e => e.stopPropagation()}>
         <h3 className="st-sheet-title" id="st-uninstall-title">Uninstall {app.name}?</h3>
         <p className="st-sheet-body">
-          This disables the app, removes its agent instructions, skills, and
-          scheduled jobs, and hides it from Möbius. You can recover its private
-          files by reinstalling within 7 days; shared files it created are not erased
-          automatically.
+          Its skills, agent instructions and scheduled jobs go too. Reinstall within
+          7 days to get its private files back. Shared files it created stay.
         </p>
         {failure ? (
           <div className="st-detail-note">

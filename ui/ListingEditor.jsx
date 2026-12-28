@@ -16,9 +16,10 @@ const {
   screenshots: MAX_SCREENSHOTS,
 } = LISTING_LIMITS
 
+// Blank until the room is running out; its field describes itself by it.
 function Counter({ value, max, id }) {
   const used = utf8Length(value.trim())
-  return <span id={id} className={`st-edit-count${used > max ? ' is-over' : ''}`}>{used}/{max} bytes</span>
+  return <span id={id} className={`st-edit-count${used > max ? ' is-over' : ''}`}>{used < max * .8 ? '' : `${used}/${max} bytes`}</span>
 }
 
 // A real file input inside its label, visually hidden: keyboard, screen
@@ -53,7 +54,6 @@ export function ListingChecklist({ checklist, agentBusy, agent = null, onAgent, 
   // banner that can't be used), and holds back publishing like any other.
   const required = checklist.filter((item) => !item.optional || !item.done)
   const done = required.filter((item) => item.done).length
-  const onlyPayments = done < required.length && required.every((item) => item.done || item.id === 'payments')
   // An agent can't do any of what's left.
   const onlyOwner = done < required.length
     && required.every((item) => item.done || item.id === 'payments' || OWNER_CHOICES.includes(item.id))
@@ -67,17 +67,6 @@ export function ListingChecklist({ checklist, agentBusy, agent = null, onAgent, 
       <div className="st-checklist-head">
         <div>
           <strong>{done === required.length ? 'Everything needed is here' : `${required.length - done} of ${required.length} still needed`}</strong>
-          <span>
-            {agent
-              ? (agent.awaitingOwner
-                ? 'The agent has a question for you in its chat.'
-                : 'An agent is working on this listing. Its parts appear here as it finishes them.')
-              : onlyPayments
-                ? 'The listing itself is done. What’s left is about your payouts.'
-                : onlyOwner
-                  ? 'What’s left is up to you.'
-                  : 'Fill these in below, or hand any part to an agent.'}
-          </span>
         </div>
         {agent || !onlyOwner ? (
           <div className="st-checklist-actions">
@@ -224,7 +213,6 @@ export function ListingEditor({
           </ImagePicker>
         </div>
       </div>
-      <p className="st-edit-hint">Use a square, app-specific icon with one clear mark. Check that it reads at the preview size; generic placeholders and fine detail are hard to recognize.</p>
 
       <label className="st-edit-field" htmlFor={`${ids}-tagline`}>
         <span className="st-edit-label">Tagline <Counter value={draft.tagline} max={TAGLINE_MAX} /></span>
@@ -250,7 +238,7 @@ export function ListingEditor({
 
       <fieldset className="st-edit-field">
         <legend className="st-edit-label">Screenshots <span className="st-edit-count">{shots.length}/{MAX_SCREENSHOTS}</span></legend>
-        <p className="st-edit-hint">Everything here becomes public. Show demo or empty data, not your own.</p>
+        <p className="st-edit-hint">These become public. Don’t show your own data.</p>
         <div className="st-edit-shots">
           {shots.map((shot, index) => (
             <div className="st-edit-shot" key={shot.key}>
@@ -344,7 +332,7 @@ function LicensePicker({ value, licensing, onChange }) {
   return (
     <fieldset className="st-edit-field st-edit-license">
       <legend className="st-edit-label">License</legend>
-      <p className="st-edit-hint">Publishing makes your app’s source public. Choose how others may use it.</p>
+      <p className="st-edit-hint">Publishing makes your app’s source public.</p>
       {changing ? (
         <p className="st-edit-hint is-needed">
           {current
@@ -393,7 +381,6 @@ function CategoryPicker({ value, onChange }) {
   return (
     <fieldset className="st-edit-field st-edit-category">
       <legend className="st-edit-label">Category</legend>
-      <p className="st-edit-hint">Choose where people find your app in the Store.</p>
       <div className="st-edit-kind" role="group" aria-label="App or game">
         {[['apps', 'App'], ['games', 'Game']].map(([id, label]) => (
           <button key={id} type="button" className={shownKind === id ? 'is-active' : ''} aria-pressed={shownKind === id}
@@ -411,9 +398,7 @@ function CategoryPicker({ value, onChange }) {
           </button>
         ))}
       </div>
-      <p className={`st-edit-hint${current ? '' : ' is-needed'}`}>{current
-        ? `Shows under ${current.kind === 'games' ? 'Games' : 'Apps'} › ${current.title}.`
-        : 'Pick a category to publish this app.'}</p>
+      {current ? null : <p className="st-edit-hint is-needed">Pick a category to publish this app.</p>}
     </fieldset>
   )
 }

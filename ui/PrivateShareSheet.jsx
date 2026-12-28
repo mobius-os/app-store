@@ -87,15 +87,15 @@ export function PrivateShareSheet({
         <div className="st-pv-sheet-top">
           <button type="button" className="st-see" onClick={onClose} disabled={!!busy}>Done</button>
         </div>
-        <h3 className="st-sheet-title" id="st-pv-share-title">Share privately</h3>
+        <h3 className="st-sheet-title" id="st-pv-share-title">Share {name} privately</h3>
         <p className="st-sheet-body">
-          Only people you invite can see and install {name}. They need GitHub connected in Möbius. GitHub also lets them edit this shared copy, but your next Send update replaces anything they change.
+          Invited people need GitHub and can edit the shared copy.
         </p>
         {blocked ? (
           <div className="st-lib-notice st-pv-notice" role="status">
             <span className="st-lib-notice-copy">
               <strong>{github.connected ? 'Turn on private GitHub access' : 'Connect GitHub first'}</strong>
-              <span>Your app is shared from a private repository on your GitHub, so Möbius needs private access to it.</span>
+              <span>Your app is shared from a private repository on your GitHub.</span>
             </span>
             <Go label="Open GitHub settings" onClick={onOpenGithubSettings} />
           </div>
@@ -121,7 +121,6 @@ export function PrivateShareSheet({
         ) : null}
         {people.length ? (
           <>
-            <div className="st-pv-label">People</div>
             <ul className="st-pv-people" aria-label="People">
               {people.map(person => {
                 const row = personRow(person)
@@ -142,7 +141,7 @@ export function PrivateShareSheet({
         ) : null}
         {share?.hasUnsentChanges ? (
           <div className="st-pv-actrow">
-            <span><strong>Send update</strong><span>You’ve changed {name} since you last sent it.</span></span>
+            <span><strong>Send update</strong></span>
             <Go label={busy === 'send' ? 'Sending…' : 'Send'} disabled={!!busy} onClick={sendUpdate} ariaLabel="Send update" />
           </div>
         ) : null}
@@ -158,7 +157,7 @@ export function PrivateShareSheet({
               </>
             ) : (
               <>
-                <span><strong>Stop sharing</strong><span>Removes everyone. Copies already installed keep working.</span></span>
+                <span><strong>Stop sharing</strong></span>
                 <Go label="Stop" disabled={!!busy} onClick={() => setConfirmStop(true)} ariaLabel="Stop sharing" />
               </>
             )}

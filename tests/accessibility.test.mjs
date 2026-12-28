@@ -71,7 +71,7 @@ test('small link and status text uses the full text colour, like the shell', () 
   // selection and status text. --text is the highest-contrast text role in
   // every theme, so these stay readable on light and dark pages.
   assert.match(theme, /--st-link: var\(--text\);/)
-  for (const selector of ['.st-link-btn', '.st-pagehead-eyebrow', '.st-search-cancel', '.st-mine-status.is-accent', '.st-card-installed.is-update',
+  for (const selector of ['.st-link-btn', '.st-search-cancel', '.st-mine-status.is-accent', '.st-card-installed.is-update',
     '.st-check-agent', '.st-bottombar-tab.is-active', '.st-mobius-back']) {
     const escaped = selector.replace(/[.-]/g, '\\$&')
     assert.match(theme, new RegExp(`\\n\\s*${escaped} \\{[^}]*?color: var\\(--st-link\\);`), `${selector} base rule`)

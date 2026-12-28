@@ -74,7 +74,6 @@ test('creator release details and public-listing action handle known, missing an
     await act(async () => root.render(React.createElement(PublishedAppPage, { ...props,
       state: { status: 'withdrawn', community_app_id: 'app_pocket-list', published_at: 'not a date' } })))
     assert.equal(dom.window.document.querySelector('.st-mine-numbers'), null, 'a withdrawn app shows no blank stats')
-    assert.match(dom.window.document.body.textContent, /Installs and ratings appear while the app is live/)
     assert.equal(dom.window.document.querySelector('time'), null)
     assert.match(dom.window.document.querySelector('.st-mine-release').textContent, /Not available/)
     assert.equal([...dom.window.document.querySelectorAll('button')].some(b => b.textContent === 'View in Store'), false)

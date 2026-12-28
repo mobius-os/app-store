@@ -431,7 +431,7 @@ test('a waiting invite counts on the Shared tab; Accept reviews access, then Get
     const sheet = env.doc.querySelector('.st-pv-sheet')
     assert.ok(sheet, 'accepting opens the install sheet')
     assert.match(sheet.textContent, /Shared privately by @jonas-k/)
-    assert.match(sheet.textContent, /Private · version 0\.2\.0/)
+    assert.match(sheet.textContent, /@jonas-k · version 0\.2\.0/)
     assert.match(sheet.textContent, /Its own saved data/)
     assert.deepEqual(store.requests.find(([, path]) => path === '/api/apps/preview')?.[2], { manifest_url: manifestUrl })
 
@@ -547,7 +547,7 @@ test('a shared app reads Shared by in Library, shows Access removed on its page,
     assert.match(page.querySelector('.st-dh-dev').textContent, /Shared by @maya-dev/)
     const removed = page.querySelector('.st-pv-removed')
     assert.match(removed.textContent, /@maya-dev stopped sharing this app\./)
-    assert.match(removed.textContent, /keeps working, with all your data, but it won’t get updates/)
+    assert.match(removed.textContent, /keeps working with all your data, but won’t get updates/)
     await click(button(removed, 'Uninstall'))
     assert.match(env.doc.querySelector('#st-uninstall-title').textContent, /Uninstall Trip Splitter\?/)
     await click(button(env.doc, 'Cancel'))
@@ -638,7 +638,7 @@ test('Your apps lists apps not in the Store with Share privately, which opens th
     await settle()
     await click(env.doc.querySelector('[data-focus-return="share:5"]'))
     const sheet = env.doc.querySelector('.st-pv-sheet')
-    assert.match(sheet.textContent, /Only people you invite can see and install Budget Buddy/)
+    assert.match(sheet.textContent, /Invited people need GitHub and can edit the shared copy/)
     assert.match(sheet.textContent, /@maya-dev/)
     assert.ok(sheet.querySelector('[aria-label="Send update"]'))
   } finally {
@@ -666,7 +666,7 @@ test('Sent without private access rechecks on Refresh and on coming back from Se
     })
     await click(env.doc.querySelector('[data-library-tab="invites"]'))
     await settle()
-    assert.match(env.doc.body.textContent, /Connect GitHub with private access/)
+    assert.match(env.doc.body.textContent, /Turn on private GitHub access to see who accepted/)
     const before = sharesRead()
     await click(button(env.doc, 'Refresh'))
     await settle()
@@ -675,7 +675,7 @@ test('Sent without private access rechecks on Refresh and on coming back from Se
     access = true
     await act(async () => { env.dom.window.dispatchEvent(new env.dom.window.Event('focus')) })
     await settle()
-    assert.doesNotMatch(env.doc.body.textContent, /Connect GitHub with private access/)
+    assert.doesNotMatch(env.doc.body.textContent, /Turn on private GitHub access to see who accepted/)
     const pills = [...env.doc.querySelectorAll('[aria-label="Sent invitations"] .st-pv-pill')]
     assert.deepEqual(pills.map(pill => pill.textContent), ['Pending'])
     // With access on, returning no longer re-reads without a throttle.

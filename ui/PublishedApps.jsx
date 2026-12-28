@@ -306,9 +306,7 @@ export function PublishedAppPage({
           <div><b>{ratingText(state)}</b><span>average rating</span><RatingCount count={stats?.rating_count} /></div>
           <div><b>{formatCount(stats?.review_count ?? (reviews && !hasMoreReviews ? written.length : null))}</b><span>written reviews</span></div>
         </div>
-      ) : (
-        <p className="st-mine-status">Installs and ratings appear while the app is live.</p>
-      )}
+      ) : null}
 
       <h3 className="st-mine-section">Written reviews</h3>
       {hasMoreReviews ? <p className="st-mine-status">Showing the latest reviews, not the full total.</p> : null}
@@ -318,7 +316,7 @@ export function PublishedAppPage({
         ) : reviews === null ? (
           <div className="st-mine-empty" role="status">Loading reviews…</div>
         ) : !written.length ? (
-          <div className="st-mine-empty">{hasMoreReviews ? 'No written reviews on this page.' : 'No written reviews yet. Star ratings count toward the average even without a written review.'}</div>
+          <div className="st-mine-empty">{hasMoreReviews ? 'No written reviews on this page.' : 'No written reviews yet.'}</div>
         ) : written.map((review) => (
           <article className="st-mine-review" key={review.id}>
             <div className="st-mine-review-top">
@@ -371,12 +369,12 @@ export function LocalAppPage({ app, status, onBack, onSharePrivately, onPublish,
       </header>
       <div className="st-pv-rows">
         <button type="button" className="st-pv-actrow is-button" onClick={onSharePrivately} data-focus-return={`share:${app.id}`}>
-          <span><strong>Share privately</strong><span>Only people you invite by GitHub username can install it.</span></span>
-          <span className="st-lib-go" aria-hidden="true">Share privately<ChevronRight width={16} height={16} /></span>
+          <span><strong>Share privately</strong></span>
+          <span className="st-lib-go" aria-hidden="true"><ChevronRight width={16} height={16} /></span>
         </button>
         <button type="button" className="st-pv-actrow is-button" onClick={onPublish} disabled={publishDisabled}>
-          <span><strong>Publish to the Store</strong><span>List it for everyone on Möbius. You’ll check its listing first.</span></span>
-          <span className="st-lib-go" aria-hidden="true">Publish<ChevronRight width={16} height={16} /></span>
+          <span><strong>Publish to the Store</strong></span>
+          <span className="st-lib-go" aria-hidden="true"><ChevronRight width={16} height={16} /></span>
         </button>
       </div>
     </section>

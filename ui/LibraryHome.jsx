@@ -280,7 +280,7 @@ export function LibraryHome({
           {rows.map(item => <AppRow key={item.id} item={item} lifecycleById={lifecycleById} route={routeFor(item.id)} update={updateFor?.(item)}
             shared={sharedFor?.(item)} token={token} onOpen={onOpenInstalled} onPage={onSelect} onUninstall={onUninstall} />)}
         </ul>
-      ) : <div className="st-libempty"><b>No apps yet</b><span>Browse the Store to find your first one.</span></div>}
+      ) : <div className="st-libempty"><b>No apps yet</b></div>}
       {ownCollections.length ? (
         <section className="st-lib-sec" aria-labelledby="st-lib-cols">
           <div className="st-lib-sech"><h2 id="st-lib-cols">Collections</h2></div>
@@ -531,7 +531,7 @@ export function LibraryCollectionPage({ collection, items, lifecycleById, routeF
           {members.map(item => <Capsule key={item.id} item={item} lifecycleById={lifecycleById} routeFor={routeFor} token={token}
             onSelect={onSelect} sub={relativeDay(appOf(item, lifecycleById)?.last_opened_at) || 'Not opened yet'} />)}
         </div>
-      ) : <p className="st-lib-note">No apps here yet. You can also add apps from their Library pages.</p>}
+      ) : <p className="st-lib-note">No apps here yet.</p>}
     </div>
   )
 }
