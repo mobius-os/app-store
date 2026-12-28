@@ -6,7 +6,7 @@ import { highlightLibraryRow, libraryRoutesFor } from './store-library-route.js'
 import { watchCatalogFreshness, loadCommunityWindow } from './catalog-freshness.js'
 import { useSemanticSearch, mergeSearchResults, searchHitLookup } from './semantic-search.js'
 import { useStoredList } from './stored-list.js'
-import { APP_OUTDATED, NEEDS_NEWER_MOBIUS, mobiusUpdatesSection } from './compatibility.js'
+import { APP_OUTDATED, NEEDS_NEWER_MOBIUS, mismatchCode, mobiusUpdatesSection } from './compatibility.js'
 // App Store — thin app shell. The module tree is declared in mobius.json's
 // source_files; the multi-file installer fetches each path and Rolldown bundles
 // from this entry, resolving the relative imports below at compile time.
@@ -2871,13 +2871,17 @@ export default function App({ appId, token }) {
     }
   }
   const selfQueued = selfSpot?.entries[0].status === 'queued'
-  const selfUpdateHere = selfWaits || selfSpot || selfUpdate.fixing ? {
-    state: selfUpdate.kind === 'conflict' && selfUpdate.msg ? { kind: 'failed', text: selfUpdate.msg, label: 'Try again' }
+  const selfState = selfUpdate.kind === 'conflict' && selfUpdate.msg ? { kind: 'failed', text: selfUpdate.msg, label: 'Try again' }
       : selfQueued && othersRun ? { kind: 'busy', label: 'Waiting' }
         : selfQueued && othersOpen && !selfStep.now ? { kind: 'ready', sub: 'Updates after the others' }
-          : updateState({ review: selfSpot, fixing: selfUpdate.fixing, ready: selfReady }),
+          : !selfSpot && selfUpdate.kind === 'update' && selfUpdate.refusal === NEEDS_NEWER_MOBIUS ? NEEDS_NEWER_STATE
+            : updateState({ review: selfSpot, fixing: selfUpdate.fixing, ready: selfReady })
+  const selfUpdateHere = selfWaits || selfSpot || selfUpdate.fixing ? {
+    state: selfState,
     fix: shownFixes[appId] || null, onOpenFix: openFix, disabled: updatesDisabled,
     onUpdate: async () => {
+      if (selfState?.kind === 'blocked') return openMobiusUpdates()
+      if (selfState?.act === 'close') return setSelfStep(null)
       if (selfUpdate.kind === 'conflict') return selfUpdate.resolve()
       // Reloading over updates that may still start would lose them.
       await resendLost()
@@ -3051,10 +3055,12 @@ export default function App({ appId, token }) {
     })),
   ]
   // What the last check knows: apps it called current, and those it could not
-  // look at. Apps with no source of updates count as neither.
+  // look at. Apps with no source of updates count as neither, and a release this
+  // Möbius cannot run is an answer too.
   const libraryChecked = useMemo(() => {
     const checks = sourceBackedInstalledApps(libraryInstalledItems.map(item => lifecycleById.get(item.id)?.installedApp)).map(app => updateChecks[app.id])
-    return { count: checks.filter(check => check?.available === false).length, unchecked: checks.filter(check => typeof check?.available !== 'boolean').length, checking: !initialChecksSettled }
+    return { count: checks.filter(check => check?.available === false).length, unchecked: checks.filter(check => typeof check?.available !== 'boolean' && !mismatchCode(check?.candidateRejected?.code)).length,
+      waiting: checks.filter(check => check?.candidateRejected?.code === NEEDS_NEWER_MOBIUS).length, checking: !initialChecksSettled }
   }, [libraryInstalledItems, lifecycleById, updateChecks, initialChecksSettled])
   const lastCheckedAt = useMemo(() => Object.values(updateChecks || {})
     .map(check => check?.checkedAt).filter(Boolean).sort().pop() || null, [updateChecks])
@@ -3803,7 +3809,7 @@ export default function App({ appId, token }) {
                   {libraryHomeOpen ? (libraryPickItem ? (
               <LibraryAppPage item={libraryPickItem} lifecycleById={lifecycleById} routeFor={libraryRouteFor} token={token}
                 action={libraryPickAction}
-                checkedManifest={capabilityReviews[libraryPickItem.id]?.preview?.manifest}
+                preview={capabilityReviews[libraryPickItem.id]?.preview}
                 update={updateFor(libraryPickItem)} check={updateChecks[lifecycleById.get(libraryPickItem.id)?.installedApp?.id]}
                 ownCollections={libraryOwnShown} suggested={librarySuggested}
                 shared={sharedFor(libraryPickItem)}

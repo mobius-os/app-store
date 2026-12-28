@@ -879,15 +879,15 @@ export function appLifecycleFor(item, {
   const sourceCheckUnavailable = !!(
     installedApp &&
     updateCheck &&
-    gitUpdate === null
+    gitUpdate === null &&
+    // The check answered: the new release is one only its maker can repair. That
+    // asks nothing of the owner, so the app stays an ordinary installed one.
+    updateCheck.candidateRejected?.code !== APP_OUTDATED
   )
   // The platform fetched a candidate but would not apply it to this app (a
   // moved repository, or a package that is not this app). Say why rather
   // than show a silent Open.
-  // A release only its maker can repair asks nothing of the owner: the app
-  // stays an ordinary installed one.
   const candidateRejected = sourceCheckUnavailable && updateCheck.candidateRejected?.message
-    && updateCheck.candidateRejected.code !== APP_OUTDATED
     ? updateCheck.candidateRejected
     : null
   const conflict = pendingUpdateState === 'needs_resolution'

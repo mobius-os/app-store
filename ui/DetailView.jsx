@@ -15,7 +15,7 @@ import { fetchRecentChanges } from '../api.js'
 import { useSheetFocus } from './sheetFocus.js'
 import { SharedAccessRemoved } from './PrivateInvites.jsx'
 import { sharedByText } from '../private-sharing.js'
-import { APP_OUTDATED, INSTALL_MISMATCH_TEXT, MISMATCH_TITLE, NEEDS_NEWER_MOBIUS, mismatchCode, missingAdditions, missingInstalledAdditions } from '../compatibility.js'
+import { APP_OUTDATED, INSTALL_MISMATCH_TEXT, MISMATCH_TITLE, NEEDS_NEWER_MOBIUS, UPDATE_MISMATCH_TEXT, mismatchCode, missingAdditions, missingInstalledAdditions } from '../compatibility.js'
 import { MissingAdditions } from './MissingAdditions.jsx'
 
 function setupMetaText(setup, storeInstalled) {
@@ -111,8 +111,8 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
   // Checking again cannot change what this Möbius has, so a mismatch offers the
   // step that can: updating Möbius, or nothing while its maker has to act.
   const mismatch = retryAccess && capabilityReview?.status === 'error' ? mismatchCode(capabilityReview.code) : null
-  const missing = !storeInstalled && checkedDigest ? missingAdditions(m, capabilityReview.preview.capability_contract)
-    : missingInstalledAdditions(m, storeInstalled)
+  const missing = checkedDigest ? missingAdditions(m, capabilityReview.preview.capability_contract)
+    : missingInstalledAdditions(capabilityReview?.preview, storeInstalled)
   const primaryActionDisabled =
     busy ||
     mismatch === APP_OUTDATED ||
@@ -522,7 +522,7 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
               <div className="st-technical-body">
                 <div className="st-esm-note">
                   <div className="st-technical-summary-meta">{releaseSummary}</div>
-                  {sourceCheck?.available === null ? 'Source verification was unavailable on the last check.'
+                  {sourceCheck?.available === null ? UPDATE_MISMATCH_TEXT[sourceCheck.candidateRejected?.code] || 'Source verification was unavailable on the last check.'
                     : sourceCheck ? (sourceCheck.available ? 'An update was found.' : 'Your installed copy matches the latest release.')
                       : 'Source verification has not completed yet.'}
                   {installedRevision && <div className="st-esm-dep-list">Installed source revision: {installedRevision}</div>}

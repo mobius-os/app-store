@@ -880,6 +880,7 @@ test('all set counts only what the last check could look at', async () => {
     const { renderToStaticMarkup } = await import('react-dom/server')
     const text = props => renderToStaticMarkup(React.createElement(LibraryAllSet, props)).replace(/<[^>]+>/g, '')
     assert.equal(text({ count: 3 }), 'You’re all setAll 3 apps are up to date')
+    assert.equal(text({ count: 2, waiting: 1 }), 'No updates found2 apps are up to dateThe update for 1 app needs a newer Möbius')
     assert.equal(text({ count: 0, unchecked: 3 }), 'Couldn’t check for updates3 apps couldn’t be checked. The Store tries again by itself.')
     assert.equal(text({ count: 0, checking: true }), 'Checking for updates')
   } finally {
@@ -1882,6 +1883,25 @@ test('an App Store release without a pinned source is never installed', async ()
       assert.deepEqual(installed(), [])
       assert.match(spotText(doc, 'store'), /could not be checked/)
     })
+})
+
+test('an App Store release this Möbius cannot run says so instead of offering to try again', async () => {
+  const refuse = detail => () => json({ detail }, 400)
+  await withStoreFollow({ storePreview: refuse('Unknown capability `chat.draft.read`.') }, async ({ doc, installed, tapRow }) => {
+    const settings = []
+    Object.defineProperty(doc.defaultView, 'parent', { value: { postMessage: message => settings.push(message) }, configurable: true })
+    assert.doesNotMatch(doc.body.textContent, /could not be checked/)
+    await tapRow('store', 'Update Möbius')
+    assert.deepEqual(settings.filter(message => message.type === 'moebius:open-settings').map(message => message.section), ['customization'])
+    assert.deepEqual(installed(), [])
+  })
+  await withStoreFollow({ storePreview: refuse('Manifest permission `permissions.job_secret_read` has been removed; apps never read key values.') }, async ({ doc, installed, tapRow }) => {
+    await tapRow('store')
+    assert.match(spotText(doc, 'store'), /its maker needs to update it/)
+    await tapRow('store', 'OK')
+    assert.doesNotMatch(spotText(doc, 'store') || '', /its maker/)
+    assert.deepEqual(installed(), [])
+  })
 })
 
 test('wider access only the update check knows about still asks before the App Store updates', async () => {

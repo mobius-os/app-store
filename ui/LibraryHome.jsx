@@ -563,7 +563,7 @@ export function LibraryAppPage({
   onDetails, onUninstall, onToggleCollection, onCreateCollection, update = null, check = null,
   // An app someone shared privately: { fromLogin, access }. `sourceRemoved`:
   // its update check found the private source closed to this owner.
-  shared = null, sourceRemoved = false, checkedManifest = null, onUpdateMobius,
+  shared = null, sourceRemoved = false, preview = null, onUpdateMobius,
 }) {
   const app = appOf(item, lifecycleById)
   const lifecycle = lifecycleById.get(item.id)
@@ -618,7 +618,7 @@ export function LibraryAppPage({
       {shared?.access === 'removed' || sourceRemoved ? (
         <SharedAccessRemoved shared={shared} onUninstall={app && onUninstall ? () => onUninstall(app) : null} />
       ) : null}
-      <MissingAdditions titles={missingInstalledAdditions(checkedManifest, app)} onUpdateMobius={onUpdateMobius} />
+      <MissingAdditions titles={missingInstalledAdditions(preview, app)} onUpdateMobius={onUpdateMobius} />
       <div className="st-strip st-lib-strip">
         <div><span>Last opened</span><strong>{openedText}</strong></div>
         <div><span>Version</span><strong>{app?.version || item.manifest?.version || '—'}</strong></div>
@@ -684,13 +684,14 @@ function sinceText(value, now = Date.now()) {
 }
 
 // No update is waiting: say so, calmly, with the real time of the last check.
-// `count` is only the apps that check called up to date; `unchecked` are the
-// ones it could not look at, so nothing is claimed about them.
-export function LibraryAllSet({ count, unchecked = 0, checking = false, checkedAt }) {
+// `count` is only the apps that check called up to date; `waiting` have an
+// update that needs a newer Möbius; `unchecked` are the ones it could not look
+// at, so nothing is claimed about them.
+export function LibraryAllSet({ count, unchecked = 0, waiting = 0, checking = false, checkedAt }) {
   const since = sinceText(checkedAt)
   if (checking) return <section className="st-lib-allset" aria-label="Updates"><h2>Checking for updates</h2></section>
   const missed = unchecked === 1 ? '1 app couldn’t be checked' : `${unchecked} apps couldn’t be checked`
-  if (unchecked && !count) return (
+  if (unchecked && !count && !waiting) return (
     <section className="st-lib-allset" aria-label="Updates">
       <h2>Couldn’t check for updates</h2>
       <p>{missed}. The Store tries again by itself.</p>
@@ -699,8 +700,9 @@ export function LibraryAllSet({ count, unchecked = 0, checking = false, checkedA
   return (
     <section className="st-lib-allset" aria-label="Updates">
       <Check className="st-flow-mark" width={44} height={44} aria-hidden="true" />
-      <h2>{unchecked ? 'No updates found' : 'You’re all set'}</h2>
-      {count ? <p>{count === 1 ? '1 app is up to date' : `${unchecked ? '' : 'All '}${count} apps are up to date`}{since ? ` · ${since}` : ''}</p> : null}
+      <h2>{unchecked || waiting ? 'No updates found' : 'You’re all set'}</h2>
+      {count ? <p>{count === 1 ? '1 app is up to date' : `${unchecked || waiting ? '' : 'All '}${count} apps are up to date`}{since ? ` · ${since}` : ''}</p> : null}
+      {waiting ? <p>{waiting === 1 ? 'The update for 1 app needs a newer Möbius' : `The updates for ${waiting} apps need a newer Möbius`}</p> : null}
       {unchecked ? <p>{missed}</p> : null}
     </section>
   )

@@ -51,14 +51,13 @@ export function missingAdditions(manifest, contract) {
   return [...new Set(titles)]
 }
 
-// The same for an app that is already installed. The listing describes the
-// installed release only when their versions agree. An app added before Möbius
-// learned about additions has none on record although Möbius knows them now
-// (its row then carries `contributes`): a newer Möbius is not what it needs.
-export function missingInstalledAdditions(manifest, app) {
-  if (!app || !manifest || app.version !== manifest.version) return []
-  if ('contributes' in app && !app.capability_contract?.contributes) return []
-  return missingAdditions(manifest, app.capability_contract)
+// The same for an app that is already installed. `preview` is this Möbius's own
+// reading of the listing, so it says what this Möbius accepts today; the
+// contract saved with the app says only what the one that installed it did. It
+// describes the installed release only when their versions agree.
+export function missingInstalledAdditions(preview, app) {
+  if (!app || !preview?.manifest || app.version !== preview.manifest.version) return []
+  return missingAdditions(preview.manifest, preview.capability_contract)
 }
 
 export function missingAdditionsText(titles) {
