@@ -455,7 +455,7 @@ export function LibraryUpdates({
           <div className="st-up-head">
             <div>
               <h2 aria-live="polite">{title}</h2>
-              {text ? <p>{text}</p> : null}
+              {text ? <p>{text}</p> : allSet?.checking ? <p>Still checking your other apps</p> : null}
             </div>
             {all > 1 ? <button type="button" className="st-flow-main" disabled={disabled} data-focus-return="library-update-all"
               aria-label={`Update all ${all} apps`} onClick={onUpdateAll}>Update all</button> : null}
