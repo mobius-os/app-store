@@ -359,7 +359,8 @@ export function PublisherTab({
   const { fix: reviewFix, start: startReviewFix } = useReviewFix(openEntry?.app, openEntry?.state?.review, {
     ask: onFixReview, status: onReviewFixStatus,
   })
-  // While a version waits, Your apps follows it to the Store's decision.
+  // While a version waits, Your apps follows it to the Store's decision: at once
+  // when Möbius notifies about it, and by asking again where no nudge arrives.
   const waiting = published.map(({ state }) => (state?.review?.status === 'in_review' ? state.review.commit_sha : ''))
     .filter(Boolean).join()
   useEffect(() => {
@@ -367,14 +368,26 @@ export function PublisherTab({
     const since = Date.now()
     let timer = null
     let left = false
+    let missed = false
+    const refresh = async () => {
+      missed = window.mobius?.visible === false
+      if (!missed) await onRefreshPublicationStates()
+    }
     const look = () => {
       timer = setTimeout(async () => {
-        if (window.mobius?.visible !== false) await onRefreshPublicationStates()
+        await refresh()
         if (!left) look()
       }, reviewLookDelay(Date.now() - since))
     }
     look()
-    return () => { left = true; clearTimeout(timer) }
+    const stopNudges = window.mobius?.onActivity?.(refresh)
+    const stopWatching = window.mobius?.onVisibilityChange?.((visible) => { if (visible && missed) void refresh() })
+    return () => {
+      left = true
+      clearTimeout(timer)
+      stopNudges?.()
+      stopWatching?.()
+    }
   }, [waiting, onRefreshPublicationStates])
   // Your apps that are not in the Store can be shared privately instead.
   const canSharePrivately = privateSharing?.available === true
