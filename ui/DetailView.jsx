@@ -18,6 +18,7 @@ import { SharedAccessRemoved } from './PrivateInvites.jsx'
 import { sharedByText } from '../private-sharing.js'
 import { APP_OUTDATED, INSTALL_MISMATCH_TEXT, MISMATCH_TITLE, NEEDS_NEWER_MOBIUS, UPDATE_MISMATCH_TEXT, mismatchCode, missingAdditions, missingInstalledAdditions } from '../compatibility.js'
 import { MissingAdditions } from './MissingAdditions.jsx'
+import { RetiredNotice } from './RetiredNotice.jsx'
 
 function setupMetaText(setup, storeInstalled) {
   if (setup.scope === 'system') {
@@ -340,6 +341,7 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
           {storeInstalled && (shared?.access === 'removed' || sourceRemoved) ? (
             <SharedAccessRemoved shared={shared} onUninstall={() => onUninstall(storeInstalled)} />
           ) : null}
+          {storeInstalled ? <RetiredNotice item={item} /> : null}
           {isFreshInstall && capabilityReview?.status === 'refused' ? (
             <p className="st-detail-note" role="alert">Access changed. Nothing was installed. Tap {primaryLabel} to try again.</p>
           ) : null}

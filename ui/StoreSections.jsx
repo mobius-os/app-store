@@ -335,7 +335,7 @@ const COVER_ICONS = [
   ['memory', 15, 42, 72, .8], ['maps', 85, 41, 72, .8], ['kanban', 12, 80, 64, .62], ['habits', 88, 79, 64, .62],
   ['reflection', 19, 13, 60, .62], ['social', 81, 11, 60, .62], ['latex', 38, 10, 54, .6], ['webstudio', 62, 9, 54, .6],
   ['integrations', 36, 86, 54, .6], ['workout', 64, 87, 54, .6], ['beat-machine', 5, 58, 56, .42], ['news', 95, 57, 56, .42],
-  ['connect', 6, 22, 52, .36], ['tasks', 94, 20, 52, .36],
+  ['connect', 6, 22, 52, .36], ['skills', 94, 20, 52, .36],
 ]
 
 export function OfficialStorefront({ items, token, onPick, libraryRouteFor = () => null, onOpenLibraryRoute,
