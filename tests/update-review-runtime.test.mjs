@@ -112,6 +112,41 @@ test('the first open never waits for the sidebar count; the startup round after 
   }
 })
 
+test('a found update shows while a slow app is still being checked, and the last round\'s updates are checked first', async () => {
+  const { dom, restore } = useDom()
+  const doc = dom.window.document
+  const checked = []
+  let saved = { generation: 4, apps: { 11: { place: 'ready', generation: 4 } }, listings: {}, membership: null }
+  let answerMemory, root
+  const memory = new Promise(resolve => { answerMemory = resolve })
+  try {
+    root = await mountApp(dom, async (path, options) => {
+      if (path === '/api/apps/') return json([memoryRow, voiceRow])
+      if (path === '/api/apps/update-batches') return json({ batches: [] })
+      if (path.endsWith('/store/library-updates.json')) {
+        if (options.method === 'PUT') saved = JSON.parse(options.body)
+        return json(saved)
+      }
+      const id = Number(path.match(/^\/api\/apps\/(11|12)\/update-check/)?.[1])
+      if (id) checked.push(id)
+      if (id === 12) await memory
+      if (id) return json({ update_available: id === 11, pending_update_state: 'none', upstream_version: '2.0.0' })
+      return null
+    })
+    await act(async () => { await wait(60) })
+    assert.deepEqual(checked, [11, 12])
+    assert.equal(updatesTitle(doc), '1 update ready')
+    assert.match(doc.querySelector('.st-up-head').textContent, /Still checking your other apps/)
+    assert.equal(doc.querySelector('[data-library-tab="update"]').textContent, 'Updates', 'no count until every app answered')
+    await act(async () => { answerMemory(); await wait(40) })
+    assert.equal(updatesTitle(doc), '1 update ready')
+    assert.doesNotMatch(doc.querySelector('.st-up-head').textContent, /Still checking/)
+  } finally {
+    if (root) await act(async () => root.unmount())
+    restore()
+  }
+})
+
 test('each Library tab controls the same rendered panel and supplies its current label', async () => {
   const { dom, restore } = useDom()
   const doc = dom.window.document

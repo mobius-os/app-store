@@ -113,11 +113,13 @@ export function readyUpdateCount(state) {
 // conflict), which is newer than any check still in flight. A failed
 // write never blocks a later round: each round reconciles the count, even
 // when it hasn't changed. A Möbius without badges answers 404 once and the
-// Store stops reporting.
+// Store stops reporting. `readyIds()` is the apps the record last written here
+// says have an update.
 export function createLibraryUpdates({ appId, token }) {
   const path = `/api/storage/apps/${appId}/${LIBRARY_UPDATES_PATH}`
   const headers = { Authorization: `Bearer ${token}` }
   let unsupported = false
+  let ready = new Set()
 
   // One write at a time: every finished app reports here, and writes that
   // overlap refuse each other.
@@ -144,7 +146,10 @@ export function createLibraryUpdates({ appId, token }) {
         },
         body: JSON.stringify(next),
       })
-      if (answer.ok) return next
+      if (answer.ok) {
+        ready = new Set(Object.keys(next.apps).filter(id => next.apps[id].place === 'ready'))
+        return next
+      }
       if (answer.status !== 412) return null
     }
     return null
@@ -199,5 +204,5 @@ export function createLibraryUpdates({ appId, token }) {
     return record(await claim(), { checks })
   }
 
-  return { claim, record, confirm }
+  return { claim, record, confirm, readyIds: () => ready }
 }

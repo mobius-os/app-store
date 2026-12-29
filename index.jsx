@@ -334,17 +334,25 @@ const CANDIDATE_REJECTION_CODES = new Set(['identity_mismatch', 'repository_move
 // Use the same bounded pool as manifest refetches. fetchUpdateCheck never
 // throws; callers merge answered ids and leave unavailable rows unknown. Every
 // source-backed installed row shares this authority.
-// `releaseUnknown`: ids of pinned installs whose listing couldn't be read now or before.
-async function fetchUpdateChecksFor(rows, token, catalogItems = [], communityListings = {}, releaseUnknown = new Set()) {
+// Only the apps in `awaitsListing` wait for the registry: `listingsReady`
+// resolves to { listings, releaseUnknown }, where `releaseUnknown` holds the
+// pinned installs whose listing couldn't be read now or before. Those apps go
+// last and `readyIds` (updates the last round found) first, and `onUpdate` gets
+// each found update at once, so the list never waits for the slowest app.
+async function fetchUpdateChecksFor(rows, token, {
+  catalogItems = [], knownListings = {}, awaitsListing = new Set(), listingsReady, readyIds = new Set(), onUpdate,
+}) {
   if (!rows.length) return {}
   const candidateUrls = updateCandidateUrlsByInstalledId(rows, catalogItems)
-  for (const app of rows) {
-    const listing = communityListingForInstalled(communityListings, app)
-    if (!candidateUrls[app.id] && listing?.manifest_url) candidateUrls[app.id] = listing.manifest_url
-  }
-  const results = await mapWithConcurrency(rows, MANIFEST_FETCH_CONCURRENCY, async (app) => {
-    const check = await fetchUpdateCheck(app.id, token, candidateUrls[app.id])
+  const rank = app => (readyIds.has(String(app.id)) ? 0 : awaitsListing.has(String(app.id)) ? 2 : 1)
+  const ordered = [...rows].sort((left, right) => rank(left) - rank(right))
+  const results = await mapWithConcurrency(ordered, MANIFEST_FETCH_CONCURRENCY, async (app) => {
+    const { listings, releaseUnknown } = awaitsListing.has(String(app.id))
+      ? await listingsReady : { listings: knownListings, releaseUnknown: new Set() }
+    const candidateUrl = candidateUrls[app.id] || communityListingForInstalled(listings, app)?.manifest_url
+    const check = await fetchUpdateCheck(app.id, token, candidateUrl)
     const answers = !releaseUnknown.has(String(app.id)) || confirmsWithoutRelease(check)
+    if (answers && check?.available === true) onUpdate?.(app.id, check)
     return { id: app.id, check: answers ? check : null }
   })
   const out = {}
@@ -893,16 +901,14 @@ export default function App({ appId, token }) {
     // checks a few rows, so it can't tell who left the Library.
     const badgeClaim = force ? libraryUpdates.claim() : Promise.resolve(listClaim)
     const present = force ? null : [...sourceBackedInstalledApps(apps).map(app => app.id), appId]
-    let resolvedListings = {}
-    const round = Promise.all([lookups.length
+    const listingsReady = (lookups.length
       ? resolveInstalledCommunityListings(lookups, rows, {
         loadListing: id => loadCommunityApp(token, id, { signal }),
         searchListings: query => loadCommunityApps(token, { query, limit: 50, signal }),
       })
-      : Promise.resolve({}), badgeClaim]
-    ).then(([resolved]) => {
+      : Promise.resolve({})
+    ).then(resolved => {
       clearTimeout(lookupTimer)
-      resolvedListings = resolved
       const listings = mergeInstalledCommunityListings(installedCommunityListingsRef.current, resolved)
       if (listings !== installedCommunityListingsRef.current) {
         installedCommunityListingsRef.current = listings
@@ -910,8 +916,21 @@ export default function App({ appId, token }) {
       }
       const releaseUnknown = new Set(lookups.map(lookup => String(lookup.appId))
         .filter(id => !(id in resolved) && !listings[id]))
-      return fetchUpdateChecksFor(rows, token, catalogRef.current, listings, releaseUnknown)
-    }).then(checks => {
+      return { resolved, listings, releaseUnknown }
+    })
+    const round = badgeClaim.then(async () => {
+      const checks = await fetchUpdateChecksFor(rows, token, {
+        catalogItems: catalogRef.current,
+        knownListings: installedCommunityListingsRef.current,
+        awaitsListing: new Set(lookups.map(lookup => String(lookup.appId))),
+        listingsReady,
+        readyIds: libraryUpdates.readyIds(),
+        // The rest of the round lands together below.
+        onUpdate: (id, check) => {
+          if (checkGenerationsRef.current.get(String(id)) === generation) setUpdateChecks(prev => mergeUpdateChecks(prev, { [id]: check }))
+        },
+      })
+      const { resolved: resolvedListings } = await listingsReady
       const currentChecks = Object.fromEntries(Object.entries(checks)
         .filter(([id]) => checkGenerationsRef.current.get(id) === generation))
       setUpdateChecks(prev => mergeUpdateChecks(prev, currentChecks))
@@ -3001,6 +3020,8 @@ export default function App({ appId, token }) {
   const libraryCountsReady = initialChecksSettled && initialProviderSettled && selfUpdate.initialCheckSettled && !installedLoadError
   const libraryTabList = libraryTabsFor({ invites: privateSharing.invitesAvailable })
   const libraryTab = query.trim() ? 'installed' : libraryTabFor(category, { invites: privateSharing.invitesAvailable })
+  // Updates says itself that it is checking, and shows each update as it is found.
+  const libraryListPending = !libraryCountsReady && !installedLoadError && libraryTab === 'needs' && !libraryCounts.needs
   // The Store's own confirmed update starts once nothing else is running, and
   // with Update all once its row is the last. Installing it reloads the
   // Store, which would lose anything typed or open elsewhere, so it also waits
@@ -3075,8 +3096,8 @@ export default function App({ appId, token }) {
   const libraryChecked = useMemo(() => {
     const checks = sourceBackedInstalledApps(libraryInstalledItems.map(item => lifecycleById.get(item.id)?.installedApp)).map(app => updateChecks[app.id])
     return { count: checks.filter(check => check?.available === false).length, unchecked: checks.filter(check => typeof check?.available !== 'boolean' && !mismatchCode(check?.candidateRejected?.code)).length,
-      waiting: checks.filter(check => check?.candidateRejected?.code === NEEDS_NEWER_MOBIUS).length, checking: !initialChecksSettled }
-  }, [libraryInstalledItems, lifecycleById, updateChecks, initialChecksSettled])
+      waiting: checks.filter(check => check?.candidateRejected?.code === NEEDS_NEWER_MOBIUS).length, checking: !initialChecksSettled || !selfUpdate.initialCheckSettled }
+  }, [libraryInstalledItems, lifecycleById, updateChecks, initialChecksSettled, selfUpdate.initialCheckSettled])
   const lastCheckedAt = useMemo(() => Object.values(updateChecks || {})
     .map(check => check?.checkedAt).filter(Boolean).sort().pop() || null, [updateChecks])
   const libraryPublished = useMemo(() => publishedEntries(installed, publicationStates, publicationListings), [installed, publicationStates, publicationListings])
@@ -3775,7 +3796,7 @@ export default function App({ appId, token }) {
         ) : null}
         {(discoveryTab || (tab === 'library' && !yourAppsOpen && !invitesOpen)) && !(tab === 'search' && !query.trim()) && (
           <>
-            {loadingCatalog || (tab === 'library' && !libraryCountsReady && !installedLoadError && ['needs', 'update'].includes(libraryTab))
+            {loadingCatalog || (tab === 'library' && libraryListPending)
               ? <CatalogSkeleton layout={tab === 'library' ? 'list' : 'discover'} count={tab === 'library' ? 8 : 6} />
               : <>
                   {tab === 'library' && batchLoadError ? (
