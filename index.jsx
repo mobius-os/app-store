@@ -3922,6 +3922,7 @@ export default function App({ appId, token }) {
         )}
         {invitesOpen ? (
           <PrivateInvitesPanel invites={privateSharing.invites} pendingInstalls={privateSharing.pendingInstalls}
+            checkingReceived={privateSharing.invitesChecking}
             privateAccess={privateSharing.privateAccess} busyId={inviteBusy}
             error={privateSharing.invitesError} onRetry={privateSharing.retry}
             sentShares={privateSharing.shares} onRefreshSent={privateSharing.refreshShares}
