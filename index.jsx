@@ -3021,7 +3021,7 @@ export default function App({ appId, token }) {
   const libraryTabList = libraryTabsFor({ invites: privateSharing.invitesAvailable })
   const libraryTab = query.trim() ? 'installed' : libraryTabFor(category, { invites: privateSharing.invitesAvailable })
   // Updates says itself that it is checking, and shows each update as it is found.
-  const libraryListPending = !libraryCountsReady && !installedLoadError && libraryTab === 'needs' && !libraryCounts.needs
+  const libraryListPending = !libraryCountsReady && !installedLoadError && libraryTab === 'needs'
   // The Store's own confirmed update starts once nothing else is running, and
   // with Update all once its row is the last. Installing it reloads the
   // Store, which would lose anything typed or open elsewhere, so it also waits
