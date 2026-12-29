@@ -367,6 +367,14 @@ export function otherInstalledCatalogItems(
   return items
 }
 
+// What a retired app says about itself in its manifest (`store.retired`): where its
+// features went. The server stops listing such an app; whoever still has it reads
+// this in their Library, from the app's own repository.
+export function retiredNote(item) {
+  const note = item?.manifest?.store?.retired
+  return typeof note === 'string' ? note.trim().slice(0, 400) : ''
+}
+
 // Trusted catalog apps are one app per mobius-os repository. The platform may
 // deliberately pin an installed row to a reviewed commit while the catalog
 // continues to advertise `main`; the revision is update provenance, not app

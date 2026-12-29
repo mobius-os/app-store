@@ -128,6 +128,28 @@ come from the server with each page of apps. `STORE_CATEGORIES` in
 guide of older Möbius versions still read it, so the file stays until they are
 gone. Nothing in this version reads it.
 
+### Retiring an app
+
+When an app's features move elsewhere, or it is no longer worth keeping, say so
+in its own manifest on `main`:
+
+```json
+"store": { "retired": "Its schedules are in Settings, under Scheduled tasks." }
+```
+
+- The server stops listing it the next time it reads our repositories. Removing
+  the line lists the app again.
+- Nothing is uninstalled. Whoever has the app keeps it and its data, sees
+  **Retired** on its row in Library, and reads the text on its page, with a way
+  to uninstall it. A waiting update does not hide the word, because the note
+  arrives as one.
+- The server reads the line only for our own apps. Another creator's app shows
+  the same note, and its creator withdraws it from its Store page.
+- Write one or two plain sentences: where each feature went, and anything in the
+  app that stopped working. Ship what replaces the app first.
+- Archive the repository only afterwards. An archived repository can still be
+  read, so the text keeps showing; a deleted or private one cannot.
+
 ### Package identity and moves
 
 Generate one random UUID when an app is first published and keep it in the

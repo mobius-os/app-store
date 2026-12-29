@@ -18,7 +18,6 @@ const CURATED_PICK_IDS = [
   'pages',
   'news',
   'notes',
-  'tasks',
   'reflection',
   'integrations',
 ]

@@ -4,7 +4,7 @@ import {
   ArrowUpRight, Check, ChevronLeft, ChevronRight, DotsVertical, Folder, Plus,
   X,
 } from '@openai/apps-sdk-ui/components/Icon'
-import { catalogCardDescription, catalogCategory, catalogPublisher as catalogPublisherName, needsYouReason, shortDate, storeCategory, storeDisplayName } from '../domain.js'
+import { catalogCardDescription, catalogCategory, catalogPublisher as catalogPublisherName, needsYouReason, retiredNote, shortDate, storeCategory, storeDisplayName } from '../domain.js'
 import { RowMenu } from './CatalogCard.jsx'
 import { AppCover } from './DetailView.jsx'
 import { IconBox, installedIconUrl, useIconTone } from './IconBox.jsx'
@@ -18,6 +18,7 @@ import { ASKING_TITLE, FIXING_TITLE, PAUSED_TITLE, UpdateNote, fixTitle, fixingR
 import { sharedByText } from '../private-sharing.js'
 import { MISMATCH_TITLE, NEEDS_NEWER_MOBIUS, missingInstalledAdditions } from '../compatibility.js'
 import { MissingAdditions } from './MissingAdditions.jsx'
+import { RETIRED_LABEL, RetiredNotice } from './RetiredNotice.jsx'
 import { offersNewHistory } from '../update-batch.js'
 import { useGlide } from './glide.js'
 
@@ -200,7 +201,7 @@ export function LibraryHero({ item, lifecycleById, token, onOpen }) {
         <div>
           <span>Last opened</span>
           <h2 id="st-lib-hero-name">{nameOf(item)}</h2>
-          <p>{catalogCardDescription(item, 90)}</p>
+          <p>{retiredNote(item) ? RETIRED_LABEL : catalogCardDescription(item, 90)}</p>
         </div>
         <button type="button" className="st-flow-main" aria-label={`Open ${nameOf(item)}`} onClick={() => onOpen(app.id)}>Open</button>
       </div>
@@ -221,10 +222,10 @@ function AppRow({ item, lifecycleById, route, update, shared, token, onOpen, onP
   const opened = relativeDay(app?.last_opened_at)
   const fix = update?.state.kind === 'fixing' ? update.fix : null
   const status = fix?.asking ? ['needs', 'Needs your answer'] : fix?.paused ? [undefined, PAUSED_TITLE] : updateSub(update?.state) ? [['done', 'warned', 'fixing'].includes(update.state.kind) ? undefined : 'update', updateSub(update.state)]
-    : update?.state.kind === 'ready' || route?.category === 'update' ? ['update', 'Update ready']
+    : update?.state.kind === 'ready' || route?.category === 'update' ? (retiredNote(item) ? null : ['update', 'Update ready'])
       : route?.category === 'needs' ? ['needs', needsYouReason(lifecycleById.get(item.id)) || 'Needs your attention']
       : null
-  const sub = status?.[1] || sharedByText(shared)
+  const sub = status?.[1] || (retiredNote(item) ? RETIRED_LABEL : '') || sharedByText(shared)
     || (opened ? `Opened ${/^(Today|Yesterday)$/.test(opened) ? opened.toLowerCase() : opened}` : 'Not opened yet')
   return (
     <li className="st-lib-row" data-lib-app={item.id}>
@@ -630,6 +631,7 @@ export function LibraryAppPage({
       {shared?.access === 'removed' || sourceRemoved ? (
         <SharedAccessRemoved shared={shared} onUninstall={app && onUninstall ? () => onUninstall(app) : null} />
       ) : null}
+      <RetiredNotice item={item} onUninstall={app && onUninstall ? () => onUninstall(app) : null} />
       <MissingAdditions titles={missingInstalledAdditions(preview, app)} onUpdateMobius={onUpdateMobius} />
       <div className="st-strip st-lib-strip">
         <div><span>Last opened</span><strong>{openedText}</strong></div>

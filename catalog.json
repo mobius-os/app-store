@@ -228,80 +228,6 @@
       }
     },
     {
-      "id": "subagents",
-      "name": "Subagents",
-      "description": "Connect and independently enable Claude or Codex subagents, choose provider-specific defaults, and give the Möbius agent one guarded delegation capability.",
-      "repo": "mobius-os/app-subagents",
-      "manifest_url": "https://raw.githubusercontent.com/mobius-os/app-subagents/main/mobius.json",
-      "raw_base": "https://raw.githubusercontent.com/mobius-os/app-subagents/main/",
-      "categories": [
-        "system",
-        "agents"
-      ],
-      "keywords": [
-        "subagents",
-        "claude",
-        "codex",
-        "delegation",
-        "helper agents",
-        "provider defaults",
-        "model selection",
-        "reasoning effort"
-      ],
-      "capabilities": [
-        "enable Claude and Codex independently for delegated work",
-        "choose provider-specific model and effort defaults",
-        "provide one guarded subagent delegation skill"
-      ],
-      "audience": "developer",
-      "collection": "developer",
-      "category": "developer",
-      "summary": "Choose which agents Möbius can delegate to."
-    },
-    {
-      "id": "workflows",
-      "name": "Workflows",
-      "description": "A git-graph timeline of your chats — see the subagents each turn spawned, whether they merged back, are still out, or failed.",
-      "repo": "mobius-os/app-workflows",
-      "manifest_url": "https://raw.githubusercontent.com/mobius-os/app-workflows/main/mobius.json",
-      "raw_base": "https://raw.githubusercontent.com/mobius-os/app-workflows/main/",
-      "categories": [
-        "system",
-        "agents"
-      ],
-      "keywords": [
-        "workflows",
-        "subagents",
-        "helpers",
-        "timeline",
-        "git graph",
-        "observability",
-        "background agents",
-        "chat history",
-        "turns"
-      ],
-      "capabilities": [
-        "timeline of chat turns and their subagents",
-        "subagent lifecycle: merged / launched / failed / stopped",
-        "scheduled and on-demand digest of chats"
-      ],
-      "audience": "developer",
-      "collection": "developer",
-      "category": "developer",
-      "summary": "See what every background agent did.",
-      "listing": {
-        "tagline": "See what every background agent did.",
-        "description": "A git-graph timeline of your chats — see the subagents each turn spawned, whether they merged back, are still out, or failed.",
-        "screenshots": [
-          {
-            "src": "workflows-screen.png",
-            "alt": "Standalone Workflows app screen",
-            "label": "See completed, running, and waiting agent work in one clear timeline."
-          }
-        ]
-      }
-    },
-    {
       "id": "skills",
       "name": "Skills",
       "description": "Browse and search your agent's skills — the SKILL.md guides that shape what it can do. Tap any skill to read it. Create or edit through the agent.",
@@ -424,44 +350,6 @@
           }
         ],
         "hero": "maps-hero.png"
-      }
-    },
-    {
-      "id": "tasks",
-      "name": "Tasks",
-      "description": "See your agent's scheduled check-ins at a glance — status, due times, and what needs attention. Reschedule or cancel through the agent.",
-      "repo": "mobius-os/app-tasks",
-      "manifest_url": "https://raw.githubusercontent.com/mobius-os/app-tasks/main/mobius.json",
-      "raw_base": "https://raw.githubusercontent.com/mobius-os/app-tasks/main/",
-      "categories": [
-        "productivity"
-      ],
-      "keywords": [
-        "tasks",
-        "todo",
-        "projects",
-        "planning",
-        "checklist"
-      ],
-      "capabilities": [
-        "manage tasks",
-        "organize projects",
-        "track status"
-      ],
-      "audience": "general",
-      "collection": "productivity",
-      "category": "productivity",
-      "summary": "See every scheduled agent check-in.",
-      "listing": {
-        "tagline": "See every scheduled agent check-in.",
-        "description": "See your agent's scheduled check-ins at a glance — status, due times, and what needs attention. Reschedule or cancel through the agent.",
-        "screenshots": [
-          {
-            "src": "tasks-screen.png",
-            "alt": "Standalone Tasks app screen",
-            "label": "See every scheduled agent check-in in one place."
-          }
-        ]
       }
     },
     {
