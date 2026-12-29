@@ -71,7 +71,6 @@ export function UpdateAgentChooser({ token, title, onStart, onCancel }) {
     <dialog ref={dialogRef} className="st-agent-choice" aria-labelledby="st-agent-choice-title" onCancel={event => { if (busy) event.preventDefault() }} onClose={close}>
       <div className="st-agent-choice-inner">
         <h2 id="st-agent-choice-title">{title || 'Choose an update agent'}</h2>
-        <p>Uses your latest chat agent.</p>
         <button type="button" className="st-agent-choice-current" aria-label="Change update agent" aria-expanded={expanded} aria-controls="st-agent-choice-list" disabled={busy || !rows.length} onClick={() => setExpanded(value => !value)}>
           <span><strong>{model ? model.label || model.id : 'Choose an agent'}</strong><span className="st-agent-choice-caption">{model ? providerNames[model.provider] || model.provider : 'No agent selected'}</span></span>
           {model && effort ? <span className="st-agent-choice-badge">{effort}</span> : null}

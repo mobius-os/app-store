@@ -3796,9 +3796,6 @@ export default function App({ appId, token }) {
                       <h2>Needs you</h2>
                     </div>
                   ) : null}
-                  {showLibraryTabs && libraryTab === 'saved' ? (
-                    <div className="st-libbar"><p>Apps you saved from the Store to try later.</p></div>
-                  ) : null}
                   {installedLoadError && (
                     <div className="st-notice is-warning st-notice-row" role="status">
                       <span>{installedLoadError} Install and update actions are paused until this refreshes.</span>

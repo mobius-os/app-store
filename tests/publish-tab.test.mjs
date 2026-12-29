@@ -25,7 +25,7 @@ test('creator pages distinguish star ratings from written reviews', () => {
   assert.match(list, /rowFacts\(state\)/)
   assert.doesNotMatch(list, /RatingCount|rating_count/)
   assert.match(source, /<span>written reviews<\/span>/)
-  assert.match(source, /Star ratings count toward the average even without a written review\./)
+  assert.match(source, /No written reviews yet\./)
 })
 
 test('creator ratings use the public app aggregate, and an unreadable listing says so', async () => {

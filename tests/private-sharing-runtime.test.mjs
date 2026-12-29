@@ -394,7 +394,7 @@ test('Shared shows both directions on one page; sent invites are read only once 
     await settle()
     assert.deepEqual(statuses(), ['Accepted', 'Accepted', 'No longer pending', 'Expired'])
     await click(button(list, 'Manage'))
-    assert.match(env.doc.querySelector('.st-pv-sheet').textContent, /Share privately[\s\S]*install Pocket List/)
+    assert.match(env.doc.querySelector('.st-pv-sheet').textContent, /Share Pocket List privately/)
   } finally {
     if (store) await act(async () => store.root.unmount())
     env.restore()
@@ -510,7 +510,7 @@ test('a waiting invite counts on the Shared tab; Accept reviews access, then Get
     const sheet = env.doc.querySelector('.st-pv-sheet')
     assert.ok(sheet, 'accepting opens the install sheet')
     assert.match(sheet.textContent, /Shared privately by @jonas-k/)
-    assert.match(sheet.textContent, /Private · version 0\.2\.0/)
+    assert.match(sheet.textContent, /@jonas-k · version 0\.2\.0/)
     assert.match(sheet.textContent, /Its own saved data/)
     assert.deepEqual(store.requests.find(([, path]) => path === '/api/apps/preview')?.[2], { manifest_url: manifestUrl })
 
@@ -626,7 +626,7 @@ test('a shared app reads Shared by in Library, shows Access removed on its page,
     assert.match(page.querySelector('.st-dh-dev').textContent, /Shared by @maya-dev/)
     const removed = page.querySelector('.st-pv-removed')
     assert.match(removed.textContent, /@maya-dev stopped sharing this app\./)
-    assert.match(removed.textContent, /keeps working, with all your data, but it won’t get updates/)
+    assert.match(removed.textContent, /keeps working with all your data, but won’t get updates/)
     await click(button(removed, 'Uninstall'))
     assert.match(env.doc.querySelector('#st-uninstall-title').textContent, /Uninstall Trip Splitter\?/)
     await click(button(env.doc, 'Cancel'))
@@ -717,7 +717,7 @@ test('Your apps lists apps not in the Store with Share privately, which opens th
     await settle()
     await click(env.doc.querySelector('[data-focus-return="share:5"]'))
     const sheet = env.doc.querySelector('.st-pv-sheet')
-    assert.match(sheet.textContent, /Only people you invite can see and install Budget Buddy/)
+    assert.match(sheet.textContent, /They can edit the shared copy, but Send update replaces their changes/)
     assert.match(sheet.textContent, /@maya-dev/)
     assert.ok(sheet.querySelector('[aria-label="Send update"]'))
   } finally {
@@ -745,7 +745,7 @@ test('Sent without private access rechecks on Refresh and on coming back from Se
     })
     await click(env.doc.querySelector('[data-library-tab="invites"]'))
     await settle()
-    assert.match(env.doc.body.textContent, /Connect GitHub with private access/)
+    assert.match(env.doc.body.textContent, /Turn on private GitHub access to see who accepted/)
     assert.equal(env.doc.querySelector('.st-pv-sentapp .st-lib-need-reason').textContent, 'Status unavailable',
       'a folded row never counts nobody as accepted when GitHub could not be asked')
     const before = sharesRead()
@@ -756,7 +756,7 @@ test('Sent without private access rechecks on Refresh and on coming back from Se
     access = true
     await act(async () => { env.dom.window.dispatchEvent(new env.dom.window.Event('focus')) })
     await settle()
-    assert.doesNotMatch(env.doc.body.textContent, /Connect GitHub with private access/)
+    assert.doesNotMatch(env.doc.body.textContent, /Turn on private GitHub access to see who accepted/)
     await click(env.doc.querySelector('.st-pv-sentapp'))
     const statuses = [...env.doc.querySelectorAll('[aria-label="Sent invitations"] .st-pv-status')]
     assert.deepEqual(statuses.map(status => status.textContent), ['Pending · sent yesterday'])
@@ -836,7 +836,7 @@ test('an app shared with nobody yet stays on Shared to be managed, and someone a
       ['@maya-dev', '@added-on-github'])
     await click(rows[0])
     await click(button(env.doc, 'Manage'))
-    assert.match(env.doc.querySelector('.st-pv-sheet').textContent, /Share privately/)
+    assert.match(env.doc.querySelector('.st-pv-sheet').textContent, /Share Pocket List privately/)
   } finally {
     if (store) await act(async () => store.root.unmount())
     env.restore()

@@ -101,7 +101,6 @@ export function SpotlightEditor({
       <div className="st-spotlight-editor-head">
         <div>
           <h3 id="st-spotlight-editor-title">Spotlight lineup</h3>
-          <p>Change the order or artwork without releasing a new App Store version.</p>
         </div>
         <span className="st-spotlight-revision">Edition {feed?.revision || 'draft'}</span>
       </div>

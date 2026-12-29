@@ -232,8 +232,7 @@ function SentInvites({ shares, groups, incomplete, needsAccess, onRefresh, insta
         <div className="st-lib-notice st-pv-notice" role="status">
           <Lock width={18} height={18} aria-hidden="true" />
           <span className="st-lib-notice-copy">
-            <strong>Connect GitHub with private access</strong>
-            <span>Private access is needed to check who has accepted your invitations.</span>
+            <strong>Turn on private GitHub access to see who accepted</strong>
           </span>
           <Go label="Open GitHub settings" onClick={onOpenGithubSettings} />
         </div>
@@ -276,7 +275,6 @@ function ReceivedInvites({
           <span className="st-pv-copy">
             <span className="st-lib-need-name">{entry.appName}</span>
             <span className="st-lib-need-reason">From @{entry.from?.login} · accepted</span>
-            <span className="st-pv-summary">Not installed yet.</span>
           </span>
           <span className="st-pv-actions">
             <button type="button" className={actClass()} disabled={!!busyId} onClick={() => onGet(entry)}
@@ -297,7 +295,7 @@ function ReceivedInvites({
             <span className="st-pv-copy">
               <span className="st-lib-need-name">{invite.appName}</span>
               <span className="st-lib-need-reason st-pv-warn">From {from} · expired</span>
-              <span className="st-pv-summary">Invites last 7 days. Ask {from} to invite you again.</span>
+              <span className="st-pv-summary">Ask {from} to invite you again.</span>
             </span>
             <span className="st-pv-actions">
               <button type="button" className="st-btn st-btn-ghost" disabled={!!busyId} onClick={() => onDecline(invite)}
@@ -332,7 +330,6 @@ function ReceivedInvites({
           <Lock width={18} height={18} aria-hidden="true" />
           <span className="st-lib-notice-copy">
             <strong>Turn on private GitHub access to see invites</strong>
-            <span>Apps shared with you live in private GitHub repositories. Möbius can read them once you allow private access.</span>
           </span>
           <Go label="Open GitHub settings" onClick={onOpenGithubSettings} />
         </div>
@@ -378,13 +375,11 @@ export function InviteInstallSheet({ entry, review, busy, error, onGet, onLeave,
           <InviteIcon name={name} from={entry.from} token={token} />
           <div>
             <h3 className="st-sheet-title" id="st-pv-install-title">{name}</h3>
-            <div className="st-pv-muted">Shared privately by {from}</div>
-            <span className="st-pv-pill"><Lock width={12} height={12} aria-hidden="true" />Private{version ? ` · version ${version}` : ''}</span>
+            <div className="st-pv-muted">Shared privately by {from}{version ? ` · version ${version}` : ''}</div>
           </div>
         </div>
         <div className="st-pv-label">This app can</div>
         <CapabilityContract review={review} onRetry={onRetryReview} />
-        <p className="st-pv-note">You’ll get {from}’s updates in Library › Updates, and you review each one before it installs.</p>
         {error ? <div className="st-notice is-warning" role="alert">{error}</div> : null}
         <button type="button" className="st-btn st-btn-primary st-pv-block" disabled={!ready || busy} onClick={onGet}>
           {busy === 'install' ? 'Installing…' : 'Get'}
@@ -406,7 +401,7 @@ export function SharedAccessRemoved({ shared, onUninstall }) {
       <Lock width={18} height={18} aria-hidden="true" />
       <span className="st-lib-notice-copy">
         <strong>{who} stopped sharing this app.</strong>
-        <span>It keeps working, with all your data, but it won’t get updates any more.</span>
+        <span>It keeps working with all your data, but won’t get updates.</span>
       </span>
       {onUninstall ? <Go label="Uninstall" onClick={onUninstall} /> : null}
     </div>

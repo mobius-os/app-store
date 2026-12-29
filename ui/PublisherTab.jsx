@@ -825,7 +825,6 @@ export function PublisherTab({
               <ChevronLeft width="16" height="16" aria-hidden="true" />Your apps
             </button>
             <h2 data-publish-step-heading>Publish an app</h2>
-            <p>Choose an app. You’ll check its listing before it goes live.</p>
           </div>
           <div className="st-publish-heading-actions">
             {apps.length ? (
@@ -883,7 +882,7 @@ export function PublisherTab({
       {signedIn && viewer?.error ? <div className="st-notice is-warning" role="alert">{viewer.error}</div> : null}
       {signedIn && viewer && !githubReady ? (
         <div className="st-publish-setup" role="status">
-          <div><strong>Connect GitHub in Contribute</strong><span>The Store will inherit that connection without receiving your credential.</span></div>
+          <div><strong>Connect GitHub in Contribute</strong></div>
           <button type="button" className="st-btn st-btn-secondary" onClick={onRefreshViewer}>Check again</button>
           {contributeAvailable ? <button type="button" className="st-btn st-btn-primary" onClick={() => onOpenContributions?.()}>Open Contribute</button> : null}
         </div>
@@ -1102,14 +1101,12 @@ export function PublisherTab({
         ) : (
           <div className="st-empty">
             <div className="st-empty-title">You haven’t published an app yet</div>
-            <p className="st-empty-text">Pick one of your apps and share it with everyone on Möbius.</p>
             <button type="button" className="st-btn st-btn-primary" data-focus-return="publish-first" onClick={() => setView('choose')}>Publish an app</button>
           </div>
           )}
           {localApps.length ? (
             <section className="st-pv-local" aria-labelledby="st-pv-local-title">
               <h2 id="st-pv-local-title">Not in the Store</h2>
-              <p className="st-pv-hint">Share one privately with people you choose, or publish it.</p>
               <LocalAppsList apps={localApps} statusFor={localStatus}
                 onOpen={(app) => { setOpenAppId(app.id); setView('app'); onNavigate?.() }} />
             </section>
@@ -1120,9 +1117,9 @@ export function PublisherTab({
           <span className="st-sr-only" role="status">{apps.length > 0 && !visibleApps.length ? 'No matching apps' : ''}</span>
           <div className={`st-publish-list${visibleApps.length ? ' is-card' : ''}`} aria-label="Apps you can publish">
             {visibleApps.length ? visibleApps.map(renderApp) : apps.length ? (
-              <div className="st-empty"><div className="st-empty-title">No matching apps</div><p className="st-empty-text">Try another name.</p></div>
+              <div className="st-empty"><div className="st-empty-title">No matching apps</div></div>
             ) : (
-              <div className="st-empty"><div className="st-empty-title">No local apps yet</div><p className="st-empty-text">Build an app, then return here to publish it.</p></div>
+              <div className="st-empty"><div className="st-empty-title">No local apps yet</div><p className="st-empty-text">Build an app, then publish it here.</p></div>
             )}
           </div>
         </>
@@ -1130,10 +1127,9 @@ export function PublisherTab({
 
       {!candidate && view === 'choose' ? (
         <details className="st-publish-advanced">
-          <summary>Already on GitHub? <span>Publish from a repository</span></summary>
+          <summary><span>Publish from a GitHub repository</span></summary>
           <section className="st-publish-review" aria-labelledby="st-register-release-title">
-            <div><h3 id="st-register-release-title">List a GitHub release</h3><p>Choose a public repository with <code>mobius.json</code> at its root and an exact commit. Möbius adds a proof without moving your main branch.</p></div>
-            <p className="st-edit-hint">Before choosing the commit, set <code>store.category</code> so people can find the app, and preview a distinctive square icon at a small size.</p>
+            <div><h3 id="st-register-release-title">List a GitHub release</h3><p>Needs a public repository with <code>mobius.json</code> at its root and <code>store.category</code> set in it.</p></div>
             <div className="st-publish-repository-grid">
               <label className="st-publish-field"><span>Repository</span><input value={repository} placeholder="owner/repository" autoCapitalize="none" autoCorrect="off" onChange={(event) => { setRepository(event.target.value); setReleaseRefusal(null) }} disabled={!!publishingId} /></label>
               <label className="st-publish-field"><span>Exact commit</span><input value={commitSha} placeholder="40-character Git commit" autoCapitalize="none" autoCorrect="off" onChange={(event) => { setCommitSha(event.target.value); setReleaseRefusal(null) }} disabled={!!publishingId} /></label>

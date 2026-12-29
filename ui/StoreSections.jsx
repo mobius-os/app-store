@@ -15,12 +15,11 @@ import { CreatorPicture, StoreImage } from './StoreImage.jsx'
 // category list. Every app action goes through appPrimaryAction, so a
 // featured card and a row can never disagree about Open or maintenance status.
 
-export function SectionHead({ id, title, sub, seeAll, onSeeAll, arrows }) {
+export function SectionHead({ id, title, seeAll, onSeeAll, arrows }) {
   return (
     <div className="st-sh">
       <div className="st-sh-text">
         <h2 id={id} className="st-sh-title">{title}</h2>
-        {sub ? <p className="st-sh-sub">{sub}</p> : null}
       </div>
       <div className="st-sh-tools">
         {arrows}
@@ -35,7 +34,7 @@ export function SectionHead({ id, title, sub, seeAll, onSeeAll, arrows }) {
 }
 
 // A sideways shelf of app rows, three rows deep, with real scroll arrows.
-export function RowShelf({ id, title, sub, items, renderRow, onSeeAll }) {
+export function RowShelf({ id, title, items, renderRow, onSeeAll }) {
   const rowRef = useRef(null)
   const [edges, setEdges] = useState({ start: true, end: true })
   useEffect(() => {
@@ -61,7 +60,7 @@ export function RowShelf({ id, title, sub, items, renderRow, onSeeAll }) {
   )
   return (
     <section className="st-sec" aria-labelledby={`st-sh-${id}`}>
-      <SectionHead id={`st-sh-${id}`} title={title} sub={sub} onSeeAll={onSeeAll} arrows={arrows} />
+      <SectionHead id={`st-sh-${id}`} title={title} onSeeAll={onSeeAll} arrows={arrows} />
       <div className={`st-rowshelf${items.length <= 6 ? ' is-fit' : ''}`} ref={rowRef}>{items.map(renderRow)}</div>
     </section>
   )
@@ -164,7 +163,7 @@ export function hasFeatureArt(item) { return !!artFor(item) }
 
 // A featured card on the app's real listing art: icon tile, label, name,
 // one line and the app's own action.
-export function FeatureCard({ item, kicker, token, onPick, actionProps, libraryRoute, onOpenLibraryRoute }) {
+export function FeatureCard({ item, token, onPick, actionProps, libraryRoute, onOpenLibraryRoute }) {
   const art = artFor(item)
   const [artSettled, setArtSettled] = useState('')
   const artKey = `${item.picture_base || item.raw_base || ''}:${art}`
@@ -191,7 +190,6 @@ export function FeatureCard({ item, kicker, token, onPick, actionProps, libraryR
             {primary.installed ? <InstalledSeal update={lifecycle.cardVariant === 'update'} /> : null}
           </span>
           <div className="st-fcard-heading">
-            <div className="st-fcard-kicker">{kicker}</div>
             <h3 className="st-fcard-name" title={name}>{name}</h3>
           </div>
         </div>
@@ -261,7 +259,6 @@ export function CreatorStorefront({ name, items, token, onPick, hasMore, loading
       <header className="st-creator-profile">
         <div className="st-creator-avatar"><span aria-hidden="true">{Array.from(name)[0]?.toUpperCase() || '?'}</span><CreatorPicture url={creator.picture} token={token} name={name} /></div>
         <div className="st-creator-identity">
-          <span className="st-creator-kicker">{creator.handle ? 'Möbius creator' : 'Creator'}</span>
           <h1>{name}</h1>
           {creator.categories.length ? <p>{creator.categories.slice(0, 3).join(' · ')}</p> : null}
           <span className="st-creator-meta">{creator.items.length} {creator.items.length === 1 ? 'published app' : 'published apps'}{hasMore ? ' loaded' : ''}</span>
@@ -277,7 +274,6 @@ export function CreatorStorefront({ name, items, token, onPick, hasMore, loading
           ) : null}
           {picture(featured, listingHero(featured), 'st-creator-feature-art', 'eager')}
           <div className="st-creator-feature-copy">
-            <span className="st-creator-kicker">Explore their work</span>
             <h2 id="st-creator-feature-title">{featured.manifest.name}</h2>
             <p>{listingFor(featured)?.tagline || featured.summary || featured.manifest.description}</p>
             {featuredRoute ? (
@@ -384,7 +380,6 @@ export function OfficialStorefront({ items, token, onPick, libraryRouteFor = () 
             <h1>Möbius</h1>
             <span className="st-official-badge"><Check width={14} height={14} aria-hidden="true" />Official</span>
           </div>
-          <p>Apps from the team that makes Möbius.</p>
         </div>
         <a className="st-creator-source" href="https://github.com/mobius-os" target="_blank" rel="noopener noreferrer">GitHub <ArrowUpRight width={16} height={16} aria-hidden="true" /></a>
       </header>

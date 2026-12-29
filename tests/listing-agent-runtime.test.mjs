@@ -162,7 +162,7 @@ test('one agent works the listing: rows lock, its parts fill the form, the owner
       assert.equal(previewReads, readsAtEnd + 1)
       assert.equal(buttons('View agent work').length, 0)
       assert.equal(buttons('Do it all with an agent').length, 0)
-      assert.match(doc.body.textContent, /What’s left is up to you/, 'only the license is missing')
+      assert.match(doc.body.textContent, /1 of \d+ still needed/, 'only the license is missing')
       assert.equal(buttons('Ask an agent').length, 0)
       await typeTagline('Final tagline')
       assert.equal(save().disabled, false, 'saving is open again once the agent is done')
@@ -281,7 +281,6 @@ test('an agent is offered the whole listing only while it could do some of it', 
     for (const open of [['category'], ['license'], ['category', 'license'], ['category', 'payments']]) {
       const left = await text(...open)
       assert.doesNotMatch(left, /agent/, `only the owner can settle ${open}`)
-      assert.match(left, /What’s left is up to you/)
     }
     assert.match(await text('category', 'description'), /Do it all with an agent/)
   })
@@ -326,7 +325,6 @@ test('a payouts answer is asked again without losing edits, and never handed to 
     await click('Back')
     await click('Prepare listing')
     assert.equal(buttons('Do it all with an agent').length, 0)
-    assert.match(doc.body.textContent, /What’s left is about your payouts/)
 
     await act(async () => {
       Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(tagline(), 'My words')
@@ -741,11 +739,9 @@ test('a banner that can’t be used is still to do; a left-out one is not', asyn
     await show(false)
     assert.match(doc.body.textContent, /2 of 5 still needed/)
     assert.match(doc.body.textContent, /Do it all with an agent/)
-    assert.doesNotMatch(doc.body.textContent, /What’s left is about your payouts/)
     await show(true)
     assert.match(doc.body.textContent, /1 of 4 still needed/)
     assert.doesNotMatch(doc.body.textContent, /Do it all with an agent/)
-    assert.match(doc.body.textContent, /What’s left is about your payouts/)
   })
   await rm(buildDir, { recursive: true, force: true })
 })

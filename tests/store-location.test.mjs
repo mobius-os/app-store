@@ -1183,7 +1183,7 @@ test('categories come from the Store server, and a category page lists its apps 
     try {
       await until(() => button('Science'), 'the category only the server knows')
       await act(async () => button('Science').click())
-      await until(() => doc.body.textContent.includes('Early Lab') && doc.body.textContent.includes('Lab tools.'))
+      await until(() => doc.body.textContent.includes('Early Lab') && doc.querySelector('.st-pagehead-title')?.textContent === 'Science')
       if (filters) {
         await until(() => doc.body.textContent.includes('Late Lab'), 'an app past the browse window')
         assert.equal(button('Load more'), undefined, 'nothing in this category is left to load')
@@ -1265,7 +1265,7 @@ test('the server’s categories are there from Library and after a reload', asyn
   view = await mountStore(fakeNav({ tab: 'apps', category: 'science' }),
     path => path.startsWith('/api/community/apps?') ? json({}, 503) : undefined, undefined, saved)
   try {
-    await until(() => view.dom.window.document.body.textContent.includes('Lab tools.'), 'the category page without the server')
+    await until(() => view.dom.window.document.querySelector('.st-pagehead-title')?.textContent === 'Science', 'the category page without the server')
   } finally { await view.close() }
 })
 

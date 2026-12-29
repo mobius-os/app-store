@@ -203,8 +203,8 @@ export function CatalogList({
   })
   const row = (item) => renderCard(item, 'row')
   const grid3 = (list) => <div className="st-grid3">{list.map(row)}</div>
-  const feature = (item, kicker) => item ? (
-    <FeatureCard key={item.id} item={item} kicker={kicker} token={token} onPick={onPick}
+  const feature = (item) => item ? (
+    <FeatureCard key={item.id} item={item} token={token} onPick={onPick}
       libraryRoute={libraryRouteFor(item.id)} onOpenLibraryRoute={onOpenLibraryRoute} actionProps={actionPropsFor(item)} />
   ) : null
   const loadMore = hasMore && onLoadMore ? (
@@ -333,7 +333,6 @@ export function CatalogList({
                 <p>No available listings match this search. {retry}</p>
               </> : <>
                 <b>Nothing matches “{q}”</b>
-                <p>Try a shorter word, or browse a category.</p>
                 {chips(suggestions)}
               </>}
           </div>
@@ -390,7 +389,7 @@ export function CatalogList({
     const editorial = EDITORIAL_COLLECTIONS.find((group) => group.id === id)
     if (editorial) return { ...editorial, items: editorialItems[id] || [] }
     const category = storeCategory(id)
-    if (category) return { id, title: category.title, description: category.description, items: sortCategoryApps(byCategory.get(id), 'top') }
+    if (category) return { id, title: category.title, items: sortCategoryApps(byCategory.get(id), 'top') }
     return { id, title: 'Apps', items: [] }
   }
 
@@ -404,7 +403,6 @@ export function CatalogList({
           <ChevronLeft width={18} height={18} aria-hidden="true" /> Back
         </button>
         <div className="st-pagehead">
-          {selected.kicker ? <small className="st-pagehead-eyebrow">{selected.kicker}</small> : null}
           <h1 className="st-pagehead-title">{selected.title}</h1>
           <p className="st-pagehead-sub">{selected.items.length} apps{hasMore ? ' loaded' : ''}</p>
         </div>
@@ -477,9 +475,9 @@ export function CatalogList({
         ) : null}
         {rankedShelf('trending', 'Trending')}
         {rankedShelf('most-downloaded', 'Most downloaded')}
-        <RowShelf id="updated" title="Recently updated" sub="Fresh versions from their creators." items={updated}
+        <RowShelf id="updated" title="Recently updated" items={updated}
           renderRow={(item) => renderCard(item, 'row', false, 'updated')} onSeeAll={() => onOpenCollection('updated')} />
-        <RowShelf id="arrivals" title="New arrivals" sub="Just published to the Store." items={arrivals}
+        <RowShelf id="arrivals" title="New arrivals" items={arrivals}
           renderRow={row} onSeeAll={() => onOpenCollection('arrivals')} />
         <section className="st-sec" aria-labelledby="st-sh-cats">
           <SectionHead id="st-sh-cats" title="Top app categories" />
@@ -503,7 +501,6 @@ export function CatalogList({
         </button>
         <div className="st-pagehead">
           <h1 className="st-pagehead-title">{selectedCategory.title}</h1>
-          {selectedCategory.description ? <p className="st-pagehead-sub">{selectedCategory.description}</p> : null}
         </div>
         <CategorySort value={categorySort} onChange={onCategorySort} />
         {categoryItems.length ? grid3(categoryItems) : <p className="st-empty-text">No {kindLabel} in this category yet.</p>}
@@ -522,7 +519,7 @@ export function CatalogList({
     <div className="st-catalog-sections is-v2" aria-busy={searchLoading || undefined}>
       {sectionBusy}
       {featured.length ? (
-        <div className="st-today">{featured.map(item => feature(item, view === 'games' ? 'Featured game' : 'Featured'))}</div>
+        <div className="st-today">{featured.map(item => feature(item))}</div>
       ) : null}
       <section className="st-sec" aria-labelledby={`st-sh-${view}-cats`}>
         <SectionHead id={`st-sh-${view}-cats`} title="Top categories" />

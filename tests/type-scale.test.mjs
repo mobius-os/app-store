@@ -39,3 +39,17 @@ test('no comment swallows style rules', () => {
   const swallowed = [...CSS.matchAll(/\/\*[\s\S]*?\*\//g)].map(([comment]) => comment).filter(comment => /\{[^{}]*:[^{}]*;[^{}]*\}/.test(comment))
   assert.deepEqual(swallowed.map(comment => comment.slice(0, 80)), [])
 })
+
+// The Library's tabs once used the page-title size and text links the name
+// size, so both towered over the text around them.
+test('Library tabs are text size, and text links share the button size', () => {
+  const css = CSS.replace(/\/\*[\s\S]*?\*\//g, '')
+  const sizes = selector => new Set([...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .filter(([, selectors]) => selectors.split(',').some(one => one.trim() === selector))
+    .flatMap(([, , body]) => [...body.matchAll(/font(?:-size)?:[^;]*var\(--t-(\w+)\)/g)].map(([, size]) => size)))
+  assert.ok(sizes('.st-libtab').has('body'))
+  assert.ok(!sizes('.st-libtab').has('title'))
+  for (const link of ['.st-btn', '.st-back-btn', '.st-see', '.st-backlink', '.st-lib-go', '.st-lnk', '.st-root .st-mine-view', '.st-upload-btn']) {
+    assert.deepEqual(sizes(link), new Set(['small']), link)
+  }
+})

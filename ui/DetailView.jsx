@@ -432,7 +432,7 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
                 </a>
               </>
             ) : null}
-            {hasUpdate && !changes ? <p className="st-wn-note">No release notes available. Review the update before applying it.</p> : null}
+            {hasUpdate && !changes ? <p className="st-wn-note">No release notes.</p> : null}
             {item.community?.repository_update ? (
               <p className="st-wn-note">A newer repository change ({item.community.repository_update.commit_sha.slice(0, 7)}) is waiting; this release stays until its owner lists it.</p>
             ) : null}

@@ -174,7 +174,7 @@ export function CommunityFeedback({ feedback, account, canRate = false, onSubmit
                 <strong>@{review.author_handle || 'mobius-user'}</strong>
                 <Stars value={review.stars} label={`${review.stars} out of 5 stars`} />
               </div>
-              {review.review_text ? <p>{review.review_text}</p> : <p className="is-quiet">Rated without a written review.</p>}
+              {review.review_text ? <p>{review.review_text}</p> : null}
             </article>
           ))}
         </div>
