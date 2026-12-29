@@ -2445,8 +2445,9 @@ span.st-dh-dev { cursor: default; }
 }
 .st-libtab:hover, .st-libtab[aria-selected="true"] { color: var(--text); }
 .st-libtab:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; border-radius: 12px; }
-/* The count hangs in the gap, so arriving or leaving never moves the tabs. */
-.st-libtab-count { position: absolute; left: calc(100% + 2px); top: 13px; color: var(--muted); font: 600 var(--t-micro)/1 var(--font); letter-spacing: 0; font-variant-numeric: tabular-nums; }
+/* The count is the sidebar's purple pill. It sits above the label's end, clear
+   of the next tab, so arriving or leaving never moves the tabs. */
+.st-libtab-count { position: absolute; left: calc(100% - 4px); top: 1px; box-sizing: border-box; min-width: 17px; padding: 0 4px; border-radius: 999px; background: var(--accent-fill, var(--accent)); color: var(--accent-fg); font: 700 var(--t-micro)/1.3 var(--font); letter-spacing: 0; text-align: center; font-variant-numeric: tabular-nums; }
 .st-libbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 40px; margin-block: 0 14px; }
 .st-libbar p { margin: 0; max-width: 62ch; color: var(--muted); font-size: var(--t-small); line-height: 1.45; }
 .st-libempty { display: grid; justify-items: center; gap: 6px; padding: 56px 20px; text-align: center; }
@@ -2495,7 +2496,6 @@ span.st-dh-dev { cursor: default; }
 @media (max-width: 400px) {
   .st-libtabs { gap: 0 clamp(9px, 24vw - 68px, 18px); }
   .st-libtab { font-size: var(--t-small); letter-spacing: -.02em; }
-  .st-libtab-count { left: 100%; }
   /* Room for a two-digit count, kept with or without one so the tabs never move. */
   .st-libtab[data-library-tab="update"] { margin-right: clamp(0px, 63px - 17.5vw, 7px); }
 }
