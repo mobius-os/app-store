@@ -470,6 +470,8 @@ export function createUpdateBatch({ prepare, submit, read, watch, resolve, refre
     take(itemId) {
       const taken = state.entries.filter(entry => entry.item.id === itemId)
       emit({ entries: state.entries.filter(entry => entry.item.id !== itemId) })
+      // With nothing left to confirm, no later step would start the blocked ones.
+      if (idle() && !hasReady()) void fixBlocked()
       return taken
     },
     // The owner's answer to one app's access question: 'allowed' or
