@@ -1546,6 +1546,8 @@ export const CSS = `
   flex: 0 1 auto; min-width: 0; max-width: min(100%, 320px); min-height: 36px; padding: 0 12px; border: 1px solid var(--border);
   border-radius: 9px; color: var(--text); background: var(--bg); font: 600 var(--t-small)/1 var(--font);
 }
+/* The browser's own arrow sits against the edge whatever the padding, so draw one. */
+.st-spotlight-editor-add select { appearance: none; padding-right: 30px; background-image: linear-gradient(45deg, transparent 43%, var(--muted) 43% 57%, transparent 57%), linear-gradient(135deg, transparent 43%, var(--muted) 43% 57%, transparent 57%); background-position: right 17px center, right 12px center; background-size: 6px 6px; background-repeat: no-repeat; }
 .st-spotlight-editor-publish { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-top: 4px; }
 @media (hover: hover) {
   .st-spotlight-editor-actions button:not(:disabled):hover,
