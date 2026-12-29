@@ -86,8 +86,9 @@ removes someone, the app page says it keeps working without updates. Shared
 apps never appear in Discover, Apps, Games or Search (platform routes
 `/api/private-invites`).
 
-On a Möbius without these routes (a generic 404/405), Shared and Share
-privately are not shown at all and every other flow is unchanged. Any other
+On a Möbius without these routes (a generic 404/405), Share privately never
+shows, Shared goes once the first answer says so, and every other flow is
+unchanged. Any other
 failed read (GitHub needs reconnecting, is rate-limiting, or did not answer)
 keeps Shared with "Couldn't load invites" and **Try again**, plus a link to
 Settings › GitHub when reconnecting would help, and keeps the last known

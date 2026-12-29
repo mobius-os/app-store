@@ -17,7 +17,7 @@ const repositoryKey = repository => String(repository || '').toLowerCase()
 // feature with what was last known and an `error` the Invites tab shows.
 export function usePrivateSharing({ token, sharesWanted = false }) {
   const [invites, setInvites] = useState({ available: null, privateAccess: true, items: [], error: null })
-  const [received, setReceived] = useState({ available: null, apps: [], pending: [] })
+  const [received, setReceived] = useState({ available: null, apps: [], pending: [], settled: false })
   const [shares, setShares] = useState({ available: null, github: null, items: [], loading: false, error: '' })
   // Accepts made this session, until the platform's pending list names them.
   // The platform's received records are the source of truth; nothing here is
@@ -51,8 +51,9 @@ export function usePrivateSharing({ token, sharesWanted = false }) {
   }, [read])
   const refreshReceived = useCallback(() => read('received', loadReceivedPrivateApps,
     result => setReceived(result.available
-      ? { available: true, apps: result.apps, pending: result.pending || [] }
-      : { available: false, apps: [], pending: [] })), [read])
+      ? { available: true, apps: result.apps, pending: result.pending || [], settled: true }
+      : { available: false, apps: [], pending: [], settled: true }),
+    () => setReceived(current => ({ ...current, settled: true }))), [read])
   const refreshShares = useCallback(() => {
     setShares(current => ({ ...current, loading: true, error: '' }))
     return read('shares', loadPrivateShares, next => setShares({
@@ -114,7 +115,9 @@ export function usePrivateSharing({ token, sharesWanted = false }) {
   const sharesByAppId = useMemo(() => new Map(shares.items.map(share => [share.appId, share])), [shares.items])
   return {
     invitesAvailable: invites.available !== false,
-    invitesChecking: invites.available === null,
+    // Shared lists nothing until both first reads end, failed or not: accepted
+    // apps go above the invites and would push their buttons down.
+    invitesChecking: invites.available === null || !received.settled,
     privateAccess: invites.privateAccess,
     invites: invites.items,
     invitesError: invites.error,

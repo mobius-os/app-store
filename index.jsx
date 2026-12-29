@@ -504,8 +504,8 @@ export default function App({ appId, token }) {
   const homeScrollRef = useRef(0)
   const [category, setCategory] = useState(savedLocation?.tab === 'library' ? savedLocation.category : 'all')
   // Private sharing: Library › Shared, "Shared by" on shared apps, and Share
-  // privately in Your apps. All of it stays hidden on a Möbius without the
-  // routes (see usePrivateSharing).
+  // privately in Your apps. On a Möbius without the routes, Shared goes once
+  // the first answer says so and the rest never shows (see usePrivateSharing).
   const privateSharing = usePrivateSharing({ token, sharesWanted: tab === 'library' && category === 'yours' })
   const [libraryHighlight, setLibraryHighlight] = useState(() =>
     savedLocation?.highlight ? { itemId: savedLocation.highlight } : null,
