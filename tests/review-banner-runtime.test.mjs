@@ -60,8 +60,9 @@ test('the open app page shows the reason in full and hands the fix to an agent',
   Object.defineProperty(dom.window.HTMLElement.prototype, 'scrollHeight', { get() { return 200 } })
   Object.defineProperty(dom.window.HTMLElement.prototype, 'clientHeight', { get() { return this.className === 'is-short' ? 60 : 200 } })
   t.mock.timers.enable({ apis: ['setInterval', 'setTimeout', 'Date'], now: Date.now() })
-  const visibility = new Set()
-  dom.window.mobius = { onVisibilityChange: tell => { visibility.add(tell); return () => visibility.delete(tell) } }
+  const visibility = new Set(), activity = new Set()
+  const listen = set => tell => { set.add(tell); return () => set.delete(tell) }
+  dom.window.mobius = { onVisibilityChange: listen(visibility), onActivity: listen(activity) }
   const root = createRoot(dom.window.document.getElementById('root'))
   const doc = dom.window.document
   const button = name => [...doc.querySelectorAll('button')].find(b => b.textContent === name)
@@ -86,6 +87,16 @@ test('the open app page shows the reason in full and hands the fix to an agent',
     const before = looks
     await pass(15000); await pass(15000)
     assert.equal(looks, before + 2, 'an open page asks again by itself')
+    const nudge = () => act(async () => activity.forEach(tell => tell()))
+    const turn = visible => act(async () => { dom.window.mobius.visible = visible; visibility.forEach(tell => tell(visible)) })
+    await nudge()
+    assert.equal(looks, before + 3, 'a notification about the review updates the open page at once')
+    await turn(false); await nudge(); await nudge()
+    assert.equal(looks, before + 3, 'a page out of sight waits')
+    await turn(true)
+    assert.equal(looks, before + 4, 'and catches up when it is shown again')
+    await turn(false); await turn(true)
+    assert.equal(looks, before + 4)
     await show({ ...waiting, review: review('in_review', { started_at: new Date().toISOString() }) })
     assert.equal(doc.querySelector('.st-review-steps [aria-current]').textContent, 'In review')
     await show({ ...waiting, status: 'live', review: review('approved') })
@@ -93,6 +104,7 @@ test('the open app page shows the reason in full and hands the fix to an agent',
     const after = looks
     await pass(120000)
     assert.equal(looks, after, 'nothing is asked once it is decided')
+    assert.equal(activity.size, 0)
     await act(async () => visibility.forEach(tell => tell(false)))
     assert.equal(doc.querySelector('.st-review'), null, 'being live is news once')
     await show({ ...waiting, status: 'live', review: review('approved') })
