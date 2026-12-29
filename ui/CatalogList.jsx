@@ -390,7 +390,7 @@ export function CatalogList({
     const editorial = EDITORIAL_COLLECTIONS.find((group) => group.id === id)
     if (editorial) return { ...editorial, items: editorialItems[id] || [] }
     const category = storeCategory(id)
-    if (category) return { id, title: category.title, description: category.description, items: sortCategoryApps(byCategory.get(id), 'top') }
+    if (category) return { id, title: category.title, items: sortCategoryApps(byCategory.get(id), 'top') }
     return { id, title: 'Apps', items: [] }
   }
 

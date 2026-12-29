@@ -1119,7 +1119,7 @@ export function PublisherTab({
             {visibleApps.length ? visibleApps.map(renderApp) : apps.length ? (
               <div className="st-empty"><div className="st-empty-title">No matching apps</div></div>
             ) : (
-              <div className="st-empty"><div className="st-empty-title">No local apps yet</div></div>
+              <div className="st-empty"><div className="st-empty-title">No local apps yet</div><p className="st-empty-text">Build an app, then publish it here.</p></div>
             )}
           </div>
         </>

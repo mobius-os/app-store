@@ -89,7 +89,7 @@ export function PrivateShareSheet({
         </div>
         <h3 className="st-sheet-title" id="st-pv-share-title">Share {name} privately</h3>
         <p className="st-sheet-body">
-          Invited people need GitHub and can edit the shared copy.
+          Invited people need GitHub. They can edit the shared copy, but Send update replaces their changes.
         </p>
         {blocked ? (
           <div className="st-lib-notice st-pv-notice" role="status">

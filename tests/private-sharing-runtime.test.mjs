@@ -650,7 +650,7 @@ test('Your apps lists apps not in the Store with Share privately, which opens th
     await settle()
     await click(env.doc.querySelector('[data-focus-return="share:5"]'))
     const sheet = env.doc.querySelector('.st-pv-sheet')
-    assert.match(sheet.textContent, /Invited people need GitHub and can edit the shared copy/)
+    assert.match(sheet.textContent, /They can edit the shared copy, but Send update replaces their changes/)
     assert.match(sheet.textContent, /@maya-dev/)
     assert.ok(sheet.querySelector('[aria-label="Send update"]'))
   } finally {
