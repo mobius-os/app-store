@@ -62,7 +62,7 @@ function InviteIcon({ name, from, token }) {
 
 // Both directions on one page: what people shared with you, then what you
 // shared. A side with nothing to show or say is left out.
-export function PrivateInvitesPanel({ sentShares, onRefreshSent, installed = [], onManageShare = null, ...received }) {
+export function PrivateInvitesPanel({ sentShares, onRefreshSent, installed = [], onManageShare = null, checkingReceived = false, ...received }) {
   const { invites, pendingInstalls, privateAccess, error, onRetry, onOpenGithubSettings, token } = received
   const canRead = !!sentShares
   const awaitingAccess = sentShares?.available === true && !sentShares.github?.privateAccess
@@ -93,8 +93,9 @@ export function PrivateInvitesPanel({ sentShares, onRefreshSent, installed = [],
   const incomplete = !!sentShares?.items.some(share => !share.peopleAvailable)
   // Missing access is said once: by the received side when it lacks it too.
   const sentNeedsAccess = awaitingAccess && privateAccess
-  const showSent = !!sentShares && (groups.length > 0 || !!sentShares.error || sentNeedsAccess)
-  const checking = !!sentShares && sentShares.available === null && !sentShares.error
+  // What you shared waits for what was shared with you, which sits above it.
+  const showSent = !checkingReceived && !!sentShares && (groups.length > 0 || !!sentShares.error || sentNeedsAccess)
+  const checking = checkingReceived || (!!sentShares && sentShares.available === null && !sentShares.error)
   return (
     <div className="st-pv-invites">
       {showReceived ? (

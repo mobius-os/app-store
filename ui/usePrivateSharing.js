@@ -11,8 +11,9 @@ const repositoryKey = repository => String(repository || '').toLowerCase()
 // Private sharing state for the Store: invites waiting for the owner, the
 // installed apps someone shared with them, accepted shares not installed yet,
 // and (on demand in Your apps and Sent) the apps they share. `available` is null
-// until the first answer, then false only on a Möbius without the routes;
-// callers show nothing new until it is true. Any other failed read keeps the
+// until the first answer, then false only on a Möbius without the routes. That
+// answer waits on GitHub, so the Shared tab shows until it is false; callers
+// show nothing else new until it is true. Any other failed read keeps the
 // feature with what was last known and an `error` the Invites tab shows.
 export function usePrivateSharing({ token, sharesWanted = false }) {
   const [invites, setInvites] = useState({ available: null, privateAccess: true, items: [], error: null })
@@ -112,7 +113,8 @@ export function usePrivateSharing({ token, sharesWanted = false }) {
   const sharedBy = useMemo(() => sharedByIndex(received.apps), [received.apps])
   const sharesByAppId = useMemo(() => new Map(shares.items.map(share => [share.appId, share])), [shares.items])
   return {
-    invitesAvailable: invites.available === true,
+    invitesAvailable: invites.available !== false,
+    invitesChecking: invites.available === null,
     privateAccess: invites.privateAccess,
     invites: invites.items,
     invitesError: invites.error,

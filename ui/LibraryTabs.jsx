@@ -5,7 +5,7 @@ import { useEffect, useRef } from 'react'
 // tab: it opens from the line above your apps and belongs to that page. The
 // strip stays pinned under the Store header while the page scrolls.
 
-// Shared exists only on a Möbius with the private-sharing routes.
+// Shared is left out only on a Möbius known to lack the private-sharing routes.
 const SHARED_TAB = { id: 'invites', label: 'Shared', counted: true }
 export const LIBRARY_TABS = [
   { id: 'home', label: 'Apps' },

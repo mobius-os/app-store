@@ -308,7 +308,8 @@ async function mountStore(env, platform) {
   const root = await createRoot(env.doc.getElementById('root'))
   await act(async () => root.render(React.createElement(App, { appId: 999, token: 'tok' })))
   await settle()
-  await click(env.doc.querySelector('#st-tab-library'))
+  // A restored place may already be in Library; its tab would go back to Apps.
+  if (!libraryTabs(env.doc).length) await click(env.doc.querySelector('#st-tab-library'))
   await settle()
   return { root, requests }
 }
@@ -412,6 +413,37 @@ test('on a Möbius without the routes there is no Shared tab, no dot and no Shar
     assert.doesNotMatch(env.doc.querySelector('.st-scroll').textContent, /Not in the Store|Share privately/)
     assert.ok(store.requests.some(([, path]) => path === '/api/private-invites'), 'the Store asked once')
     assert.equal(store.requests.filter(([method, path]) => method !== 'GET' && path.startsWith('/api/private-')).length, 0)
+  } finally {
+    if (store) await act(async () => store.root.unmount())
+    env.restore()
+  }
+})
+
+test('a refresh on Shared stays there while GitHub is still answering, and claims nothing until it has', async () => {
+  const env = useDom()
+  env.dom.window.mobius.nav.location = { tab: 'library', category: 'invites' }
+  let store
+  let answerInvites
+  const invites = new Promise(resolve => { answerInvites = resolve })
+  try {
+    store = await mountStore(env, {
+      routes(method, path) {
+        if (path === '/api/private-invites') return invites
+        if (path === '/api/private-invites/received') return json({ apps: [], pending: [] })
+        if (path === '/api/private-shares') return json({ github: { connected: true, private_access: true }, shares: [
+          { app_id: 16, app_name: 'Pocket List', sent_invites: [{ login: 'joined', status: 'joined', invited_at: ago(1) }] },
+        ] })
+        return null
+      },
+    })
+    const page = () => env.doc.querySelector('.st-pv-invites').textContent
+    assert.deepEqual(libraryTabs(env.doc), ['home', 'update', 'invites', 'saved', 'yours'])
+    assert.equal(env.doc.querySelector('[data-library-tab="invites"]').getAttribute('aria-selected'), 'true')
+    assert.equal(page(), 'Checking shared apps…')
+    answerInvites(json({ invites: [{ id: 7, repository: 'jonas-k/mobius-plants', from: { login: 'jonas-k' }, app_name: 'Plant Diary', invited_at: ago(1), expired: false }] }))
+    await settle()
+    assert.match(page(), /Shared with you.*Plant Diary.*Shared by you.*Pocket List/)
+    assert.equal(invitesCount(env.doc), '1')
   } finally {
     if (store) await act(async () => store.root.unmount())
     env.restore()
