@@ -88,7 +88,7 @@ export function PrivateInvitesPanel({ sentShares, onRefreshSent, installed = [],
     }
   }, [lacksAccess])
 
-  const showReceived = !privateAccess || !!error || invites.length > 0 || pendingInstalls.length > 0
+  const showReceived = !checkingReceived && (!privateAccess || !!error || invites.length > 0 || pendingInstalls.length > 0)
   const groups = sentByApp(sentShares?.items || [])
   const incomplete = !!sentShares?.items.some(share => !share.peopleAvailable)
   // Missing access is said once: by the received side when it lacks it too.

@@ -450,6 +450,41 @@ test('a refresh on Shared stays there while GitHub is still answering, and claim
   }
 })
 
+test('Shared waits for accepted apps too before it lists anything, even when that read fails', async () => {
+  const pending = [{ repository: 'maya-dev/mobius-trip', repository_id: 9, from_login: 'maya-dev', app_name: 'Trip Splitter', manifest_url: 'https://raw.githubusercontent.com/maya-dev/mobius-trip/main/mobius.json', access: 'ok' }]
+  const outcomes = [
+    [() => json({ apps: [], pending }), /^Shared with you.*Trip Splitter.*Plant Diary.*Shared by you.*Pocket List/],
+    [() => json({ detail: 'Shared apps could not be checked.' }, 500), /^Shared with you.*Plant Diary.*Shared by you.*Pocket List/],
+  ]
+  for (const [answer, shown] of outcomes) {
+    const env = useDom()
+    env.dom.window.mobius.nav.location = { tab: 'library', category: 'invites' }
+    let store
+    let answerReceived
+    const received = new Promise(resolve => { answerReceived = resolve })
+    try {
+      store = await mountStore(env, {
+        routes(method, path) {
+          if (path === '/api/private-invites') return json({ invites: [{ id: 7, repository: 'jonas-k/mobius-plants', from: { login: 'jonas-k' }, app_name: 'Plant Diary', invited_at: ago(1), expired: false }] })
+          if (path === '/api/private-invites/received') return received
+          if (path === '/api/private-shares') return json({ github: { connected: true, private_access: true }, shares: [
+            { app_id: 16, app_name: 'Pocket List', sent_invites: [{ login: 'joined', status: 'joined', invited_at: ago(1) }] },
+          ] })
+          return null
+        },
+      })
+      const page = () => env.doc.querySelector('.st-pv-invites').textContent
+      assert.equal(page(), 'Checking shared apps…')
+      answerReceived(answer())
+      await settle()
+      assert.match(page(), shown)
+    } finally {
+      if (store) await act(async () => store.root.unmount())
+      env.restore()
+    }
+  }
+})
+
 test('a waiting invite counts on the Shared tab; Accept reviews access, then Get installs it', async () => {
   const env = useDom()
   let store
