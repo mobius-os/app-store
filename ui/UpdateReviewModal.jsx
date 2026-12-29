@@ -114,7 +114,7 @@ export function UpdateAgentChooser({ token, title, onStart, onCancel }) {
 const isFixing = entry => entry.status === 'conflict' && (!!entry.resolver || !!entry.handing)
 const sentence = text => (/[.!?…]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`)
 
-export const FIXING_TITLE = 'Möbius is working on it'
+export const FIXING_TITLE = 'Working with an agent'
 // Why Möbius is at work on these updates: the owner's own changes, or an
 // update that did not go through.
 export function fixingReason(fixes) {
@@ -261,7 +261,7 @@ export function UpdateNote({ name, state, fix = null, inRow = false, disabled = 
       <b>{fixTitle(fix)}{fix?.at && !still ? <i>{workingFor(fix.at)}</i> : null}</b>
       {still ? null : <WorkingLines />}
       <p>{fix?.asking ? ASKING_TEXT : fix?.paused ? PAUSED_TEXT : `${fixingReason([fix])} Your version keeps working until it’s done.`}</p>
-      {fix?.chatId ? (
+      {still && fix.chatId ? (
         <div className="st-flow-actions">
           {onRetry ? <Quiet disabled={disabled} onClick={onRetry}>Try again</Quiet> : null}
           <FixChatButton name={name} fix={fix} onOpen={onOpenFix} className="st-flow-quiet" />

@@ -536,7 +536,7 @@ test('local publishing is one reviewed action through the inherited GitHub accou
     public_identity: 'github',
   })
   assert.match(calls[0].options.headers['Idempotency-Key'], /^store:publish-local:/)
-  assert.match(publisherSource, /want this exact source revision to become public/)
+  assert.match(publisherSource, /Make it and its source public/)
   assert.match(publisherSource, /onPublishLocal/)
   assert.match(publisherSource, /app\.icon_url/)
   assert.doesNotMatch(publisherSource, /\/api\/apps\/\$\{app\.id\}\/icon/)
@@ -1480,7 +1480,6 @@ test('editing and accepting a new listing revision invalidate publish consent', 
   // agent's part merged in) goes through one path that clears it.
   const adoptPreview = source.slice(source.indexOf('function adoptPreview('), source.indexOf('function showPreview('))
   assert.match(adoptPreview, /setConfirmed\(false\)/)
-  assert.match(adoptPreview, /setConfirmingAnyway\(false\)/)
   const writePreview = source.slice(source.indexOf('function writePreview('), source.indexOf('function writeDraft('))
   const outside = source.replace(adoptPreview, '').replace(writePreview, '')
   assert.doesNotMatch(outside, /setPreview\(/, 'every write goes through writePreview')
@@ -1488,9 +1487,10 @@ test('editing and accepting a new listing revision invalidate publish consent', 
     'only clearing the preview bypasses adoptPreview')
   assert.match(showPreview, /adoptPreview\(result\)/)
   assert.match(saveListing, /setConfirmed\(false\)/)
-  assert.match(source, /onClick=\{\(\) => \{ setConfirmed\(false\); setEditing\(true\) \}\}/)
+  assert.match(source, /function changePart\([^)]*\) \{\s+setConfirmed\(false\)\s+setEditing\(true\)/)
+  assert.doesNotMatch(source, /onClick=[^\n]*setEditing\(true\)/, 'every row into the editor clears it')
   assert.match(source, /const publishDisabled = !confirmed \|\| !localRepositoryValid/)
-  assert.equal(source.match(/disabled=\{publishDisabled\}/g)?.length, 2, 'Publish and Publish anyway both need consent')
+  assert.equal(source.match(/disabled=\{publishDisabled\}/g)?.length, 1, 'Publish needs consent')
 })
 
 test('a late image preparation cannot change a different listing draft', async () => {
@@ -1509,7 +1509,7 @@ test('the publish review offers a way forward instead of a dead end', async () =
   const source = await readFile(join(root, '..', 'ui', 'PublisherTab.jsx'), 'utf8')
   assert.match(source, /This app isn’t ready to publish yet/)
   assert.match(source, /Get it ready with an agent/)
-  assert.match(source, /Revise with an agent/)
+  assert.match(source, /Improve with an agent/)
   assert.doesNotMatch(source, /Finish the Store listing first/)
 })
 
@@ -1925,7 +1925,6 @@ test('only update work opts app chats into archive after Goal completion', async
     assert.equal(requests[2].body.content, '/goal Review this update')
     assert.equal((indexSource.match(/archiveOnGoalComplete: true/g) || []).length, 2)
     assert.match(indexSource, /seedChatMessage\(chat\.id, `\/goal \$\{buildUpdateReviewMessage/)
-    assert.match(indexSource, /seedChatMessage\(chat\.id, buildPublishFixMessage/)
   } finally {
     globalThis.fetch = oldFetch
   }

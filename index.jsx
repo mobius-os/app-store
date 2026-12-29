@@ -28,8 +28,6 @@ import {
   buildListingAgentMessage,
   listingAgentScope,
   updateFixScope,
-  buildPublishCheckMessage,
-  buildPublishFixMessage,
   buildReviewFixMessage,
   reviewFixScope,
   listingDraftFromPreview,
@@ -505,7 +503,7 @@ export default function App({ appId, token }) {
   const shelfScrollRef = useRef({})
   const homeScrollRef = useRef(0)
   const [category, setCategory] = useState(savedLocation?.tab === 'library' ? savedLocation.category : 'all')
-  // Private sharing: Library › Invites, "Shared by" on shared apps, and Share
+  // Private sharing: Library › Shared, "Shared by" on shared apps, and Share
   // privately in Your apps. All of it stays hidden on a Möbius without the
   // routes (see usePrivateSharing).
   const privateSharing = usePrivateSharing({ token, sharesWanted: tab === 'library' && category === 'yours' })
@@ -775,6 +773,8 @@ export default function App({ appId, token }) {
   // Per installed app id, while Möbius is being asked: { failure } for one that
   // failed rather than met the owner's changes. `error`: why it could not start.
   const [fixStarts, setFixStarts] = useState({})
+  // Apps an agent just finished, by installed id, until their row has said so.
+  const [landed, setLanded] = useState({})
   // What every place shows: an app is Möbius's from the moment it is handed
   // over, not from when its chat answers.
   const shownFixes = useMemo(() => {
@@ -2347,10 +2347,11 @@ export default function App({ appId, token }) {
     if (!settled.length) return
     for (const batch of new Set(spotsRef.current.values())) batch.reconcile(checks)
     fixes.end(settled)
-    const done = settled.filter(id => checks[id].available === false)
-      .map(id => storeDisplayName(installedRef.current.find(app => app.id === id)?.name || 'The app'))
-    // The Updates list ticks it off in its row.
-    if (done.length && !updatesListInView) setToast({ kind: 'success', message: done.length === 1 ? `${done[0]} is updated.` : `${done.length} apps are updated.` })
+    const current = settled.filter(id => checks[id].available === false)
+    const done = current.map(id => storeDisplayName(installedRef.current.find(app => app.id === id)?.name || 'The app'))
+    // The Updates list ticks it off in its row; the Store's own row is not one of these.
+    if (updatesListInView) setLanded(prev => ({ ...prev, ...Object.fromEntries(current.filter(id => id !== Number(appId)).map(id => [id, true])) }))
+    else if (done.length) setToast({ kind: 'success', message: done.length === 1 ? `${done[0]} is updated.` : `${done.length} apps are updated.` })
     refreshInstalled().catch(() => {})
   })
 
@@ -2406,43 +2407,6 @@ export default function App({ appId, token }) {
   const handleListingAgentStatus = useCallback((app) => (
     app?.id ? latestScopedAppChat(listingAgentScope(app.id), token) : Promise.resolve(null)
   ), [token])
-
-  // The creator-run agent check: an owner-visible agent reads the exact
-  // accepted revision and writes its verdict into this Store's storage, which
-  // the Publish tab follows live.
-  const handlePublishCheck = useCallback(async (app, acceptedCommit) => {
-    if (!app?.id || !acceptedCommit) return false
-    try {
-      const chat = await createAppChat(`Check ${app.name || app.slug} before publishing`, token, { ownerVisible: true })
-      await seedChatMessage(chat.id, buildPublishCheckMessage({ app, acceptedCommit, storeAppId: appId }), token)
-      setToast({
-        kind: 'success',
-        message: `Your agent is checking ${app.name || app.slug}. The result appears here.`,
-        action: { label: 'View work', onClick: () => openChat(chat.id) },
-      })
-      return true
-    } catch (error) {
-      setToast({ kind: 'error', message: error.message || 'Could not start the agent check.' })
-      return false
-    }
-  }, [appId, token])
-
-  const handlePublishFix = useCallback(async (app, issues) => {
-    if (!app?.id) return false
-    try {
-      const chat = await createAppChat(`Fix ${app.name || app.slug} before publishing`, token, { ownerVisible: true })
-      await seedChatMessage(chat.id, buildPublishFixMessage({ app, issues }), token)
-      setToast({
-        kind: 'success',
-        message: `An agent is fixing ${app.name || app.slug}. Check again when it's done.`,
-        action: { label: 'View work', onClick: () => openChat(chat.id) },
-      })
-      return true
-    } catch (error) {
-      setToast({ kind: 'error', message: error.message || 'Could not open an agent chat.' })
-      return false
-    }
-  }, [token])
 
   // An agent fixes what the Store's review found; publishing stays the owner's.
   const handleReviewFix = useCallback(async (app, review) => {
@@ -2730,7 +2694,7 @@ export default function App({ appId, token }) {
     try {
       await declinePrivateInvite(token, invite.id)
       privateSharing.dropInvite(invite.id)
-      setToast({ kind: 'success', message: invite.expired ? 'Removed from Invites' : 'Invite declined' })
+      setToast({ kind: 'success', message: invite.expired ? 'Invite removed' : 'Invite declined' })
     } catch (error) {
       setToast({ kind: 'error', message: privateSharingProblem(error).message })
       void privateSharing.refreshInvites()
@@ -2866,10 +2830,22 @@ export default function App({ appId, token }) {
   const updatesDisabled = busy || !!installedLoadError
   const selfSpot = selfReview(selfUpdate, appId, selfStep)
   // With Update all the Store goes last: installing it reloads this page, so it
-  // waits while another one updates, asks, failed or is with Möbius.
-  const othersRun = runningBatches.length > 0 || approvalPending() || Object.keys(fixStarts).some(id => !fixStarts[id].error)
+  // waits while another one updates, asks or failed. An agent's work goes on in
+  // its own chat and its row comes back after the reload, so once that chat has
+  // started the Store does not wait for it.
+  const othersRun = runningBatches.length > 0 || approvalPending() || Object.values(shownFixes).some(fix => fix.starting)
     || Object.values(spots).some(spot => spot.phase !== 'review')
-  const othersOpen = Object.values(spots).some(spot => !spot.entries.some(fixStopped) && !['done', 'blocked'].includes(updateState({ review: spot }).kind)) || fixingItems.length > 0
+  // Why no agent could start is only on this page too. It counts while the app
+  // still needs its update, not once that landed or an agent started elsewhere.
+  const startError = lifecycle => ['conflict', 'update'].includes(lifecycle?.key) ? fixStarts[lifecycle.installedApp?.id]?.error : null
+  const othersLeft = [...new Set([
+    ...Object.keys(spots).filter(id => !spots[id].entries.some(fixStopped)
+      && !['done', 'blocked', 'fixing'].includes(updateState({ review: spots[id], fixing: lifecycleById.get(id)?.key === 'fixing' }).kind)),
+    ...displayCatalog.filter(item => startError(lifecycleById.get(item.id))).map(item => item.id),
+  ])]
+  const othersOpen = othersLeft.length > 0
+  const onlyLeft = othersLeft.length === 1 ? displayCatalog.find(item => item.id === othersLeft[0]) : null
+  const waitsFor = onlyLeft ? `Waiting for ${storeDisplayName(onlyLeft.manifest?.name || onlyLeft.id)}` : othersLeft.length > 1 ? `Waiting for ${othersLeft.length} apps` : ''
   const selfReady = selfUpdate.kind === 'update' || selfUpdate.kind === 'conflict'
   // One app's update, for the button and note that run it in place.
   const updateFor = item => {
@@ -2878,9 +2854,9 @@ export default function App({ appId, token }) {
     if (!app) return null
     const spot = spots[item.id]
     const review = spot && !(spot.phase === 'review' && spot.entries.some(fixStopped)) ? spot : null
-    const start = fixStarts[app.id]
+    const noStart = !review && startError(lifecycle)
     const blocked = lifecycle.key === 'conflict'
-    const state = !review && lifecycle.candidateRejected?.code === NEEDS_NEWER_MOBIUS ? NEEDS_NEWER_STATE : start?.error && !review ? { kind: 'failed', text: start.error, label: 'Try again' } : updateState({
+    const state = landed[app.id] ? { kind: 'done', label: 'Done' } : !review && lifecycle.candidateRejected?.code === NEEDS_NEWER_MOBIUS ? NEEDS_NEWER_STATE : noStart ? { kind: 'failed', text: noStart, label: 'Try again' } : updateState({
       review, stage: updateStages[item.id], fixing: lifecycle.key === 'fixing', ready: blocked || lifecycle.key === 'update',
     })
     return state && {
@@ -2904,14 +2880,15 @@ export default function App({ appId, token }) {
       onSkip: () => endSpot(item.id),
       onSettled: () => {
         if (review?.error) setToast({ kind: 'error', message: review.error })
+        setLanded(prev => withoutKey(prev, app.id))
         endSpot(item.id)
       },
     }
   }
   const selfQueued = selfSpot?.entries[0].status === 'queued'
   const selfState = selfUpdate.kind === 'conflict' && selfUpdate.msg ? { kind: 'failed', text: selfUpdate.msg, label: 'Try again' }
-    : selfQueued && othersRun ? { kind: 'busy', label: 'Waiting' }
-      : selfQueued && othersOpen && !selfStep.now ? { kind: 'ready', sub: 'Updates after the others' }
+    : selfQueued && othersRun ? { kind: 'busy', label: approvalPending() ? 'Waiting' : 'Updating' }
+      : selfQueued && othersOpen && !selfStep.now ? { kind: 'ready', sub: waitsFor || 'Waiting for another app' }
         : !selfSpot && selfUpdate.kind === 'update' && selfUpdate.refusal === NEEDS_NEWER_MOBIUS ? NEEDS_NEWER_STATE
           : updateState({ review: selfSpot, fixing: selfUpdate.fixing, ready: selfReady })
   const selfUpdateHere = selfWaits || selfSpot || selfUpdate.fixing ? {
@@ -2946,7 +2923,7 @@ export default function App({ appId, token }) {
 
   // Rows on the Updates page: what waits, what Möbius has, and what just
   // updated here. An app keeps its row until its update is in.
-  const updateRows = [...new Map([...displayCatalog.filter(item => spots[item.id]), ...fixingItems, ...listedUpdates].map(item => [item.id, item])).values()]
+  const updateRows = [...new Map([...displayCatalog.filter(item => spots[item.id] || landed[lifecycleById.get(item.id)?.installedApp?.id]), ...fixingItems, ...listedUpdates].map(item => [item.id, item])).values()]
     .sort((a, b) => storeDisplayName(a.manifest?.name || a.id).localeCompare(storeDisplayName(b.manifest?.name || b.id)))
   // The same as pressing the button in every row.
   const handleUpdateAll = async () => {
@@ -3945,6 +3922,7 @@ export default function App({ appId, token }) {
             privateAccess={privateSharing.privateAccess} busyId={inviteBusy}
             error={privateSharing.invitesError} onRetry={privateSharing.retry}
             sentShares={privateSharing.shares} onRefreshSent={privateSharing.refreshShares}
+            installed={installed} onManageShare={setShareSheetApp}
             onAccept={handleAcceptInvite} onDecline={handleDeclineInvite} onGet={openInviteInstall}
             onLeave={handleLeavePrivate} onOpenGithubSettings={openGithubSettings} token={token} />
         ) : null}
@@ -3966,8 +3944,6 @@ export default function App({ appId, token }) {
             onListingAgent={handleListingAgent}
             onListingAgentStatus={handleListingAgentStatus}
             onOpenChat={openChat}
-            onRunCheck={handlePublishCheck}
-            onFixCheck={handlePublishFix}
             onFixReview={handleReviewFix}
             onReviewFixStatus={handleReviewFixStatus}
             onLoadReviews={loadPublisherReviews}

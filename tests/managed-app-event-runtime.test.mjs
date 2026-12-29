@@ -1003,16 +1003,17 @@ for (const place of ['one app', 'Update all']) {
       assert.equal(doc.querySelector('.st-agent-choice'), null, 'no agent to choose')
       assert.ok(!posted.some(message => /chat/i.test(message?.type || '')), 'no chat opens')
       if (place === 'Update all') assert.equal(updateButton(doc, 'maps').getAttribute('aria-label'), 'Maps is updated')
-      assert.match(spotText(doc, 'voice'), /VoiceJust started[\s\S]*See chat/)
-      assert.ok(spotOf(doc, 'voice').querySelector('.st-lines .is-now').textContent, 'a changing line says Möbius is at work')
+      assert.match(spotText(doc, 'voice'), /VoiceJust startedWorking with an agent[\s\S]*See chat/)
+      assert.ok(spotOf(doc, 'voice').querySelector('.st-lines .is-now').textContent, 'the row says an agent is at work')
       await view.library()
-      assert.match(spotText(doc, 'voice'), /Möbius is working on it/)
-      assert.equal(updateButton(doc, 'voice'), null, 'nothing to press meanwhile')
-      assert.equal(doc.querySelector('[data-lib-app="voice"] .st-lines .is-now').textContent, 'Möbius is working on it', 'the row says what is going on before the small talk')
+      assert.match(spotText(doc, 'voice'), /Working with an agent/)
+      assert.equal(updateButton(doc, 'voice').getAttribute('aria-label'), 'See the chat about Voice', 'only the chat to open meanwhile')
+      assert.ok(updateButton(doc, 'voice').querySelector('[role="progressbar"]'), 'still updating')
+      assert.equal(doc.querySelector('[data-lib-app="voice"] .st-lines .is-now').textContent, 'Working with an agent', 'the row says what is going on the whole time')
       resolved = true
       await view.message()
       assert.equal(view.voiceAction(), 'Voice — ready')
-      assert.doesNotMatch(doc.body.textContent, /working on it/)
+      assert.doesNotMatch(doc.body.textContent, /Working with an agent/)
       assert.equal(doc.querySelector('.st-lines'), null)
       assert.equal(resolvers.length, 1, 'completion never starts Möbius or an install again')
     } finally { await view.close() }
@@ -1039,7 +1040,7 @@ test('a blocked update Möbius cannot start on says so and can be tried again', 
     online = true
     await pressSpot(doc, 'voice', 'Try again Voice')
     assert.equal(tries, 2)
-    assert.match(spotText(doc, 'voice'), /Möbius is working on it/)
+    assert.match(spotText(doc, 'voice'), /Working with an agent/)
   } finally { await view.close() }
 })
 

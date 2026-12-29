@@ -52,7 +52,7 @@ export function PrivateShareSheet({
       if (!share) await actions.share(app.id)
       await actions.invite(app.id, login)
       setValue('')
-      return `Invited @${login} · they’ll see it in Library › Invites`
+      return `Invited @${login} · they’ll see it in Library › Shared`
     }, { login })
   }
   const personAction = (person) => {

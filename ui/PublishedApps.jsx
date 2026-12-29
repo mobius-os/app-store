@@ -118,7 +118,7 @@ export function YourAppsList({ entries, onOpen }) {
               {app.description ? <span className="st-mine-description">{app.description}</span> : null}
               <span className="st-mine-facts">
                 <StatusLine state={state} hosted={app.hosted_publication} />
-                {rowFacts(state).map((fact, index) => <span key={index}> · {fact}</span>)}
+                {rowFacts(state).map((fact, index) => <React.Fragment key={index}>{'\u00a0· '}<span>{fact}</span></React.Fragment>)}
               </span>
               {seen ? (() => {
                 const milestone = publishedMilestone(seen[app.id], state)

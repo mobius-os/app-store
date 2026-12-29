@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import test, { mock } from 'node:test'
+import test from 'node:test'
 import { createRequire } from 'node:module'
 import { mkdir, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -7,10 +7,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 import { inLibrary } from './publish-step-host.mjs'
-import { PUBLISH_CHECK_TIMEOUT_MS } from '../domain.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const buildDir = join(here, '.build-publish-check')
+const buildDir = join(here, '.build-publish-review')
 const COMMIT = 'a'.repeat(40)
 const app = { id: 42, name: 'Pocket List', slug: 'pocket-list', source_dir: '/data/apps/pocket-list' }
 const readyPreview = (commit = COMMIT, tagline = 'Lists', screenshots = []) => ({
@@ -18,7 +17,6 @@ const readyPreview = (commit = COMMIT, tagline = 'Lists', screenshots = []) => (
   listing: { tagline, description: 'A list app', screenshots },
   draft: { tagline, description: 'A list app', screenshots }, checklist: [],
 })
-const verdict = (result, issues = []) => ({ version: 1, local_app_id: '42', accepted_commit: COMMIT, result, issues })
 
 let PublisherTab
 let createRoot
@@ -44,19 +42,17 @@ test.before(async () => {
 })
 test.after(() => rm(buildDir, { recursive: true, force: true }))
 
-// Renders the Publish tab at Your apps. `stored` is the Store storage the
-// agent writes into; `storage: false` models a Möbius without app storage.
-// With `keyboard`, the frame has focus and each click first focuses its
-// control, as a keyboard user's activation does.
-async function mountPublisher({ stored = {}, storage = true, read, keyboard = false, props = {} } = {}) {
+// Renders the Publish tab at Your apps. With `keyboard`, the frame has focus and
+// each click first focuses its control, as a keyboard user's activation does.
+async function mountPublisher({ keyboard = false, props = {} } = {}) {
   const dom = new JSDOM('<div id="root"></div>')
   const keys = ['window', 'document', 'HTMLElement', 'IS_REACT_ACT_ENVIRONMENT']
   const old = Object.fromEntries(keys.map(key => [key, globalThis[key]]))
   Object.assign(globalThis, { window: dom.window, document: dom.window.document,
     HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true })
-  dom.window.mobius = storage ? { storage: { get: read || (async key => stored[key] ?? null) } } : {}
+  dom.window.mobius = {}
   const root = createRoot(dom.window.document.getElementById('root'))
-  const calls = { publish: [], checks: [], saves: [] }
+  const calls = { publish: [], saves: [] }
   const doc = dom.window.document
   if (keyboard) doc.hasFocus = () => true // This fixture stands in for the active Store frame.
   const buttons = () => [...doc.querySelectorAll('button')]
@@ -71,7 +67,6 @@ async function mountPublisher({ stored = {}, storage = true, read, keyboard = fa
     onRefreshPublicationStates() {},
     onPreviewLocal: async () => readyPreview(),
     onPublishLocal: async (...args) => { calls.publish.push(args); return false },
-    onRunCheck: async (...args) => { calls.checks.push(args); return true },
     ...props, ...next,
   })))
   await update()
@@ -163,26 +158,56 @@ test('the publish step never offers a version the Store already has, and says wh
     accepted_tree_sha: accepted, review: { status, version: '1.1.0', note: 'No.', commit_sha: COMMIT, tree_sha: tree } } })
   const panel = await mountPublisher({ props: { view: 'choose', publicationStates: states(tree), onLoadReviews: async () => [] } })
   const { doc } = panel
-  const panelText = () => doc.querySelector('.st-listing-release-panel').textContent
+  const panelText = () => doc.querySelector('.st-listing-page').textContent
   try {
     assert.match(doc.querySelector('.st-publish-row').textContent, /Live · Up to date/)
     await panel.click('Edit listing')
     await panel.settle()
     await panel.click('Back to publishing')
     assert.match(panelText(), /The Store already has this version/)
-    assert.ok(!panel.button('Publish…') && !doc.querySelector('.st-publish-consent'))
+    assert.ok(!panel.button('Publish app') && !doc.querySelector('.st-publish-consent'))
+    assert.ok(!doc.querySelector('.st-review-row[aria-expanded]'), 'no repository to name')
     await panel.update({ publicationStates: states(tree, 'rejected') })
     assert.match(panelText(), /Version 1\.1\.0 was not approved, and the app hasn’t changed since/)
 
     // Saved or changed since: publishing is offered, and it says what it needs.
     await panel.update({ publicationStates: states('2'.repeat(40)) })
-    const needs = () => doc.getElementById(panel.button('Publish…').getAttribute('aria-describedby'))?.textContent
+    const needs = () => doc.getElementById(panel.button('Publish app').getAttribute('aria-describedby'))?.textContent
     assert.equal(needs(), 'Tick the box above to publish.')
     await panel.consent()
-    assert.equal(panel.button('Publish…').disabled, false)
+    assert.equal(panel.button('Publish app').disabled, false)
     assert.equal(doc.querySelector('.st-publish-needs'), null)
     await panel.update({ publicationStates: states('2'.repeat(40)), viewer: { github: { connected: false } } })
     assert.equal(needs(), 'Connect GitHub to publish.')
+  } finally {
+    await panel.close()
+  }
+})
+
+test('the repository name stays open while it is typed, and says what is wrong beside the field', async () => {
+  const panel = await openReleasePanel()
+  const { doc, dom } = panel
+  const field = () => doc.querySelector('.st-review-repository input')
+  const row = () => doc.querySelector('.st-review-row[aria-expanded]')
+  const type = value => act(async () => {
+    Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(field(), value)
+    field().dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+  })
+  try {
+    assert.equal(field(), null)
+    await act(async () => row().click())
+    const input = field()
+    await type('')
+    assert.match(doc.getElementById(input.getAttribute('aria-describedby')).textContent, /letters, numbers/)
+    assert.match(doc.getElementById('st-publish-needs').className, /st-sr-only/, 'said once on screen, so the field does not jump')
+    await act(async () => row().click())
+    assert.equal(row().getAttribute('aria-expanded'), 'true', 'a name that cannot be used keeps its field showing')
+    await type('a')
+    assert.equal(field(), input, 'the first valid letter does not close the field')
+    assert.equal(row().getAttribute('aria-expanded'), 'true')
+    assert.equal(input.hasAttribute('aria-describedby'), false)
+    await act(async () => row().click())
+    assert.equal(field(), null)
   } finally {
     await panel.close()
   }
@@ -196,15 +221,18 @@ test('the publish step shows the description as written and no empty artwork', a
     await panel.click('Publish an app')
     await panel.click('Prepare listing')
     await panel.settle()
+    await panel.click('More')
     assert.deepEqual([...doc.querySelectorAll('.st-listing-body li')].map(item => item.textContent), ['First', 'Second'])
-    assert.equal(doc.querySelector('.st-listing-hero').hasAttribute('data-plain'), true)
+    assert.equal(!!doc.querySelector('.st-cover.is-icon'), true)
+    assert.equal(doc.querySelector('.st-review-row .st-icon-wrap'), null)
     await panel.update({ onPreviewLocal: async () => ({ ...readyPreview(), asset_root: '/a/', listing: { ...listing, hero: { path: 'hero.png' } } }) })
     await panel.click('Back')
     await panel.click('Prepare listing')
     await panel.settle()
-    assert.equal(doc.querySelector('.st-listing-hero').hasAttribute('data-plain'), false)
-    await act(async () => doc.querySelector('.st-listing-hero > img').dispatchEvent(new panel.dom.window.Event('error')))
-    assert.equal(doc.querySelector('.st-listing-hero').hasAttribute('data-plain'), true, 'artwork that fails to load leaves no block')
+    assert.equal(!!doc.querySelector('.st-cover.is-art'), true)
+    assert.ok(doc.querySelector('.st-review-row .st-icon-wrap'), 'artwork takes the cover, so the icon shows on its row')
+    await act(async () => doc.querySelector('.st-cover-art').dispatchEvent(new panel.dom.window.Event('error')))
+    assert.equal(!!doc.querySelector('.st-cover.is-icon'), true, 'artwork that fails to load leaves the icon, not an empty block')
   } finally {
     await panel.close()
   }
@@ -235,8 +263,7 @@ test('the outcome of a publish waits for an owner who left, and moves no other p
   const props = { onDismissPublication: () => { dismissed += 1 }, onViewChange: next => views.push(next) }
   const panel = await openReleasePanel({ props: { ...props, onPublishLocal: () => new Promise((resolve) => { finish = resolve }) } })
   await panel.consent()
-  await panel.click('Publish…')
-  await panel.click('Publish')
+  await panel.click('Publish app')
   await panel.update({ publishingId: app.id })
   const before = [dismissed, views.length]
   await panel.close()
@@ -263,8 +290,7 @@ test('a submitted app whose status cannot be read still says that it was submitt
   const panel = await openReleasePanel({ props: { onPublishLocal: async () => true, onLoadReviews: async () => [] } })
   try {
     await panel.consent()
-    await panel.click('Publish…')
-    await panel.click('Publish')
+    await panel.click('Publish app')
     await panel.update({ publication, publicationStatesError: 'offline' })
     assert.match(panel.text(), /Pocket List is submitted/)
     const followed = { publication: { ...publication, followed: true }, installed: [app, garden],
@@ -305,120 +331,31 @@ test('No matching apps is announced from a mounted status while focus stays in t
   }
 })
 
-test('an older Möbius asks for a category without holding publishing back, also without app storage', async () => {
+test('an older Möbius asks for a category without holding publishing back', async () => {
   const preview = readyPreview()
   const view = await openReleasePanel({
-    storage: false,
     props: { onPreviewLocal: async () => ({
       ...preview, icon_url: '/preview/icon.png', draft: { ...preview.draft, category: '' },
     }) },
   })
   try {
-    assert.match(view.text(), /Agent checks aren’t available on this Möbius/)
     assert.match(view.text(), /Choose a category so people can find your app/)
-    await view.click('Choose category')
-    assert.ok(view.doc.querySelector('.st-edit-category'))
+    await view.click('CategoryChooseChoose a category so people can find your app.')
+    assert.ok(view.doc.querySelector('.st-edit-category').contains(view.doc.activeElement), 'the row opens at its own picker')
     await view.click('Back to publishing')
-    assert.equal(view.button('Check with agent'), undefined)
-    await view.consent()
-    await view.click('Publish…')
-    assert.match(view.text(), /Publish without a check\?/)
-    await view.click('Publish')
-    assert.deepEqual(view.calls.publish, [[42, 'pocket-list', COMMIT]])
-  } finally { await view.close() }
-})
-
-test('an unchecked version is published through a plain "without a check" step', async () => {
-  const view = await openReleasePanel()
-  try {
-    assert.equal(view.button('Publish anyway…'), undefined, 'a never-checked app is not called risky')
-    await view.consent()
-    await view.click('Publish…')
-    assert.match(view.text(), /Publish without a check\?/)
-    assert.match(view.text(), /Your agent hasn’t checked this version/)
-    await view.click('Publish')
-    assert.equal(view.calls.publish.length, 1)
-  } finally { await view.close() }
-})
-
-test('a flagged version needs one explicit confirmation that takes and returns keyboard focus', async () => {
-  const view = await openReleasePanel({ stored: { 'publish-checks/42.json': verdict('must_fix', [
-    { severity: 'must_fix', title: 'Sends data to an unlisted server' },
-  ]) } })
-  try {
-    assert.match(view.text(), /Your agent flagged 1 thing to fix/)
-    assert.match(view.text(), /AI opinion/)
-    assert.equal(view.button('Publish app'), undefined, 'no plain publish without a passing check')
-    assert.equal(view.button('Publish anyway…').disabled, true, 'consent is still required')
-    await view.consent()
-    await view.click('Publish anyway…')
-    const heading = view.doc.getElementById('st-publish-anyway-title')
-    assert.equal(heading.textContent, 'Publish without fixing it?')
-    assert.equal(view.doc.activeElement, heading, 'focus moves into the confirmation')
-    assert.match(view.doc.querySelector('.st-publish-anyway').getAttribute('aria-describedby'), /st-publish-anyway-reason/)
-    assert.equal(view.calls.publish.length, 0, 'opening the confirmation publishes nothing')
-    await view.click('Keep reviewing')
-    assert.equal(view.button('Publish anyway'), undefined)
-    assert.equal(view.doc.activeElement, view.button('Publish anyway…'), 'focus returns to the Publish button')
-    await view.click('Publish anyway…')
-    await view.click('Publish anyway')
-    assert.deepEqual(view.calls.publish, [[42, 'pocket-list', COMMIT]])
-  } finally { await view.close() }
-})
-
-test('a passing check is labelled as the agent’s opinion and publishes directly', async () => {
-  const view = await openReleasePanel({ stored: { 'publish-checks/42.json': verdict('ready') } })
-  try {
-    assert.match(view.text(), /Your agent found nothing that needs fixing/)
-    assert.match(view.text(), /not a Store review or a guarantee/)
-    assert.doesNotMatch(view.text(), /Agent check passed/)
     await view.consent()
     await view.click('Publish app')
-    assert.equal(view.calls.publish.length, 1)
+    assert.deepEqual(view.calls.publish, [[42, 'pocket-list', COMMIT]])
   } finally { await view.close() }
 })
 
-test('a check that never reports times out into a retryable error, not the older verdict', async () => {
-  const view = await openReleasePanel({ stored: { 'publish-checks/42.json': verdict('ready') } })
-  mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: Date.now() })
+test('ticking the review box is the one step before publishing', async () => {
+  const view = await openReleasePanel()
   try {
-    await view.click('Check again')
-    assert.deepEqual(view.calls.checks.map(([target, commit]) => [target.id, commit]), [[42, COMMIT]])
-    assert.match(view.text(), /Your agent is checking the app/)
-    assert.equal(view.button('Check again'), undefined, 'no duplicate request while waiting')
-    await act(async () => { mock.timers.tick(PUBLISH_CHECK_TIMEOUT_MS - 1000) })
-    assert.match(view.text(), /Your agent is checking the app/)
-    await act(async () => { mock.timers.tick(2000) })
-    assert.match(view.text(), /The agent check didn’t finish/)
-    assert.doesNotMatch(view.text(), /found nothing that needs fixing/, 'the older verdict is not restored as current')
-    assert.ok(view.button('Publish…'), 'publishing still asks for confirmation')
-    await view.click('Check again')
-    assert.equal(view.calls.checks.length, 2)
-    assert.match(view.text(), /Your agent is checking the app/)
-    await view.click('Stop waiting')
-    assert.match(view.text(), /The agent check didn’t finish/)
-  } finally { mock.timers.reset(); await view.close() }
-})
-
-test('reopening an app mid-check keeps waiting instead of flashing an error', async () => {
-  let release = null
-  const older = verdict('ready')
-  const view = await openReleasePanel({ read: async () => {
-    if (release) await new Promise(resolve => { release = resolve })
-    return older
-  } })
-  try {
-    await view.click('Check again')
-    assert.match(view.text(), /Your agent is checking the app/)
-    await view.click('Back')
-    release = true // storage answers slowly after reopening
-    await view.click('Prepare listing')
-    await view.settle()
-    assert.doesNotMatch(view.text(), /didn’t finish/)
-    assert.match(view.text(), /Your agent is checking the app/)
-    await act(async () => { release() })
-    await view.settle()
-    assert.match(view.text(), /Your agent is checking the app/, 'the unchanged older verdict still is not the answer')
+    assert.equal(view.button('Publish app').disabled, true, 'consent is required')
+    await view.consent()
+    await view.click('Publish app')
+    assert.deepEqual(view.calls.publish, [[42, 'pocket-list', COMMIT]])
   } finally { await view.close() }
 })
 
@@ -495,23 +432,6 @@ test('a save whose screenshots did not survive keeps the draft and says so', asy
     assert.match(view.text(), /This app changed since you opened its listing/)
     assert.equal(view.doc.querySelector('.st-edit-field > input').value, 'My new tagline')
   } finally { await view.close() }
-})
-
-test('focus returns to Publish when a verdict closes the confirmation', async () => {
-  const stored = {}
-  const view = await openReleasePanel({ stored })
-  mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: Date.now() })
-  try {
-    await view.click('Check with agent')
-    await view.consent()
-    await view.click('Publish…')
-    assert.equal(view.doc.activeElement, view.doc.getElementById('st-publish-anyway-title'))
-    stored['publish-checks/42.json'] = verdict('ready')
-    await act(async () => { mock.timers.tick(5000) })
-    await view.settle()
-    assert.equal(view.doc.getElementById('st-publish-anyway-title'), null, 'the passing verdict closes the confirmation')
-    assert.equal(view.doc.activeElement, view.button('Publish app'), 'focus moves to the Publish button, not the page')
-  } finally { mock.timers.reset(); await view.close() }
 })
 
 // The "Already on GitHub?" release form, with `onRegisterRepository` answering

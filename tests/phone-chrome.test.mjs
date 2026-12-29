@@ -1,6 +1,45 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { isPhoneScreen } from '../ui/phoneChrome.js'
+import { JSDOM } from 'jsdom'
+import React, { act } from 'react'
+import { isPhoneScreen, useMobiusBars } from '../ui/phoneChrome.js'
+
+// Mounts the hook on a phone-wide Store and returns every request it sent.
+async function mountBars(t, { visible, immersiveMenu }) {
+  const dom = new JSDOM('<main></main>')
+  Object.defineProperty(dom.window, 'screen', { value: { width: 390, height: 844 } })
+  const requests = []
+  let onVisibility
+  dom.window.mobius = {
+    visible,
+    runtimeFeatures: { immersiveMenu },
+    immersive: { hidden: false, set: (value, options) => requests.push([value, options?.mode]), subscribe: () => () => {} },
+    onVisibilityChange: (cb) => { onVisibility = cb; cb(visible); return () => {} },
+  }
+  const saved = { window: globalThis.window, document: globalThis.document }
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true })
+  const { createRoot } = await import('react-dom/client')
+  const root = createRoot(dom.window.document.querySelector('main'))
+  const Bars = () => { useMobiusBars(true); return null }
+  await act(async () => root.render(React.createElement(Bars)))
+  t.after(async () => {
+    await act(async () => root.unmount())
+    Object.assign(globalThis, saved)
+  })
+  return { requests, show: () => onVisibility(true) }
+}
+
+test('the Store asks for its compact header while it still loads in the background', async (t) => {
+  const { requests } = await mountBars(t, { visible: false, immersiveMenu: true })
+  assert.deepEqual(requests, [[true, 'menu']])
+})
+
+test('a Möbius without the compact menu is only asked once the Store is on screen', async (t) => {
+  const { requests, show } = await mountBars(t, { visible: false, immersiveMenu: false })
+  assert.deepEqual(requests, [])
+  show()
+  assert.deepEqual(requests, [[true, undefined]])
+})
 
 test('a narrow desktop pane never asks Möbius to hide its bars', () => {
   // The Store frame can be phone-narrow inside a desktop split; the screen is not.

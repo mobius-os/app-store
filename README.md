@@ -26,9 +26,11 @@ off and its row leaves the list. An app that asks something, failed or was
 handed to Möbius stays in its row while the others go on. The Store's own update
 goes last, because installing it reloads the Store. It runs only on the
 **Updates** list with no app page or dialog open, and it waits while another row
-still asks, failed, carries a warning or is with Möbius; its own button installs
-it sooner. It also waits for an approval whose outcome is still unknown. If the
-updates were refused and nothing ran, the Store is left alone and offered again.
+still asks, failed or carries a warning; its own button installs it sooner. It
+does not wait for an app an agent is working on: that work goes on in its own
+chat, and the row comes back after the reload. It also waits for an approval
+whose outcome is still unknown. If the updates were refused and nothing ran, the
+Store is left alone and offered again.
 The Store runs its own update, so closing the Store before that turn leaves the
 update listed in Library. Each request names exact app ids, Git commits, source
 digests and access digests, and goes to the platform's update-batch owner (`POST /api/apps/update-batches`, Möbius with
@@ -45,6 +47,7 @@ with the reviewed digests, one app at a time.
 An update the owner's own changes block keeps the current app live, and Möbius
 starts fitting it around those changes in a background chat. This only follows
 an update the owner asked for; reopening an older batch never starts work.
+The app's button keeps filling, slowly, as **See chat**, and ends in **Done**.
 **See chat** opens that chat beside the Store, and when it has a question the
 Store says so first, with **Answer**. If it is paused until the owner opens it,
 the Store says that and offers **Open chat** (from the update check's `resolver`; on a
@@ -178,8 +181,9 @@ storage).
 The agents the Store starts declare `"agent": {"scope": "admin"}` (and
 `embeds_agent: true`). They review a proposed update against the installed
 app's source and its incoming diff, prepare a listing (edit the app's
-`mobius.json`, icon and screenshots, then apply it), run the pre-publish check
-on the app's Git history, and fix what that check flagged. All of that is
+`mobius.json`, icon and screenshots, then apply it), and fix what the Store's
+review found in an app it didn't approve (edit its source or listing, then
+apply it). All of that is
 another app's source directory and owner routes (`/api/apps/...`,
 `/api/apps/apply`, `/api/community/publications/...`), which a Tools, Read or
 Edit room cannot reach, so a confined scope would break every one of them.

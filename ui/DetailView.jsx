@@ -560,7 +560,7 @@ const LONG_DESCRIPTION = 280
 
 // Opens as the first paragraph, four lines at most, so the pictures stay close;
 // More shows the rest as the maker laid it out.
-function AppDescription({ text }) {
+export function AppDescription({ text }) {
   const [open, setOpen] = useState(false)
   const blocks = descriptionBlocks(text)
   const long = blocks.length > 1 || text.length > LONG_DESCRIPTION
@@ -594,7 +594,7 @@ function useScreenshotLoad() {
   return { state, wide, tryAgain, request: { retry, onLoad, onFailure } }
 }
 
-function ScreenshotThumb({ shot, render, onOpen }) {
+export function ScreenshotThumb({ shot, render, onOpen }) {
   const { state, wide, tryAgain, request } = useScreenshotLoad()
   const failed = state === 'failed'
   return (
@@ -636,7 +636,7 @@ function ViewerFrame({ shot, render, beforeRetry }) {
 }
 
 // Full-screen screenshots: arrows, arrow keys, Escape, and a clear close.
-function ScreenshotViewer({ shots, index, onIndex, onClose, render }) {
+export function ScreenshotViewer({ shots, index, onIndex, onClose, render }) {
   const sheetRef = useRef(null)
   const closeRef = useRef(null)
   useSheetFocus({ sheetRef, initialRef: closeRef, onClose })
