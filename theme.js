@@ -3305,6 +3305,7 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
 .st-up-pill .st-fillp { background: none; }
 .st-up-pill[data-kind="done"] { background: none; border-color: transparent; }
 .st-up-pill[data-kind="done"]:disabled, .st-up-pill:has(.st-fillp) { opacity: 1; cursor: default; }
+.st-up-pill[data-chat] { cursor: pointer; }
 :is(.st-flow-main, .st-flow-quiet, .st-up-pill):disabled { opacity: .5; cursor: default; }
 .st-up-pill:is([data-kind="done"], [data-kind="busy"]):disabled { opacity: 1; }
 :is(.st-flow-main, .st-flow-quiet, .st-up-pill):not(:disabled):active { transform: scale(.96); }
@@ -3383,6 +3384,15 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
 @keyframes st-line-in { from { opacity: 0; transform: translateY(70%); } }
 @keyframes st-line-out { to { opacity: 0; transform: translateY(-70%); } }
 @keyframes st-line-light { from { background-position: 100% 0; } to { background-position: 0 0; } }
+.st-lib-row-sub.is-working { display: flex; align-items: center; }
+.st-lib-row-sub.is-working > .st-lines { flex: 0 1 auto; }
+/* Wraps in a narrow row: cut short, it would lose the agent. */
+.st-lines.is-agent > .is-now { white-space: normal; }
+/* An agent has it: the same fill, with the row's own moving light. */
+.st-up-pill[data-chat] .st-fillp-bar {
+  background: linear-gradient(100deg, var(--st-primary) 38%, color-mix(in srgb, var(--st-primary) 82%, var(--bg)) 50%, var(--st-primary) 62%) 100% 0 / 260% 100%;
+  animation: st-line-light 2.4s linear infinite;
+}
 .st-up-since { margin-left: 8px; color: var(--muted); font-size: var(--t-small); font-style: normal; font-weight: 400; font-variant-numeric: tabular-nums; }
 .st-up-note > b > i { margin-left: 8px; color: var(--muted); font-size: var(--t-small); font-style: normal; font-weight: 400; }
 .st-up-note > .st-lines { margin: 2px 0 6px; font-size: var(--t-small); font-weight: 600; }
@@ -3411,7 +3421,7 @@ button.st-lib-go:focus-visible { outline: 2px solid var(--accent); outline-offse
   .st-lib-hero-text { inset: auto 0 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .st-up-more, .st-up-note, .st-lines > .is-now { transition: none !important; animation: none !important; }
+  .st-up-more, .st-up-note, .st-lines > .is-now, .st-up-pill[data-chat] .st-fillp-bar { transition: none !important; animation: none !important; }
   .st-lines > .is-past { display: none; }
 }
 `

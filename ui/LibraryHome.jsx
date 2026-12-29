@@ -13,7 +13,7 @@ import { useSourceChanges } from './LibraryUpdateInfo.jsx'
 import { listingHero } from './Spotlight.jsx'
 import { SectionHead } from './StoreSections.jsx'
 import { SharedAccessRemoved } from './PrivateInvites.jsx'
-import { FixChatButton, UpdateButton, WorkingLines, workingFor } from './LibraryActions.jsx'
+import { FixChatButton, UpdateButton, agentWorks, workingFor } from './LibraryActions.jsx'
 import { ASKING_TITLE, FIXING_TITLE, PAUSED_TITLE, UpdateNote, fixTitle, fixingReason } from './UpdateReviewModal.jsx'
 import { sharedByText } from '../private-sharing.js'
 import { MISMATCH_TITLE, NEEDS_NEWER_MOBIUS, missingInstalledAdditions } from '../compatibility.js'
@@ -212,6 +212,9 @@ export function LibraryHero({ item, lifecycleById, token, onOpen }) {
 const UPDATE_SUBS = { busy: 'Updating', done: 'Up to date', warned: 'Up to date', fixing: FIXING_TITLE, ask: 'Asks for more access', restart: 'Needs your OK', failed: 'Didn’t update', blocked: MISMATCH_TITLE[NEEDS_NEWER_MOBIUS] }
 const updateSub = state => UPDATE_SUBS[state?.kind === 'ask' && offersNewHistory(state.entry) ? 'restart' : state?.kind]
 
+// Said the whole time: the row is still updating, and an agent does it.
+const AgentWorking = () => <span className="st-lines is-agent"><span className="st-sr-only">{FIXING_TITLE}</span><span className="is-now" aria-hidden="true">{FIXING_TITLE}</span></span>
+
 function AppRow({ item, lifecycleById, route, update, shared, token, onOpen, onPage, onUninstall }) {
   const app = appOf(item, lifecycleById)
   const name = nameOf(item)
@@ -229,13 +232,12 @@ function AppRow({ item, lifecycleById, route, update, shared, token, onOpen, onP
         <IconBox item={iconItem(item, app)} token={token} />
         <span className="st-lib-row-copy">
           <span className="st-lib-row-name">{name}</span>
-          <span className="st-lib-row-sub" data-status={status?.[0]}>{update?.state.kind === 'fixing' && !fix?.asking && !fix?.paused ? <WorkingLines intro={FIXING_TITLE} /> : sub}</span>
+          <span className="st-lib-row-sub" data-status={status?.[0]}>{agentWorks(update?.state, fix) ? <AgentWorking /> : sub}</span>
         </span>
       </button>
       {update ? <UpdateButton name={name} {...update} /> : null}
       {fix?.asking || fix?.paused ? <FixChatButton name={name} fix={fix} onOpen={update.onOpenFix} /> : null}
       <RowMenu name={name} focusReturn={`more:${item.id}`} items={[
-        ...(fix?.chatId && !fix.asking && !fix.paused ? [{ label: 'See chat', ariaLabel: `See the chat about ${name}`, run: () => update.onOpenFix(fix) }] : []),
         { label: 'App page', ariaLabel: `${name} page in Library`, run: () => onPage(item) },
         ...(onUninstall ? [{ label: 'Uninstall', ariaLabel: `Uninstall ${name}`, run: () => onUninstall(app), danger: true }] : []),
       ]} />
@@ -301,7 +303,7 @@ function UpdateRow({ id, name, icon, version, changes, blocked, update, open, on
   const items = changes?.items || []
   const { state } = update || {}
   const fix = state?.kind === 'fixing' ? update.fix || {} : null
-  const working = fix && !fix.asking && !fix.paused
+  const working = agentWorks(state, fix)
   const sub = fix ? fix.asking ? 'Needs your answer' : fix.paused ? 'Not finished yet' : null
     : state?.sub || (['busy', 'done'].includes(state?.kind) ? null : updateSub(state)) || [items.length ? changeCount(items.length) : version ? `Version ${version}` : 'New version', shortDate(changes?.date)]
       .filter(Boolean).join(' · ')
@@ -312,13 +314,13 @@ function UpdateRow({ id, name, icon, version, changes, blocked, update, open, on
           {icon}
           <span className="st-lib-row-copy">
             <span className="st-lib-row-name">{name}{working && fix.at ? <i className="st-up-since">{workingFor(fix.at)}</i> : null}</span>
-            <span className="st-lib-row-sub" data-status={fix?.asking ? 'needs' : undefined}>
-              {working ? <WorkingLines /> : <>{sub}<ChevronRight className="st-up-chevron" width={14} height={14} aria-hidden="true" /></>}
+            <span className={`st-lib-row-sub${working ? ' is-working' : ''}`} data-status={fix?.asking ? 'needs' : undefined}>
+              {working ? <AgentWorking /> : sub}<ChevronRight className="st-up-chevron" width={14} height={14} aria-hidden="true" />
             </span>
           </span>
         </button>
         <UpdateButton name={name} {...update} />
-        {fix ? <FixChatButton name={name} fix={fix} onOpen={update.onOpenFix} /> : <UpdateNote name={name} inRow {...update} />}
+        {fix ? working ? null : <FixChatButton name={name} fix={fix} onOpen={update.onOpenFix} /> : <UpdateNote name={name} inRow {...update} />}
       </div>
       {open ? (
         <div className="st-up-more" id={`st-up-${id}`}>
@@ -377,25 +379,30 @@ function useUpdateSource(item, lifecycle, check, update) {
 function updatesHeading(updates) {
   const of = (...kinds) => updates.filter(update => kinds.includes(update?.state.kind))
   const apps = count => `${count} ${count === 1 ? 'app' : 'apps'}`
+  const fixes = of('fixing').map(update => update.fix)
+  const working = fixes.filter(fix => !fix?.asking && !fix?.paused)
   const busy = of('busy').length
-  const ready = of('ready', 'failed').length
-  if (busy && !of('ready').length) return { title: `Updating ${apps(busy)}` }
+  // The Store waiting its turn has been asked for already.
+  const offered = of('ready').filter(update => !update.state.sub).length
+  const ready = offered + of('failed').length
+  if (busy && !offered) return { title: `Updating ${apps(busy + working.length)}` }
   const failed = of('failed').length
   if (failed && failed === ready) return { title: `${apps(failed)} didn’t update`, all: failed }
   if (ready) return { title: `${ready} ${ready === 1 ? 'update' : 'updates'} ready`, all: ready }
   const asks = of('ask').length
   if (asks) return { title: `${apps(asks)} ${asks === 1 ? 'needs' : 'need'} your answer` }
-  const fixes = of('fixing').map(update => update.fix)
   if (!fixes.length) {
     const blocked = of('blocked').length
     if (blocked) return { title: `${blocked} ${blocked === 1 ? 'update needs' : 'updates need'} a newer Möbius` }
+    const noted = of('warned').length
+    if (noted) return { title: `${apps(noted)} updated with a note` }
     // Only rows ticking off are left; the page says when that is over.
     return { title: 'Finishing up' }
   }
-  const one = fixes.find(fix => fix?.asking) || fixes.find(fix => !fix?.paused) || fixes[0]
-  return { title: fixTitle(one), text: one?.asking ? 'Your version keeps working meanwhile.'
+  const one = fixes.find(fix => fix?.asking) || working[0] || fixes[0]
+  return { title: one === working[0] ? `Updating ${apps(working.length)}` : fixTitle(one), text: one?.asking ? 'Your version keeps working meanwhile.'
     : one?.paused ? 'Open the chat when you want Möbius to go on. Your version keeps working meanwhile.'
-      : `${fixingReason(fixes)} If it has a question, it waits in the chat.` }
+      : `${fixingReason(working)} That takes longer, and your version keeps working meanwhile.` }
 }
 
 export function LibraryUpdates({
@@ -537,7 +544,7 @@ export function LibraryCollectionPage({ collection, items, lifecycleById, routeF
 }
 
 const PAGE_UPDATE = {
-  ready: 'Update ready', busy: 'Getting the new version', done: 'Up to date', warned: 'Up to date', failed: 'Update ready', fixing: FIXING_TITLE,
+  ready: 'Update ready', busy: 'Getting the new version', done: 'Up to date', warned: 'Up to date', failed: 'Update ready', fixing: 'Getting the new version',
   blocked: 'The new version needs a newer Möbius',
 }
 
@@ -548,7 +555,7 @@ export function AppPageUpdate({ item, name, lifecycle, check, update, token }) {
   const items = changes?.items || []
   return (
     <section className="st-lib-state" aria-label="Update">
-      {PAGE_UPDATE[kind] && kind !== 'fixing' ? (
+      {PAGE_UPDATE[kind] && (kind !== 'fixing' || agentWorks(update.state, update.fix)) ? (
         <div className="st-lib-state-row">
           <div>
             <b>{PAGE_UPDATE[kind]}</b>

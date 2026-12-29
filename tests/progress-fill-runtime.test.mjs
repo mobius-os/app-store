@@ -64,6 +64,40 @@ test('a fast install still plays the fill for a moment, then hands back the butt
   }
 })
 
+test('when an agent takes over, the fill goes on from where it was and never goes back', async () => {
+  const dom = new JSDOM('<div id="root"></div>', { url: 'https://store.test/' })
+  const old = { window: globalThis.window, document: globalThis.document, IS_REACT_ACT_ENVIRONMENT: globalThis.IS_REACT_ACT_ENVIRONMENT }
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: false })
+  const { ProgressFill } = await fillModule()
+  let root = createRoot(dom.window.document.getElementById('root'))
+  const render = async (props, ms) => {
+    root.render(React.createElement('button', null, React.createElement(ProgressFill, { busy: true, label: 'Updating', ...props }, 'Update')))
+    await wait(ms)
+  }
+  const bar = () => dom.window.document.querySelector('[role="progressbar"]')
+  const share = () => Number(bar().style.getPropertyValue('--p'))
+  try {
+    await render({}, 400)
+    const before = share()
+    const layer = bar()
+    await render({ long: true }, 1200)
+    assert.equal(bar(), layer, 'the same fill, not a new one')
+    const after = share()
+    assert.ok(after > before && after < 0.85, `goes on slowly: ${before} to ${after}`)
+    root.unmount()
+    // Opened again an hour in: nearly there, but never shown as finished.
+    root = createRoot(dom.window.document.getElementById('root'))
+    await render({ long: true, since: Date.now() - 60 * 60_000 }, 60)
+    assert.ok(share() > 0.9 && share() < 0.985, String(share()))
+  } finally {
+    root.unmount()
+    await wait(30)
+    Object.assign(globalThis, old)
+    dom.window.close()
+    await rm(buildDir, { recursive: true, force: true })
+  }
+})
+
 test('the label changes colour at the fill edge, not on a sweep of its own', async () => {
   const { CSS } = await import('../theme.js')
   const rule = (selector) => CSS.split('\n').find((line) => line.startsWith(`${selector} {`)) || ''
