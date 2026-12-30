@@ -44,7 +44,7 @@ function checkedAtText(value) {
   })
 }
 
-export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabilityReview, uninstalledApp, installed, updateChecks = {}, onBack, onInstall, installError, canRetryInstall, onUninstall, onOpenInstalled, onSetup, onRetryInstalled, busy, busyActionKind, libraryRoute, onOpenLibraryRoute, onCommunityFeedback, onCommunityWithdraw, onOpenMobiusAccount, canCommunityWithdraw = false, communityBusy = false, communityError = '', mobiusAccount = 'loading', token, installedUnavailable = false, setupCompletions = {}, systemSetupReady = false, actionsLoading = false, focusSection = '', related = null, onOpenRelated = null, onOpenDeveloper = null, onOpenCategory = null, saved = false, onToggleSaved = null, onShare = null, updateStage = null, update = null, shared = null, sourceRemoved = false, onUpdateMobius }) {
+export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabilityReview, uninstalledApp, installed, updateChecks = {}, onBack, onInstall, installError, canRetryInstall, onUninstall, onOpenInstalled, onSetup, onRetryInstalled, busy, busyActionKind, libraryRoute, onOpenLibraryRoute, onCommunityFeedback, onCommunityWithdraw, withdrawAskedInMobius = false, onOpenMobiusAccount, canCommunityWithdraw = false, communityBusy = false, communityError = '', mobiusAccount = 'loading', token, installedUnavailable = false, setupCompletions = {}, systemSetupReady = false, actionsLoading = false, focusSection = '', related = null, onOpenRelated = null, onOpenDeveloper = null, onOpenCategory = null, saved = false, onToggleSaved = null, onShare = null, updateStage = null, update = null, shared = null, sourceRemoved = false, onUpdateMobius }) {
   // `shared`: an app someone shared privately, { fromLogin, access }.
   // `sourceRemoved`: its update check found the private source closed to
   // this owner.
@@ -487,7 +487,7 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
                 <a className="st-lnk" href={`${item.community.repository_url.replace(/\/$/, '')}/issues`} target="_blank" rel="noopener noreferrer">Report a problem</a>
               ) : null}
               {canCommunityWithdraw && !confirmWithdraw ? (
-                <button type="button" className="st-lnk is-danger" disabled={communityBusy} onClick={() => setConfirmWithdraw(true)}>Withdraw from community</button>
+                <button type="button" className="st-lnk is-danger" disabled={communityBusy} onClick={() => (withdrawAskedInMobius ? onCommunityWithdraw?.() : setConfirmWithdraw(true))}>Withdraw from community</button>
               ) : null}
             </div>
           ) : null}
@@ -501,7 +501,6 @@ export function DetailView({ item, storeAppId, capabilityReview, onRetryCapabili
                 </button>
                 <button type="button" disabled={communityBusy} onClick={() => setConfirmWithdraw(false)}>Cancel</button>
               </div>
-              {communityError && <span className="st-community-withdraw-error" role="alert">{communityError}</span>}
             </div>
           ) : null}
           {storeInstalled ? (

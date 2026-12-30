@@ -1489,7 +1489,8 @@ test('editing and accepting a new listing revision invalidate publish consent', 
   assert.match(saveListing, /setConfirmed\(false\)/)
   assert.match(source, /function changePart\([^)]*\) \{\s+setConfirmed\(false\)\s+setEditing\(true\)/)
   assert.doesNotMatch(source, /onClick=[^\n]*setEditing\(true\)/, 'every row into the editor clears it')
-  assert.match(source, /const publishDisabled = !confirmed \|\| !localRepositoryValid/)
+  // Consent is the review box, or Möbius's own sheet where it asks (store-confirm.js).
+  assert.match(source, /const publishDisabled = !\(confirmed \|\| confirmedInMobius\) \|\| !localRepositoryValid/)
   assert.equal(source.match(/disabled=\{publishDisabled\}/g)?.length, 1, 'Publish needs consent')
 })
 

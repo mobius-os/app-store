@@ -125,6 +125,7 @@ import {
   announceReviewWhenDecided,
   publishEditorialSpotlight,
   registerCommunityRevision,
+  communityRevisionBody,
   saveCommunityReview,
   withdrawCommunityApp,
   recordCommunityInstall,
@@ -148,6 +149,7 @@ import {
   stopPrivateShare,
 } from './api.js'
 import { privateSharingProblem } from './private-sharing.js'
+import { CONFIRMATION_LAPSED, confirmInMobius, storeConfirmOffered } from './store-confirm.js'
 import { usePrivateSharing } from './ui/usePrivateSharing.js'
 import { InviteInstallSheet, PrivateInvitesPanel } from './ui/PrivateInvites.jsx'
 import { PrivateShareSheet } from './ui/PrivateShareSheet.jsx'
@@ -1298,6 +1300,29 @@ export default function App({ appId, token }) {
     setInstalledMatchViewer(githubIdentity?.login || '')
   }, [githubIdentity])
 
+  // Möbius's own sheet before a Store change, where Möbius has it (store-confirm.js). While its answer is still
+  // unknown, this asks first, so no change goes out on a guess.
+  const githubIdentityRef = useRef(githubIdentity)
+  useLayoutEffect(() => { githubIdentityRef.current = githubIdentity }, [githubIdentity])
+  // `send` runs once the owner confirmed `body` (or at once where Möbius does not ask). A refusal of a tap given
+  // here means what was confirmed moved on; Möbius's own words are kept where nothing was asked.
+  const confirmStore = useCallback(async (body, send) => {
+    let known = githubIdentityRef.current
+    if (!known) {
+      try { known = await loadLocalGithubIdentity(token) } catch {
+        throw new Error('App Store could not check what Möbius asks you to confirm. Nothing was sent; try again.')
+      }
+    }
+    const asked = storeConfirmOffered(known)
+    if (asked) await confirmInMobius(body)
+    try {
+      return await send()
+    } catch (error) {
+      if (asked && error?.code === 'owner_grant_required') error.message = CONFIRMATION_LAPSED
+      throw error
+    }
+  }, [token])
+
   // Resolves { ok } and, on a refusal, its `code` and `retryable`, so the
   // release form can offer the history-restart step or Try again.
   const handleRegisterCommunity = useCallback(async (release) => {
@@ -1306,7 +1331,8 @@ export default function App({ appId, token }) {
     setPublication(null)
     setPublicationError('')
     try {
-      const result = await registerCommunityRevision(token, release)
+      const result = await confirmStore({ operation: 'list', revision: communityRevisionBody(release) },
+        () => registerCommunityRevision(token, release))
       const listed = result?.app || result
       if (listed?.status === 'in_review') void announceReviewWhenDecided(token, appId)
       setPublication({
@@ -1320,6 +1346,7 @@ export default function App({ appId, token }) {
       await Promise.allSettled([refreshCommunity(), refreshPublicationStates()])
       return { ok: true }
     } catch (error) {
+      if (error?.cancelled) return { ok: false, code: 'cancelled', retryable: false }
       const code = typeof error?.code === 'string' ? error.code : null
       // The release form explains a restarted history itself, in place.
       if (code !== RELEASE_HISTORY_RESTARTED) setPublicationError(error?.message || 'This GitHub release could not be listed.')
@@ -1327,7 +1354,7 @@ export default function App({ appId, token }) {
     } finally {
       setPublishingId(null)
     }
-  }, [appId, publishingId, refreshCommunity, refreshPublicationStates, token])
+  }, [appId, confirmStore, publishingId, refreshCommunity, refreshPublicationStates, token])
 
   const dismissPublication = useCallback(() => setPublication(null), [])
 
@@ -1337,7 +1364,8 @@ export default function App({ appId, token }) {
     setPublication(null)
     setPublicationError('')
     try {
-      const result = await publishLocalAppToGithub(token, localAppId, repositoryName)
+      const result = await confirmStore({ operation: 'publish', app_id: Number(localAppId), repository_name: repositoryName },
+        () => publishLocalAppToGithub(token, localAppId, repositoryName))
       const listed = result?.app || result
       if (listed?.status === 'in_review') void announceReviewWhenDecided(token, appId)
       setPublication({
@@ -1355,12 +1383,12 @@ export default function App({ appId, token }) {
       await Promise.allSettled([refreshCommunity(), refreshPublicationStates()])
       return true
     } catch (error) {
-      setPublicationError(error?.message || 'This local app could not be published.')
+      if (!error?.cancelled) setPublicationError(error?.message || 'This local app could not be published.')
       return false
     } finally {
       setPublishingId(null)
     }
-  }, [appId, githubIdentity, publishingId, refreshCommunity, refreshPublicationStates, token])
+  }, [appId, confirmStore, githubIdentity, publishingId, refreshCommunity, refreshPublicationStates, token])
 
   const updateCommunityFeedback = useCallback((communityId, updater) => {
     const updateItem = (item) => {
@@ -2606,9 +2634,8 @@ export default function App({ appId, token }) {
       return false
     }
     setCommunityActionBusy(true)
-    setCommunityActionError({ key: community.id, message: '' })
     try {
-      await withdrawCommunityApp(token, community.id)
+      await confirmStore({ operation: 'withdraw', listing_id: community.id }, () => withdrawCommunityApp(token, community.id))
       forgetSearchListing(`community:${community.id}`)
       closeDetail()
       await refreshCommunity()
@@ -2618,15 +2645,12 @@ export default function App({ appId, token }) {
       })
       return true
     } catch (error) {
-      setCommunityActionError({
-        key: community.id,
-        message: error?.message || 'This app could not be withdrawn.',
-      })
+      if (!error?.cancelled) setToast({ kind: 'error', message: error?.message || 'This app could not be withdrawn.' })
       return false
     } finally {
       setCommunityActionBusy(false)
     }
-  }, [communityActionBusy, communityIdentity, detail, token, closeDetail, refreshCommunity, forgetSearchListing])
+  }, [communityActionBusy, communityIdentity, confirmStore, detail, token, closeDetail, refreshCommunity, forgetSearchListing])
 
   const detailCommunityFeedback = communityFeedbackOf(detail)
   const detailCommunityFeedbackKey = detailCommunityFeedback
@@ -2689,7 +2713,8 @@ export default function App({ appId, token }) {
     if (inviteBusy) return
     setInviteBusy(invite.id)
     try {
-      const accepted = await acceptPrivateInvite(token, invite.id)
+      const accepted = await confirmStore({ operation: 'accept', invite_id: Number(invite.id) },
+        () => acceptPrivateInvite(token, invite.id))
       const entry = {
         repository: accepted.repository || invite.repository, manifestUrl: accepted.manifestUrl,
         appName: invite.appName, from: invite.from, acceptedAt: new Date().toISOString(),
@@ -2699,6 +2724,7 @@ export default function App({ appId, token }) {
       openInviteInstall(entry)
       void privateSharing.refreshReceived()
     } catch (error) {
+      if (error?.cancelled) return
       setToast({ kind: 'error', message: privateSharingProblem(error).message })
       // GitHub may have taken the accept even though no answer came back;
       // the platform then lists the app as accepted, with Get and Leave.
@@ -2711,10 +2737,11 @@ export default function App({ appId, token }) {
     if (inviteBusy) return
     setInviteBusy(invite.id)
     try {
-      await declinePrivateInvite(token, invite.id)
+      await confirmStore({ operation: 'decline', invite_id: Number(invite.id) }, () => declinePrivateInvite(token, invite.id))
       privateSharing.dropInvite(invite.id)
       setToast({ kind: 'success', message: invite.expired ? 'Invite removed' : 'Invite declined' })
     } catch (error) {
+      if (error?.cancelled) return
       setToast({ kind: 'error', message: privateSharingProblem(error).message })
       void privateSharing.refreshInvites()
     } finally {
@@ -2727,13 +2754,17 @@ export default function App({ appId, token }) {
     setInviteBusy(entry.repository)
     setInviteInstall(state => sheet(state) ? { ...state, busy: 'leave', error: '' } : state)
     try {
-      await leavePrivateApp(token, entry.repository)
+      await confirmStore({ operation: 'leave', repository: entry.repository }, () => leavePrivateApp(token, entry.repository))
       privateSharing.forgetAccepted(entry.repository)
       void privateSharing.refreshReceived()
       setInviteInstall(state => sheet(state) ? null : state)
       const who = entry.from?.login ? `@${entry.from.login}` : 'its owner'
       setToast({ kind: 'success', message: `You left ${entry.appName}. ${who} can invite you again.` })
     } catch (error) {
+      if (error?.cancelled) {
+        setInviteInstall(state => sheet(state) ? { ...state, busy: false } : state)
+        return
+      }
       const message = privateSharingProblem(error).message
       setInviteInstall(state => sheet(state) ? { ...state, busy: false, error: message } : state)
       if (inviteInstall?.entry.repository !== entry.repository) setToast({ kind: 'error', message })
@@ -2777,12 +2808,18 @@ export default function App({ appId, token }) {
       setBusy(false)
     }
   }
+  // Each change asks Möbius's sheet first where it has one; `confirms` says so, so the share sheet drops its own
+  // Stop question and sends a first share and its first invite as one change.
   const privateShareActions = useMemo(() => ({
-    share: appId => sharePrivately(token, appId),
-    invite: (appId, login) => invitePrivatePerson(token, appId, login),
-    remove: (appId, login) => removePrivatePerson(token, appId, login),
-    stop: appId => stopPrivateShare(token, appId),
-  }), [token])
+    confirms: storeConfirmOffered(githubIdentity),
+    share: (appId, invite = '') => confirmStore({ operation: 'share', app_id: Number(appId), ...(invite ? { login: invite } : {}) },
+      () => sharePrivately(token, appId, { invite })),
+    invite: (appId, login) => confirmStore({ operation: 'invite', app_id: Number(appId), login },
+      () => invitePrivatePerson(token, appId, login)),
+    remove: (appId, login) => confirmStore({ operation: 'remove', app_id: Number(appId), login },
+      () => removePrivatePerson(token, appId, login)),
+    stop: appId => confirmStore({ operation: 'stop', app_id: Number(appId) }, () => stopPrivateShare(token, appId)),
+  }), [confirmStore, githubIdentity, token])
   // Publishing and reviews need a linked mobius.you account with a handle.
   // Signing in and choosing the handle happen in Settings › Accounts › Möbius.
   const openMobiusAccount = useCallback(() => openSettings('mobius-account'), [openSettings])
@@ -3512,6 +3549,7 @@ export default function App({ appId, token }) {
           updateChecks={updateChecks}
           onCommunityFeedback={handleCommunityFeedback}
           onCommunityWithdraw={handleCommunityWithdraw}
+          withdrawAskedInMobius={storeConfirmOffered(githubIdentity)}
           canCommunityWithdraw={!!(
             githubIdentity?.login
             && detail?.community

@@ -509,3 +509,15 @@ test('an unavailable previous-release lookup is an ordinary Try again of the sam
     assert.equal(view.button('Try again'), undefined)
   } finally { await view.close() }
 })
+
+test('where Möbius confirms publishing itself, Publish app needs no review box', async () => {
+  const view = await openReleasePanel({ props: { viewer: { github: { connected: true, login: 'owner', storeConfirm: true } } } })
+  try {
+    view.dom.window.mobius.ownerGrant = { request: async () => true }
+    await view.update()
+    assert.equal(view.doc.querySelector('.st-publish-consent'), null, 'Möbius’s sheet is the one question')
+    assert.equal(view.button('Publish app').disabled, false)
+    await view.click('Publish app')
+    assert.deepEqual(view.calls.publish, [[42, 'pocket-list', COMMIT]])
+  } finally { await view.close() }
+})

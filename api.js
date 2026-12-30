@@ -59,6 +59,8 @@ export async function loadLocalGithubIdentity(token) {
   return {
     connected: profile?.connected === true && !!profile?.login,
     login: String(profile?.login || ''),
+    // Publishing and private-share changes need the owner's tap in Möbius (store-confirm.js).
+    storeConfirm: profile?.capabilities?.store_confirm === true,
   }
 }
 
@@ -347,26 +349,28 @@ export async function prepareListingImage(file) {
   return { data, url: `data:${blob.type};base64,${data}` }
 }
 
-export async function registerCommunityRevision(
-  token,
-  { repository, commitSha, publicIdentity = 'github', historyRestartReason = '' },
-) {
+// The body of a listing request, which the owner's confirmation in Möbius names exactly too.
+export function communityRevisionBody({ repository, commitSha, publicIdentity = 'github', historyRestartReason = '' }) {
   // The publisher's one-sentence reason for a release that does not follow
   // on from the listing's previous one. Sent only when given: without it the
   // platform refuses such a release (release_history_restarted).
   const reason = String(historyRestartReason || '').trim()
+  return {
+    repository,
+    commit_sha: commitSha,
+    public_identity: publicIdentity,
+    ...(reason ? { history_restart_reason: reason } : {}),
+  }
+}
+
+export async function registerCommunityRevision(token, release) {
   const response = await fetch('/api/community/apps', {
     method: 'POST',
     headers: {
       ...communityHeaders(token, communityRequestKey('register')),
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({
-      repository,
-      commit_sha: commitSha,
-      public_identity: publicIdentity,
-      ...(reason ? { history_restart_reason: reason } : {}),
-    }),
+    body: JSON.stringify(communityRevisionBody(release)),
   })
   return communityResponse(response, 'This GitHub release could not be listed.')
 }
@@ -1525,11 +1529,12 @@ export async function loadReceivedPrivateApps(token) {
 }
 
 // First call creates the private repository; later calls send the app's
-// current accepted version ("Send update"). Resolves to the Share.
-export async function sharePrivately(token, appId, { repositoryName = '' } = {}) {
+// current accepted version ("Send update"). `invite` also invites that person
+// once it is sent: only a Möbius with store_confirm takes it. Resolves to the Share.
+export async function sharePrivately(token, appId, { repositoryName = '', invite = '' } = {}) {
   const body = await privateSharingRequest(token, `/api/private-shares/${encodeURIComponent(appId)}`, {
     method: 'POST',
-    body: repositoryName ? { repository_name: repositoryName } : {},
+    body: { ...(repositoryName ? { repository_name: repositoryName } : {}), ...(invite ? { invite } : {}) },
     fallback: 'This app could not be shared.',
   })
   return privateShare(body)

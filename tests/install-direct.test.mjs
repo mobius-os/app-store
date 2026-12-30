@@ -238,6 +238,10 @@ test('withdrawing a listing sits in Details and always asks first', async () => 
     await act(async () => button('Withdraw from community').click())
     await act(async () => button('Withdraw').click())
     assert.equal(withdrawn, 1)
+    await act(async () => root.render(React.createElement(DetailView, { ...props, key: 'asked', canCommunityWithdraw: true, withdrawAskedInMobius: true })))
+    await act(async () => button('Withdraw from community').click())
+    assert.equal(withdrawn, 2, 'where Möbius asks, the Store does not ask first too')
+    assert.equal(button('Withdraw'), undefined)
   } finally {
     await act(async () => root.unmount()); restore()
     await rm(buildDir, { recursive: true, force: true })
