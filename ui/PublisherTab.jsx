@@ -26,6 +26,7 @@ import { AppCover, AppDescription, ScreenshotThumb, ScreenshotViewer } from './D
 import { IconBox, useIconTone } from './IconBox.jsx'
 import { LocalAppPage, LocalAppsList, PublishedAppPage, YourAppsList } from './PublishedApps.jsx'
 import { shareStatusLine } from '../private-sharing.js'
+import { storeConfirmOffered } from '../store-confirm.js'
 import { SpotlightEditor } from './SpotlightEditor.jsx'
 import { StoreImage } from './StoreImage.jsx'
 import { useReviewFix } from './useReviewFix.js'
@@ -268,6 +269,8 @@ export function PublisherTab({
   ))
   const signedIn = mobiusAccountStatus(identity, identityError) === 'signed_in'
   const githubReady = viewer?.github?.connected === true
+  // Möbius's own sheet asks before anything goes public, so the review box would be a second question.
+  const confirmedInMobius = storeConfirmOffered(viewer?.github)
   const githubLogin = String(viewer?.github?.login || '')
   const [candidate, setCandidate] = useState(null)
   const [preview, setPreview] = useState(null)
@@ -343,7 +346,7 @@ export function PublisherTab({
       setRepository(''); setCommitSha(''); setReleaseRefusal(null); setRestartReason('')
       return
     }
-    if (outcome?.code === 'busy') return
+    if (outcome?.code === 'busy' || outcome?.code === 'cancelled') return
     // A refused history-restart resubmission keeps the explanation open.
     const code = request.historyRestartReason ? RELEASE_HISTORY_RESTARTED : outcome?.code
     const { historyRestartReason: _reason, ...revision } = request
@@ -400,7 +403,7 @@ export function PublisherTab({
   // unsaved draft. An older host may not support a category picker at all.
   const categoryEditable = typeof preview?.draft?.category === 'string'
   const listingCategory = storeCategory(preview?.draft?.category)
-  const publishDisabled = !confirmed || !localRepositoryValid || !!publishingId || !signedIn || !githubReady
+  const publishDisabled = !(confirmed || confirmedInMobius) || !localRepositoryValid || !!publishingId || !signedIn || !githubReady
   // Back to Your apps (the host Back gesture included) also leaves an open
   // listing review, unless it is mid-publish.
   const mountedRef = useRef(false)
@@ -778,7 +781,7 @@ export function PublisherTab({
   const publishNeeds = !signedIn ? 'Sign in to Möbius to publish.'
     : !githubReady ? 'Connect GitHub to publish.'
       : !localRepositoryValid ? 'Name the repository with letters, numbers, dots, dashes or underscores.'
-        : !confirmed ? 'Tick the box above to publish.' : ''
+        : !confirmed && !confirmedInMobius ? 'Tick the box above to publish.' : ''
   // A ready listing carries this item only while Möbius couldn't check whether
   // the owner can be paid. The publish asks again before anything goes public.
   const uncheckedPayments = preview?.ready ? paymentsItem(preview) : null
@@ -1000,11 +1003,13 @@ export function PublisherTab({
           ) : (
             <ListingPage preview={preview} actions={nothingNew ? null : (
               <>
-                <label className="st-publish-consent">
-                  <input type="checkbox" checked={confirmed} disabled={!!publishingId}
-                         onChange={(event) => setConfirmed(event.target.checked)} />
-                  <span>I’ve checked this. Make it and its source public.</span>
-                </label>
+                {confirmedInMobius ? null : (
+                  <label className="st-publish-consent">
+                    <input type="checkbox" checked={confirmed} disabled={!!publishingId}
+                           onChange={(event) => setConfirmed(event.target.checked)} />
+                    <span>I’ve checked this. Make it and its source public.</span>
+                  </label>
+                )}
                 <button type="button" className="st-btn st-btn-primary" disabled={publishDisabled}
                         aria-describedby={publishNeeds ? 'st-publish-needs' : undefined} onClick={publish}>
                   {publishingId === candidate.id ? 'Publishing…' : 'Publish app'}

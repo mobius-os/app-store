@@ -293,6 +293,11 @@ async function mountStore(env, platform) {
     const method = options.method || 'GET'
     requests.push([method, path, options.body ? JSON.parse(options.body) : undefined])
     if (path === '/api/auth/providers/status') return json({ codex: { configured: true } })
+    // Without `githubStatus`, a Möbius from before store_confirm: it names no capabilities.
+    if (path === '/api/community/github-status') {
+      const answer = platform?.githubStatus || { connected: true, login: 'owner' }
+      return typeof answer === 'function' ? answer() : json(answer)
+    }
     if (path === '/api/apps/') return json(platform?.installed || [])
     if (path.startsWith('/api/private-')) {
       const answer = platform?.routes?.(method, path)
@@ -967,3 +972,162 @@ test('the invite push lands on Invites even when the first read failed', async (
     env.restore()
   }
 })
+
+// ── Möbius's own confirmation (store_confirm) ───────────────────────────────
+
+const NEW_MOBIUS = { connected: true, login: 'owner', capabilities: { store_confirm: true } }
+
+// The shell's sheet: records each question and answers it as `answer` says (true: confirmed, false: closed).
+function stubSheet(env, answer = () => true) {
+  const asked = []
+  env.dom.window.mobius.ownerGrant = { request: async (action, scope, body) => { asked.push([action, scope, body]); return answer(body) } }
+  return asked
+}
+
+function declineInvites() {
+  return {
+    routes(method, path) {
+      if (path === '/api/private-invites') return json({ invites: [
+        { id: 7, repository: 'a/b', from: { login: 'jonas-k' }, app_name: 'Plant Diary', invited_at: ago(1), expired: false },
+      ] })
+      if (path === '/api/private-invites/received') return json([])
+      if (path.endsWith('/decline')) return new Response(null, { status: 204 })
+      return null
+    },
+  }
+}
+
+for (const [mobius, githubStatus, asks] of [['a Möbius with store_confirm', NEW_MOBIUS, true], ['an older Möbius', undefined, false]]) {
+  test(`on ${mobius}, Decline ${asks ? 'is confirmed in Möbius first' : 'goes straight out, as before'}`, async () => {
+    const env = useDom()
+    const asked = stubSheet(env)
+    let store
+    try {
+      store = await mountStore(env, { ...declineInvites(), githubStatus })
+      await click(env.doc.querySelector('[data-library-tab="invites"]'))
+      await click(button(env.doc.querySelector('[data-private-invite="7"]'), 'Decline'))
+      await settle()
+      assert.deepEqual(asked, asks ? [['store', {}, { operation: 'decline', invite_id: 7 }]] : [])
+      assert.deepEqual(store.requests.filter(([method]) => method === 'POST').map(([, path]) => path), ['/api/private-invites/7/decline'])
+      assert.match(env.doc.querySelector('.st-toast').textContent, /Invite declined/)
+    } finally {
+      if (store) await act(async () => store.root.unmount())
+      env.restore()
+    }
+  })
+}
+
+test('closing Möbius’s sheet sends nothing and says nothing', async () => {
+  const env = useDom()
+  const asked = stubSheet(env, () => false)
+  let store
+  try {
+    store = await mountStore(env, { ...declineInvites(), githubStatus: NEW_MOBIUS })
+    await click(env.doc.querySelector('[data-library-tab="invites"]'))
+    await click(button(env.doc.querySelector('[data-private-invite="7"]'), 'Decline'))
+    await settle()
+    assert.equal(asked.length, 1)
+    assert.deepEqual(store.requests.filter(([method]) => method === 'POST'), [])
+    assert.equal(env.doc.querySelector('.st-toast'), null)
+    assert.ok(env.doc.querySelector('[data-private-invite="7"]'), 'the invite still waits')
+  } finally {
+    if (store) await act(async () => store.root.unmount())
+    env.restore()
+  }
+})
+
+test('where Möbius confirms, a first invite is one change with its share, and Stop asks only there', async () => {
+  const { calls, actions } = shareActions()
+  const sheet = await renderShareSheet({ actions: { ...actions, confirms: true, share: async (appId, invite) => { calls.push(['share', appId, invite]) } } })
+  try {
+    await sheet.type('lena-codes')
+    await sheet.submit()
+    assert.deepEqual(calls, [['share', 5, 'lena-codes']])
+    await sheet.render({ share: { appId: '5', hasUnsentChanges: false, people: [] } })
+    await click(sheet.doc.querySelector('[aria-label="Stop sharing"]'))
+    assert.deepEqual(calls.at(-1), ['stop', 5], 'no second question in the Store')
+    assert.doesNotMatch(sheet.doc.body.textContent, /Stop sharing Budget Buddy\?/)
+  } finally {
+    await sheet.done()
+  }
+})
+
+test('a change the owner cancelled in Möbius shows no problem', async () => {
+  const cancelled = Object.assign(new Error('Nothing was sent.'), { cancelled: true })
+  const { calls, actions } = shareActions()
+  const sheet = await renderShareSheet({ actions: { ...actions, confirms: true, remove: async () => { throw cancelled } },
+    share: { appId: '5', hasUnsentChanges: false, people: [{ login: 'maya-dev', avatarUrl: '', status: 'joined', invitedAt: ago(6) }] } })
+  try {
+    await click(sheet.doc.querySelector('.st-pv-person .st-lib-go'))
+    assert.equal(sheet.doc.querySelector('.st-pv-problem'), null)
+    assert.deepEqual(sheet.toasts, [])
+    assert.deepEqual(calls, [])
+  } finally {
+    await sheet.done()
+  }
+})
+
+test('a share that went through shows even when the owner then cancels its first invite', async () => {
+  const { calls, actions } = shareActions()
+  const sheet = await renderShareSheet({ actions: { ...actions,
+    invite: async () => { throw Object.assign(new Error('Nothing was sent.'), { cancelled: true }) } } })
+  try {
+    await sheet.type('lena-codes')
+    await sheet.submit()
+    assert.deepEqual(calls, [['share', 5]])
+    assert.ok(sheet.changed > 0, 'the Store re-reads the share')
+    assert.equal(sheet.doc.querySelector('.st-pv-problem'), null)
+  } finally {
+    await sheet.done()
+  }
+})
+
+test('what Möbius asks to confirm, read late, is kept for the next change', async () => {
+  const env = useDom()
+  const asked = stubSheet(env)
+  let store
+  let reads = 0
+  try {
+    const routes = declineInvites().routes
+    const invite = { from: { login: 'jonas-k' }, app_name: 'Plant Diary', invited_at: ago(1), expired: false }
+    const githubStatus = () => { reads += 1; return reads === 1 ? json({ detail: 'Unavailable' }, 503) : json(NEW_MOBIUS) }
+    store = await mountStore(env, { githubStatus, routes(method, path) {
+      if (path === '/api/private-invites') return json({ invites: [{ ...invite, id: 7, repository: 'a/b' }, { ...invite, id: 8, repository: 'a/c' }] })
+      return routes(method, path)
+    } })
+    await click(env.doc.querySelector('[data-library-tab="invites"]'))
+    for (const id of [7, 8]) {
+      await click(button(env.doc.querySelector(`[data-private-invite="${id}"]`), 'Decline'))
+      await settle()
+      assert.equal(reads, 2, 'read once more, then kept')
+    }
+    assert.deepEqual(asked.map(([, , body]) => body.invite_id), [7, 8])
+  } finally {
+    if (store) await act(async () => store.root.unmount())
+    env.restore()
+  }
+})
+
+for (const [mobius, githubStatus, shown] of [
+  ['a tap Möbius refused after it was given', NEW_MOBIUS, /This changed after you confirmed it, so nothing was sent\./],
+  ['an App Store too old for this Möbius', undefined, /Update or reopen App Store to confirm it there\./],
+]) {
+  test(`owner_grant_required reads right for ${mobius}`, async () => {
+    const env = useDom()
+    stubSheet(env)
+    let store
+    try {
+      const routes = declineInvites().routes
+      store = await mountStore(env, { githubStatus, routes: (method, path) => (path.endsWith('/decline')
+        ? json({ detail: { code: 'owner_grant_required', message: 'This needs your confirmation in Möbius, so nothing was sent. Update or reopen App Store to confirm it there.' } }, 403)
+        : routes(method, path)) })
+      await click(env.doc.querySelector('[data-library-tab="invites"]'))
+      await click(button(env.doc.querySelector('[data-private-invite="7"]'), 'Decline'))
+      await settle()
+      assert.match(env.doc.querySelector('.st-toast').textContent, shown)
+    } finally {
+      if (store) await act(async () => store.root.unmount())
+      env.restore()
+    }
+  })
+}

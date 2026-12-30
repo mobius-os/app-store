@@ -7,10 +7,13 @@ import { useSheetFocus } from './sheetFocus.js'
 
 // `actions` (from the Store, so tests can supply their own) each return a
 // promise and throw the platform's error:
-//   share(appId)              create the private copy, or send the current version
+//   share(appId, invite?)     create the private copy, or send the current version; then invite
 //   invite(appId, login)      invite one GitHub account (again, once expired)
 //   remove(appId, login)      cancel an invite or remove someone who joined
 //   stop(appId)               remove everyone
+// `actions.confirms`: Möbius asks the owner to confirm each change itself, so Stop
+// does not ask here too, and a first invite is one change with its share. An
+// action the owner cancelled there throws `cancelled` and nothing is said.
 // After any change the sheet calls onChanged so the Store re-reads the share.
 export function PrivateShareSheet({
   app, share, github, loadError = '', actions, onChanged, onToast, onOpenGithubSettings, onClose, token,
@@ -36,8 +39,9 @@ export function PrivateShareSheet({
       if (message) onToast?.(message)
       return true
     } catch (error) {
-      setProblem(privateSharingProblem(error, { login: who }))
+      // Even a cancelled change may follow one that went through (the share before its first invite).
       onChanged?.()
+      if (!error?.cancelled) setProblem(privateSharingProblem(error, { login: who }))
       return false
     } finally {
       setBusy('')
@@ -49,8 +53,11 @@ export function PrivateShareSheet({
     event.preventDefault()
     if (!login) return
     void run('invite', async () => {
-      if (!share) await actions.share(app.id)
-      await actions.invite(app.id, login)
+      if (!share && actions.confirms) await actions.share(app.id, login)
+      else {
+        if (!share) await actions.share(app.id)
+        await actions.invite(app.id, login)
+      }
       setValue('')
       return `Invited @${login} · they’ll see it in Library › Shared`
     }, { login })
@@ -158,7 +165,8 @@ export function PrivateShareSheet({
             ) : (
               <>
                 <span><strong>Stop sharing</strong></span>
-                <Go label="Stop" disabled={!!busy} onClick={() => setConfirmStop(true)} ariaLabel="Stop sharing" />
+                <Go label={busy === 'stop' ? 'Stopping…' : 'Stop'} disabled={!!busy}
+                  onClick={() => (actions.confirms ? stop() : setConfirmStop(true))} ariaLabel="Stop sharing" />
               </>
             )}
           </div>

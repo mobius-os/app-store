@@ -297,7 +297,6 @@ export const CSS = `
   border-color: var(--danger-fill, var(--danger)) !important;
 }
 .st-community-withdraw-actions button:disabled { opacity: 0.55; cursor: default; }
-.st-community-withdraw-error { font-size: var(--t-small); color: var(--danger-text, var(--danger)); }
 .st-rating-summary { display: flex; align-items: center; gap: 16px; margin-top: 18px; font-variant-numeric: tabular-nums; }
 .st-rating-summary strong { font: 700 var(--t-display)/1.05 var(--font); letter-spacing: -.035em; }
 .st-rating-summary > div { display: grid; gap: 4px; }

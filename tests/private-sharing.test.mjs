@@ -257,6 +257,7 @@ test('every share error code reads as plain words, with GitHub settings only whe
   assert.equal(problem('something_new').message, 'raw')
   assert.equal(problem('github_reconnect_required').settings, true)
   assert.equal(problem('github_account_changed').settings, true)
+  assert.equal(problem('github_account_changed').message, 'raw', 'Möbius says which account change it was')
   assert.match(problem('github_rate_limited').message, /GitHub is busy/)
   assert.match(problem('github_unavailable').message, /GitHub didn’t answer/)
   assert.match(problem('github_request_failed').message, /GitHub didn’t answer/)
