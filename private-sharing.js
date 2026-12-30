@@ -75,7 +75,8 @@ export function privateSharingProblem(error, { login = '' } = {}) {
     case 'github_reconnect_required':
       return { message: 'Your GitHub connection needs to be renewed. Reconnect it in Settings › GitHub.', settings: true, problems: [] }
     case 'github_account_changed':
-      return { message: 'A different GitHub account is connected now than the one this app was shared from. Reconnect the original account in Settings › GitHub.', settings: true, problems: [] }
+      // Möbius says which it was: another account than the share's own, or one switched after the owner confirmed.
+      return { message: error.message || 'A different GitHub account is connected now. Check it in Settings › GitHub.', settings: true, problems: [] }
     case 'repository_unavailable':
       return { message: 'The private copy of this app on your GitHub can’t be reached. It may have been deleted or renamed.', problems: [] }
     case 'github_invite_refused':

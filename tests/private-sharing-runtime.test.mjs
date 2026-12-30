@@ -294,7 +294,10 @@ async function mountStore(env, platform) {
     requests.push([method, path, options.body ? JSON.parse(options.body) : undefined])
     if (path === '/api/auth/providers/status') return json({ codex: { configured: true } })
     // Without `githubStatus`, a Möbius from before store_confirm: it names no capabilities.
-    if (path === '/api/community/github-status') return json(platform?.githubStatus || { connected: true, login: 'owner' })
+    if (path === '/api/community/github-status') {
+      const answer = platform?.githubStatus || { connected: true, login: 'owner' }
+      return typeof answer === 'function' ? answer() : json(answer)
+    }
     if (path === '/api/apps/') return json(platform?.installed || [])
     if (path.startsWith('/api/private-')) {
       const answer = platform?.routes?.(method, path)
@@ -1061,6 +1064,47 @@ test('a change the owner cancelled in Möbius shows no problem', async () => {
     assert.deepEqual(calls, [])
   } finally {
     await sheet.done()
+  }
+})
+
+test('a share that went through shows even when the owner then cancels its first invite', async () => {
+  const { calls, actions } = shareActions()
+  const sheet = await renderShareSheet({ actions: { ...actions,
+    invite: async () => { throw Object.assign(new Error('Nothing was sent.'), { cancelled: true }) } } })
+  try {
+    await sheet.type('lena-codes')
+    await sheet.submit()
+    assert.deepEqual(calls, [['share', 5]])
+    assert.ok(sheet.changed > 0, 'the Store re-reads the share')
+    assert.equal(sheet.doc.querySelector('.st-pv-problem'), null)
+  } finally {
+    await sheet.done()
+  }
+})
+
+test('what Möbius asks to confirm, read late, is kept for the next change', async () => {
+  const env = useDom()
+  const asked = stubSheet(env)
+  let store
+  let reads = 0
+  try {
+    const routes = declineInvites().routes
+    const invite = { from: { login: 'jonas-k' }, app_name: 'Plant Diary', invited_at: ago(1), expired: false }
+    const githubStatus = () => { reads += 1; return reads === 1 ? json({ detail: 'Unavailable' }, 503) : json(NEW_MOBIUS) }
+    store = await mountStore(env, { githubStatus, routes(method, path) {
+      if (path === '/api/private-invites') return json({ invites: [{ ...invite, id: 7, repository: 'a/b' }, { ...invite, id: 8, repository: 'a/c' }] })
+      return routes(method, path)
+    } })
+    await click(env.doc.querySelector('[data-library-tab="invites"]'))
+    for (const id of [7, 8]) {
+      await click(button(env.doc.querySelector(`[data-private-invite="${id}"]`), 'Decline'))
+      await settle()
+      assert.equal(reads, 2, 'read once more, then kept')
+    }
+    assert.deepEqual(asked.map(([, , body]) => body.invite_id), [7, 8])
+  } finally {
+    if (store) await act(async () => store.root.unmount())
+    env.restore()
   }
 })
 

@@ -39,9 +39,9 @@ export function PrivateShareSheet({
       if (message) onToast?.(message)
       return true
     } catch (error) {
-      if (error?.cancelled) return false
-      setProblem(privateSharingProblem(error, { login: who }))
+      // Even a cancelled change may follow one that went through (the share before its first invite).
       onChanged?.()
+      if (!error?.cancelled) setProblem(privateSharingProblem(error, { login: who }))
       return false
     } finally {
       setBusy('')

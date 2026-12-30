@@ -1309,8 +1309,14 @@ export default function App({ appId, token }) {
   const confirmStore = useCallback(async (body, send) => {
     let known = githubIdentityRef.current
     if (!known) {
+      const isNewest = newestRead('github')
       try { known = await loadLocalGithubIdentity(token) } catch {
         throw new Error('App Store could not check what Möbius asks you to confirm. Nothing was sent; try again.')
+      }
+      // Kept, so the Store's own questions know Möbius asks from here on.
+      if (isNewest()) {
+        setGithubIdentity(known)
+        setGithubIdentityError('')
       }
     }
     const asked = storeConfirmOffered(known)
@@ -1321,7 +1327,7 @@ export default function App({ appId, token }) {
       if (asked && error?.code === 'owner_grant_required') error.message = CONFIRMATION_LAPSED
       throw error
     }
-  }, [token])
+  }, [token, newestRead])
 
   // Resolves { ok } and, on a refusal, its `code` and `retryable`, so the
   // release form can offer the history-restart step or Try again.
