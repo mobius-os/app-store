@@ -766,6 +766,49 @@ class ReviewNotifierTests(unittest.TestCase):
       "Pocket List 1.2.0 is now live", "Pocket List 1.3.0 is now live",
     ])
 
+  def sent_from_repository(self, review, *app_rows, community_app_id="app_pocket"):
+    """The one notice for a version sent from its repository, which has a row of its own."""
+    row = {"local_app_id": "repo:example/pocket-list", "community_app_id": community_app_id, "updated_at": "2026-12-05T00:00:00+00:00", "review": review}
+    notices = []
+    for items in ([row, *app_rows], [*reversed(app_rows), row]):
+      self.run_job({"items": items}, storage := {}, sent := [])
+      self.assertEqual(storage["reviews"]["notified"], [f"{review['commit_sha']}:{review['status']}"])
+      notices.append(sent)
+    self.assertEqual(notices[0], notices[1], "whatever order the rows arrive in")
+    [notice] = notices[0]
+    return notice
+
+  def app_row(self, local_app_id, day, community_app_id="app_pocket"):
+    return {"local_app_id": local_app_id, "community_app_id": community_app_id, "updated_at": f"2026-12-0{day}T00:00:00+00:00", "review": None}
+
+  def test_a_version_sent_from_its_repository_opens_the_page_of_its_app(self):
+    page = "/shell/?app=39&intent=yours:12"
+    notice = self.sent_from_repository(self.review("rejected"), self.app_row("app:12:pocket-list", 1))
+    self.assertEqual((notice["tag"], notice["target"], notice["actions"][0]["target"]), ("review:app-12", page, page))
+    # Several apps match: the most recently updated one, also when it reuses a number.
+    notice = self.sent_from_repository(
+      self.review("approved"), self.app_row("app:12:pocket-list", 4), self.app_row("app:9:pocket-list", 3), self.app_row("app:12:old-app", 1, "app_old"),
+    )
+    self.assertEqual(notice["target"], page)
+
+  def test_a_version_sent_from_its_repository_without_an_app_opens_the_list(self):
+    review = self.review("approved")
+    reused_number = [self.app_row("app:12:pocket-list", 1), self.app_row("app:12:new-app", 2, "app_new")]
+    for listing, rows in (("app_pocket", []), ("app_pocket", [self.app_row("app:12:other", 1, "app_other")]), ("app_pocket", reused_number),
+                          (None, [self.app_row("app:12:other", 1, None)]), ("", [self.app_row("app:12:other", 1, "")])):
+      notice = self.sent_from_repository(review, *rows, community_app_id=listing)
+      self.assertEqual((notice["tag"], notice["target"]), (f"review:{review['commit_sha'][:40]}", "/shell/?app=39&intent=yours"))
+
+  def test_the_newest_version_has_the_last_word_in_the_notification_two_rows_share(self):
+    older, newer = self.review("rejected", "9.0.0"), self.review("in_review", "1.1.0")
+    rows = [{**self.app_row("app:12:pocket-list", 1), "review": older},
+            {"local_app_id": "repo:example/pocket-list", "community_app_id": "app_pocket", "updated_at": "2026-12-05T00:00:00+00:00", "review": newer}]
+    for items in (rows, rows[::-1]):
+      self.run_job({"items": items}, {}, sent := [])
+      self.assertEqual([(push["tag"], push["title"]) for push in sent], [
+        ("review:app-12", "Pocket List 9.0.0 was not approved"), ("review:app-12", "Pocket List 1.1.0 submitted for review"),
+      ])
+
   def test_a_dry_run_sends_and_remembers_nothing(self):
     storage, sent = {}, []
     with mock.patch("builtins.print") as printed:

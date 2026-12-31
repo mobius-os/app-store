@@ -613,6 +613,24 @@ def already_notified(state_path):
   return {str(item) for item in remembered} if isinstance(remembered, list) else set()
 
 
+def local_app_number(item):
+  """The number of the installed app a publication row belongs to, or None."""
+  app = re.match(r"app:(\d+)(?::|$)", str(item.get("local_app_id") or ""))
+  return app[1] if app else None
+
+
+def listing_app_numbers(items):
+  """The app number of each listing, from rows sorted oldest first. The newest
+  row wins, both for a listing with several apps and for a reused number."""
+  listings = {}
+  for item in items:
+    number = local_app_number(item)
+    if number:
+      listings.pop(number, None)  # so that the newest row also comes last
+      listings[number] = item.get("community_app_id")
+  return {listing: number for number, listing in listings.items() if listing}
+
+
 def notify_reviews(dry_run: bool, announced: set[str], waiting: set[str]) -> None:
   """One notification per version of the owner's apps that follows its review:
   submitted, being reviewed, decided. Each step replaces the one before it.
@@ -620,9 +638,12 @@ def notify_reviews(dry_run: bool, announced: set[str], waiting: set[str]) -> Non
   payload = request("GET", "/api/community/publications?limit=100") or {}
   if payload.get("registry_unavailable"):
     raise OSError("only this device's own list answered")
+  # Oldest first: rows of one app share a notification, and the last one stays.
+  items = sorted(payload.get("items") or [], key=lambda item: item.get("updated_at") or item.get("created_at") or "")
+  app_numbers = listing_app_numbers(items)
   news = {}
   waiting.clear()
-  for item in payload.get("items") or []:
+  for item in items:
     review = item.get("review") or {}
     if not {"status", "commit_sha", "name", "version", "note"} <= review.keys():
       continue
@@ -631,13 +652,13 @@ def notify_reviews(dry_run: bool, announced: set[str], waiting: set[str]) -> Non
       waiting.add(review["commit_sha"])
       stage = "started" if review.get("started_at") else "submitted"
     if stage in ("submitted", "started", "approved", "rejected"):
-      news[f"{review['commit_sha']}:{stage}"] = (stage, review, item.get("local_app_id"))
+      news[f"{review['commit_sha']}:{stage}"] = (stage, review, local_app_number(item) or app_numbers.get(item.get("community_app_id")))
   state_path = f"/api/storage/apps/{APP_ID}/store/{REVIEW_STATE}"
   notified = already_notified(state_path) if news else set()
   if notified is None:
     raise OSError("the versions announced before can't be read")
-  for key in sorted(news.keys() - notified):
-    stage, review, local_app_id = news[key]
+  for key in [key for key in news if key not in notified]:
+    stage, review, app_number = news[key]
     version = f"{review['name']} {review['version']}"
     title, body, step = {
       # A push has no bar of its own, so the text names the step too.
@@ -646,12 +667,11 @@ def notify_reviews(dry_run: bool, announced: set[str], waiting: set[str]) -> Non
       "approved": (f"{version} is now live", "Your app was approved and is available in the App Store.", 0),
       "rejected": (f"{version} was not approved", textwrap.shorten(review["note"] or "", 300, placeholder="…"), 0),
     }[stage]
-    # The app's own page, which follows the review and holds the whole reason.
-    app = re.match(r"app:(\d+)(?::|$)", str(local_app_id or ""))
     # By app: a version replaced before its result has none, so the next one
     # takes over its notification.
-    tag = f"app-{app[1]}" if app else review["commit_sha"][:40]
-    target = f"/shell/?app={APP_ID}&intent=yours{f':{app[1]}' if app else ''}"
+    tag = f"app-{app_number}" if app_number else review["commit_sha"][:40]
+    # The app's own page, which follows the review and holds the whole reason.
+    target = f"/shell/?app={APP_ID}&intent=yours{f':{app_number}' if app_number else ''}"
     payload = {
       "title": title,
       "body": body,

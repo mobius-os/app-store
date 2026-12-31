@@ -4,11 +4,13 @@ import test from 'node:test'
 import {
   communityPublicationsByLocalApp,
   formatCount,
+  heldBackReview,
   publicationListingFacts,
   publicationStats,
   publishedAppView,
   savedListingSurvived,
   publishedStatusLine,
+  reviewProgress,
   catalogPublisher,
   publicationViewerHandle,
 } from '../domain.js'
@@ -312,6 +314,60 @@ test('a version people don’t have yet says whether it waits or was not approve
   assert.deepEqual(publishedStatusLine(rejected), { text: 'Version 1.1.0 was not approved', tone: 'warning' })
   assert.equal(publishedStatusLine({ status: 'live', review: { status: 'approved', version: '1.1.0' } }).text, 'Live')
   assert.equal(publishedStatusLine({ ...rejected, status: 'failed' }).text, 'Publishing didn’t finish', 'a newer publish counts')
+})
+
+// One listing, sent once from the app's own page and once as a repository.
+const [EARLIER, LATER] = ['2026-12-01T00:00:00+00:00', '2026-12-02T00:00:00+00:00']
+const sentReview = (status, extra = {}) => ({ status, version: '1.1.0', note: '', ...extra })
+const appRow = (extra = {}) => ({ id: 'pub_app', local_app_id: 'app:12:pocket-list', status: 'live',
+  community_app_id: 'app_pocket', accepted_tree_sha: '1'.repeat(40), stats: { installs: 7 }, review: null, updated_at: EARLIER, ...extra })
+const repoRow = (review, extra = {}) => ({ id: 'pub_repo', local_app_id: 'repo:example/pocket-list', status: 'live',
+  community_app_id: 'app_pocket', stats: { installs: 7 }, review, updated_at: LATER, ...extra })
+// What the page of app 12 is given, after checking that the order of the rows doesn't matter.
+function pocketState(...rows) {
+  const state = communityPublicationsByLocalApp({ items: rows })
+  assert.deepEqual(communityPublicationsByLocalApp({ items: [...rows].reverse() }), state)
+  assert.deepEqual(Object.keys(state), ['12'], 'a repository row is no app of its own')
+  return state[12]
+}
+
+test('a version sent from its repository shows its review on the app’s page', () => {
+  const review = sentReview('in_review')
+  const state = pocketState(appRow(), repoRow(review))
+  assert.equal(publishedStatusLine(state).text, 'Version 1.1.0 is in review')
+  assert.deepEqual(state, { ...pocketState(appRow()), review }, 'everything else stays the app’s own')
+  const undated = repoRow(review, { updated_at: undefined, created_at: LATER })
+  assert.deepEqual(pocketState(appRow({ review: sentReview('rejected') }), undated).review, review, 'a row never updated counts from its creation')
+})
+
+test('a version sent from its repository that was not approved keeps the reviewer’s note', () => {
+  const state = pocketState(appRow(), repoRow(sentReview('rejected', { note: 'It does not start.' })))
+  assert.deepEqual(publishedStatusLine(state), { text: 'Version 1.1.0 was not approved', tone: 'warning' })
+  assert.equal(reviewProgress(state).reason, 'It does not start.')
+})
+
+test('an approved version sent from its repository shows no review', () => {
+  const state = pocketState(appRow({ review: sentReview('rejected', { version: '1.0.0' }) }), repoRow(sentReview('approved')))
+  assert.equal(heldBackReview(state), null)
+  assert.equal(reviewProgress(state), null)
+  assert.match(publishedStatusLine(state).text, /^Live/)
+})
+
+test('an older review from a repository never replaces a newer one from the app’s page', () => {
+  const state = pocketState(
+    appRow({ review: sentReview('approved', { version: '1.2.0' }), updated_at: LATER }),
+    repoRow(sentReview('rejected'), { updated_at: EARLIER }),
+  )
+  assert.equal(state.review.version, '1.2.0')
+  assert.equal(heldBackReview(state), null)
+})
+
+test('a repository row of another listing, or of none, changes nothing', () => {
+  for (const community_app_id of ['app_other', '', null, undefined]) {
+    const other = repoRow(sentReview('in_review'), { community_app_id })
+    assert.deepEqual(pocketState(appRow(), other), pocketState(appRow()))
+    assert.equal(pocketState(appRow({ community_app_id }), repoRow(sentReview('in_review'), { community_app_id: community_app_id && 'app_pocket' })).review, null)
+  }
 })
 
 test('creator listing facts come from the public manifest and keep missing values empty', () => {

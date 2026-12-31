@@ -1654,11 +1654,26 @@ export function sourceAvailabilityStatus(cache = null) {
   }
 }
 
+// The newest review of each listing. A version sent from its GitHub repository
+// has a "repo:" row of its own, next to the "app:" row of the same listing.
+function newestReviews(rows) {
+  const newest = new Map()
+  for (const row of rows) {
+    const listing = row?.community_app_id
+    if (!listing || typeof listing !== 'string' || !row.review) continue
+    const sentAt = Date.parse(row.updated_at || row.created_at) || 0
+    if (newest.get(listing)?.sentAt >= sentAt) continue
+    newest.set(listing, { review: row.review, sentAt })
+  }
+  return newest
+}
+
 export function communityPublicationsByLocalApp(payload) {
   const rows = Array.isArray(payload)
     ? payload
     : Array.isArray(payload?.items) ? payload.items
     : []
+  const reviews = newestReviews(rows)
   const result = {}
   for (const row of rows) {
     if (!row || typeof row !== 'object') continue
@@ -1675,7 +1690,7 @@ export function communityPublicationsByLocalApp(payload) {
       updated_at: row.updated_at || row.created_at || '',
       community_app_id: typeof row.community_app_id === 'string' ? row.community_app_id : '',
       stats: publicationStats(row.stats),
-      review: row.review || null,
+      review: reviews.get(row.community_app_id)?.review || row.review || null,
       published_version: typeof row.published_version === 'string' ? row.published_version.trim() : '',
       published_at: typeof row.published_at === 'string' ? row.published_at : '',
       revision_id: typeof row.revision_id === 'string' ? row.revision_id : '',
