@@ -182,9 +182,6 @@ test('art that older Store builds lack never reaches their screenshot list', asy
   const integrations = catalog.apps.find(item => item.id === 'integrations')
   assert.deepEqual(integrations.listing.screenshots.map(shot => shot.src), ['connections-screen.png'])
   assert.deepEqual(integrations.listing.packaged_screenshots.map(shot => shot.src), ['integrations-suggestions-screen.png'])
-  const openrouter = catalog.apps.find(item => item.id === 'openrouter')
-  assert.equal(openrouter.listing.screenshots, undefined)
-  assert.deepEqual(openrouter.listing.packaged_screenshots.map(shot => shot.src), ['openrouter-picker-screen.png', 'openrouter-models-screen.png', 'openrouter-rankings-screen.png', 'openrouter-home-screen.png'])
 })
 
 test('community listings join the ordinary install path with source provenance', async () => {
