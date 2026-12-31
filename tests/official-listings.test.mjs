@@ -85,10 +85,7 @@ test('the Store asks for all our apps at once and keeps the answer for the next 
     assert.deepEqual(savedOfficialApps(), [], 'a first visit has nothing saved')
     const loaded = await loadOfficialApps('token')
     assert.deepEqual(asked, ['/api/community/apps?q=mobius-os&limit=100&offset=0'])
-    const unlisted = loaded.filter(item => !item.community_feedback)
-    assert.deepEqual(unlisted.map(item => [item.id, item.manifest_url]), [['atlas', 'https://raw.githubusercontent.com/mobius-os/app-atlas/main/mobius.json']],
-      'the registry lists Social here, but not Atlas yet')
-    assert.equal(loaded.length - unlisted.length, OFFICIAL_ROWS.length, 'a search hit from someone else is not ours')
+    assert.equal(loaded.length, OFFICIAL_ROWS.length, 'a search hit from someone else is not ours')
     assert.deepEqual(savedOfficialApps(), JSON.parse(JSON.stringify(loaded)))
 
     globalThis.fetch = async () => new Response(JSON.stringify({ items: [] }), { status: 200, headers: { 'content-type': 'application/json' } })

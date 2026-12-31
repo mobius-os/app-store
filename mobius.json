@@ -2,7 +2,7 @@
   "id": "store",
   "package_id": "urn:uuid:cbcc33c4-6ff4-4bab-abe7-b9d9363ab72b",
   "name": "App Store",
-  "version": "1.30.1",
+  "version": "1.30.2",
   "description": "Discover, install, and update Möbius apps.",
   "author": "mobius-os",
   "license": "MIT",
@@ -43,7 +43,6 @@
   "source_files": [
     "constants.js",
     "catalog.json",
-    "unlisted-official-apps.json",
     "theme.js",
     "domain.js",
     "api.js",

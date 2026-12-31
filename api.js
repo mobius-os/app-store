@@ -2,7 +2,7 @@ import { setStoreCategories } from './constants.js'
 import { sleep } from './sleep.js'
 import { mismatchCode } from './compatibility.js'
 import { loadCommunityWindow } from './catalog-freshness.js'
-import { isOfficialItem, publicationListingFacts, validateManifestUrl, withUnlistedOfficialApps } from './domain.js'
+import { isOfficialItem, publicationListingFacts, validateManifestUrl } from './domain.js'
 
 export const SETUP_COMPLETIONS_KEY = 'mobius:setup-complete:v1'
 export const SYSTEM_SETUP_READY_KEY = 'mobius:system-setup-ready:v1'
@@ -108,9 +108,8 @@ export async function loadOfficialApps(token, opts = {}) {
       }
     }
   })
-  const listed = items.filter(isOfficialItem)
-  if (!listed.length) throw new Error('The Store returned no official apps.')
-  const official = withUnlistedOfficialApps(listed)
+  const official = items.filter(isOfficialItem)
+  if (!official.length) throw new Error('The Store returned no official apps.')
   try { window.localStorage.setItem(OFFICIAL_APPS_KEY, JSON.stringify(official)) } catch {}
   return official
 }
