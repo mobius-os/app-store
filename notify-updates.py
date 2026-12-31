@@ -28,7 +28,6 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from pathlib import Path
 
 
 API = os.environ.get("API_BASE_URL", "http://localhost:8000").rstrip("/")
@@ -47,8 +46,6 @@ STORE_SELF_MANIFEST_URL = "https://raw.githubusercontent.com/mobius-os/app-store
 # from their main branch.
 OFFICIAL_REPOSITORY = re.compile(r"^mobius-os/[A-Za-z0-9_.-]+$", re.I)
 PREVIOUS_REPOSITORIES = {"social": ["hamzamerzic/app-social"]}
-# Our apps the registry can't list yet (domain.js withUnlistedOfficialApps says why).
-UNLISTED_OFFICIAL_APPS = json.loads(Path(__file__).with_name("unlisted-official-apps.json").read_text())
 
 
 def listed_rows(payload) -> list[dict]:
@@ -64,8 +61,6 @@ def official_items():
     rows = listed_rows(request("GET", "/api/community/apps?q=mobius-os&limit=100&offset=0"))
   except (OSError, ValueError):
     return []
-  listed = {row.get("repository") for row in rows}
-  rows += [row for row in UNLISTED_OFFICIAL_APPS if row["repository"] not in listed]
   items = []
   for row in rows:
     repository = str(row.get("repository") or "")

@@ -3,7 +3,6 @@ import {
 } from './constants.js'
 import { libraryHighlightId } from './store-library-route.js'
 import { APP_OUTDATED, MISMATCH_TITLE, UPDATE_MISMATCH_TEXT } from './compatibility.js'
-import UNLISTED_OFFICIAL_APPS from './unlisted-official-apps.json' with { type: 'json' }
 
 // `app:<id>` names a listing: one of our own apps (`app:voice`) or a community
 // listing (`app:community:app_<hex>`). Links into the Store carry this intent.
@@ -1445,16 +1444,6 @@ function officialItem({ community, ...item }) {
 
 export function isOfficialItem(item) {
   return item?.collection === 'official'
-}
-
-// The registry can't list Atlas until it accepts the license of Atlas's data
-// (mobius-os/mobius.you#436). Until then its entry comes from this file, which
-// notify-updates.py reads too; an answer from the registry wins.
-export function withUnlistedOfficialApps(official) {
-  const listed = new Set(official.map(item => item.repository))
-  const missing = UNLISTED_OFFICIAL_APPS.filter(row => !listed.has(row.repository))
-  // No registry entry, so nothing to rate or review yet.
-  return [...official, ...communityCatalogItems(missing).map(({ community_feedback, ...item }) => item)]
 }
 
 // The Host registry is intentionally release-independent. Convert its public
