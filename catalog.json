@@ -573,45 +573,6 @@
       "summary": "Plan routines, log sets, and track strength."
     },
     {
-      "id": "habits",
-      "name": "Habits",
-      "description": "Track daily habits with streaks, a strength score, a calendar heatmap, and per-habit reminders.",
-      "repo": "mobius-os/app-habits",
-      "manifest_url": "https://raw.githubusercontent.com/mobius-os/app-habits/main/mobius.json",
-      "raw_base": "https://raw.githubusercontent.com/mobius-os/app-habits/main/",
-      "categories": [
-        "productivity",
-        "health"
-      ],
-      "keywords": [
-        "habits",
-        "streaks",
-        "reminders",
-        "calendar",
-        "daily routine"
-      ],
-      "capabilities": [
-        "track streaks",
-        "schedule reminders",
-        "view habit calendar"
-      ],
-      "audience": "general",
-      "collection": "everyday",
-      "category": "everyday",
-      "summary": "Build lasting routines with streaks and reminders.",
-      "listing": {
-        "tagline": "Build lasting routines with streaks and reminders.",
-        "description": "Track daily habits with streaks, a strength score, a calendar heatmap, and per-habit reminders.",
-        "screenshots": [
-          {
-            "src": "habits-screen.png",
-            "alt": "Standalone Habits app screen",
-            "label": "See today’s progress, streaks, and strength in one encouraging view."
-          }
-        ]
-      }
-    },
-    {
       "id": "beat-machine",
       "name": "Beat Machine",
       "description": "A native Möbius 32-step sequencer with drum-kit voices, custom recordings, BPM control, and simple effects.",

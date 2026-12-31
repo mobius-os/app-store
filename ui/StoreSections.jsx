@@ -328,7 +328,7 @@ export function CreatorStorefront({ name, items, token, onPick, hasMore, loading
 // a phone has room for the first eight, at places of their own (see theme.js).
 const COVER_ICONS = [
   ['atlas', 29, 30, 96, 1], ['pages', 71, 27, 96, 1], ['notes', 24, 66, 88, .95], ['voice', 76, 64, 88, .95],
-  ['memory', 15, 42, 72, .8], ['maps', 85, 41, 72, .8], ['kanban', 12, 80, 64, .62], ['habits', 88, 79, 64, .62],
+  ['memory', 15, 42, 72, .8], ['maps', 85, 41, 72, .8], ['kanban', 12, 80, 64, .62], ['contribute', 88, 79, 64, .62],
   ['reflection', 19, 13, 60, .62], ['social', 81, 11, 60, .62], ['latex', 38, 10, 54, .6], ['webstudio', 62, 9, 54, .6],
   ['integrations', 36, 86, 54, .6], ['workout', 64, 87, 54, .6], ['beat-machine', 5, 58, 56, .42], ['news', 95, 57, 56, .42],
   ['connect', 6, 22, 52, .36], ['skills', 94, 20, 52, .36],
